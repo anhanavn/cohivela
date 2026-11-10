@@ -1,0 +1,25 @@
+# Local development services only.
+# These credentials are for this machine and must never be reused anywhere else.
+name: cohivela
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: cohivela
+      POSTGRES_PASSWORD: cohivela_dev
+      POSTGRES_DB: cohivela
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deploy/dev/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cohivela -d cohivela"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+volumes:
+  pgdata:
