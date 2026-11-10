@@ -1,0 +1,41 @@
+# -----------------------------------------------------------------------------
+# Maintainer-private material — never published
+# -----------------------------------------------------------------------------
+# Internal planning material that is not part of the open-source project.
+# Public documentation lives in architecture/ and conventions/.
+/docs/
+# Maintainer-private project management: plan, decisions, tasks, learning log.
+/pm/
+# Personal Claude Code settings and instructions.
+/.claude/settings.local.json
+/CLAUDE.local.md
+
+# -----------------------------------------------------------------------------
+# Secrets and local environment
+# -----------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# -----------------------------------------------------------------------------
+# Build, test and tooling output
+# -----------------------------------------------------------------------------
+/bin/
+/dist/
+/tmp/
+*.test
+*.out
+*.prof
+coverage.*
+node_modules/
+/web/dist/
+
+# -----------------------------------------------------------------------------
+# OS and editor files
+# -----------------------------------------------------------------------------
+.DS_Store
+.idea/
+*.swp
+.qodo/
