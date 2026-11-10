@@ -29,9 +29,9 @@ vet:
 test:
 	go test ./...
 
-# Database tests must run, never silently skip.
+# Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
 test-db:
-	COHIVELA_REQUIRE_DB=1 go test -count=1 ./...
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...
 
 build:
 	go build -o bin/cohivela ./cmd/cohivela
