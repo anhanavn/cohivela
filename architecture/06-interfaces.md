@@ -17,7 +17,7 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 | `--workspace <slug>` | `COHIVELA_WORKSPACE` | Target workspace |
 | `--as <handle>` | `COHIVELA_ACTOR` | Acting principal. **Development and local use only**; see the [trust model](07-cross-cutting.md#71-trust-model) |
 | `--json` | — | Machine-readable output on stdout |
-| `--idempotency-key <key>` | — | For create operations; generated and printed if omitted |
+| `--idempotency-key <key>` | — | For the operations listed in [cross-cutting §7.4](07-cross-cutting.md#74-idempotency) (not `workspace create`); generated and printed if omitted |
 
 ### Commands (M1)
 
@@ -45,6 +45,7 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 
 ### Output
 
+- Handles given in flags (`--as`, `--owner`, `--assignee`) are resolved to principal IDs by the adapter through `tenancy` before the service is called; services take IDs only.
 - **stdout** carries the result only: human-readable text by default, one JSON document with `--json`. The JSON shape is part of the public contract and is versioned (§6.5).
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
 - Errors print as `cohivela: <code>: <message>` on stderr. With `--json`, an error is also written to stdout as `{"error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.

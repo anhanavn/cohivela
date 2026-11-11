@@ -11,7 +11,7 @@ A decision is evidence. If its text, its rejection reasons or the record of who 
 ## Decision
 
 - Evidence-bearing rows (revisions, alternatives, human decisions, validations, dependency versions, transition logs) are **immutable**. Corrections create new rows. The application database role has no `UPDATE` or `DELETE` on them.
-- Mutable aggregates (tasks, revalidation items) keep a revision counter and append a transition row for every change.
+- Mutable aggregates guard every change with a conditional update (tasks on a revision counter, revalidation items on their `open` state) and append a transition row for every change.
 - **Revision status and validity are derived on read** from the immutable rows, never stored as columns.
 - Independent dimensions are owned by different modules and never computed from each other.
 

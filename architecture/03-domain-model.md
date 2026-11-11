@@ -146,6 +146,8 @@ Validity is computed on read for the record's accepted revision. It is never sto
 | Latest validation is `supported`, every declared dependency is covered by its checks, and each latest hash equals the checked hash | `current` — scoped to those versions, never timeless |
 | Latest validation is `supported`, and any declared dependency is **not covered** by its checks (declared later, possibly with no version yet) or its latest hash differs | `needs_revalidation` |
 
+"Latest validation" means the validation of the accepted revision with the greatest `validated_at`, ties broken by the greater `id`.
+
 Consequences worth stating:
 
 - Accepting a new revision resets validity to `unknown`: validations bind to the revision they checked.
@@ -161,7 +163,7 @@ A **revalidation item** routes one change to the record's owner.
 - Items are created only by the scan, never by recording a version. Recording is a fact; routing is a separate, repeatable step.
 - The same scan closes open items. The rules are applied **in this order**, first match wins:
   1. The record's accepted revision is no longer the one the item was computed for → `obsolete`.
-  2. A validation of the same accepted revision, made after the item was opened, checked the item's latest hash → `resolved`, whatever the validation's result (an `unsupported` result shows as `invalidated` validity, not as an open item).
+  2. The **latest validation** of the same accepted revision checked the item's dependency at a sequence **greater than or equal to** the item's `latest_seq` (an item whose `latest_seq` is NULL — no version recorded — never matches this rule) → `resolved`, whatever the validation's result (an `unsupported` result shows as `invalidated` validity, not as an open item). Comparing sequences, not clock times, keeps this correct when a validation and a scan run concurrently.
   3. The item's fingerprint is no longer among the current fingerprints (for example, the dependency was reverted) → `obsolete`.
 
 ```mermaid
@@ -207,7 +209,8 @@ stateDiagram-v2
 
 - Every transition carries the task's expected revision and increments it.
 - `blocked`, `cancelled`, reopening and `in_review → in_progress` require a reason.
-- Every transition appends a row to `task_transitions` (from, to, actor, reason, time) in the same transaction.
+- Every transition appends a row to `task_transitions` (from, to, actor, reason, time) in the same transaction, keyed by the revision **after** the transition. Creating a task writes the first row (revision 1, no `from` state).
+- The full machine is in M1 even though a brief needs only the task and its subjects: the shared exit criterion "concurrent transitions of the same task revision, exactly one succeeds" needs real transitions, and the rules are pure code that later workflows reuse.
 - Moving a task to `done` says nothing about whether its decisions are accepted or valid. These are independent facts.
 
 ## 3.6 Briefs

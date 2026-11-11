@@ -47,7 +47,7 @@ flowchart TB
 | Layer | Knows about | Never knows about |
 |---|---|---|
 | **Entry point** (`cmd/cohivela`) | Process concerns: signals, environment, stdout/stderr, exit codes | SQL, domain rules |
-| **Adapters** | Transport formats: flags, MCP tool schemas, HTTP JSON. Translate input to a service call and a domain error to a transport error | SQL, business rules |
+| **Adapters** | Transport formats: flags, MCP tool schemas, HTTP JSON. Resolve handles to principal IDs through `tenancy`, build the module's input types, call the service, and translate a domain error to a transport error | SQL, business rules |
 | **Composition root** (`internal/app`) | How to build every service and what each needs | Transport formats |
 | **Domain modules** | Their own rules, their own tables, other modules' exported APIs | Transports, other modules' tables |
 | **Platform** | Technical building blocks with no business meaning | Any domain module |
@@ -59,7 +59,7 @@ flowchart TB
 | Module | Owns (tables) | Responsibility | Exports | Milestone |
 |---|---|---|---|---|
 | `tenancy` | `workspaces`, `principals` | Workspaces, principals (human / agent / service), resolving an `Actor`, kind-based authority checks | `Service`, `Actor`, `Kind`, `RequireKind` | M1 |
-| `task` | `tasks`, `task_transitions`, `task_subjects` | Native tasks, the task state machine, the subjects a task depends on | `Service`, `State`, `SubjectsOf(tx, taskID)` | M1 |
+| `task` | `tasks`, `task_transitions`, `task_subjects` | Native tasks, the task state machine, the subjects a task depends on | `Service`, `State`, `SubjectsOf(tx, …)`, `GetTx(tx, …)` | M1 |
 | `decision` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `human_decisions`, `reproposal_matches` | Decision records, immutable revisions with alternatives, exact-revision human decisions, re-proposal detection, reconsideration | `Service`, `Revision`, `Status`, read functions taking a transaction | M1 |
 | `validity` | `dependencies`, `dependency_versions`, `decision_dependencies`, `validation_observations`, `validation_checks`, `revalidation_items`, `revalidation_item_transitions` | Declared dependencies, recorded versions, human validations, derived validity, the revalidation scan and routed items | `Service`, `State`, `Assess(tx, …)` | M1 |
 | `brief` | none (read model) | Composes a task brief from `task`, `decision` and `validity` in one consistent snapshot | `Service`, `Brief` | M1 |
@@ -83,7 +83,7 @@ Later modules (`job`, `outbox`, `schedule`, `artifact`, `identity` with OIDC) ar
 | `platform/ids` | `Generator` interface; UUIDv7 in production, a deterministic sequence in tests |
 | `platform/clock` | `Clock` interface; UTC, truncated to microseconds; a fixed or stepping clock in tests |
 | `platform/hashing` | Domain-tagged SHA-256 of canonical bytes ([cross-cutting](07-cross-cutting.md#75-content-hashing)) |
-| `platform/idempotency` | The `idempotency_keys` table and `Do(tx, scope, requestHash, fn)` ([cross-cutting](07-cross-cutting.md#74-idempotency)) |
+| `platform/idempotency` | The `idempotency_keys` table and `Do(ctx, tx, scope, requestHash, now, effect)` ([cross-cutting](07-cross-cutting.md#74-idempotency)) |
 | `platform/migrations` | Embedded SQL migrations and the goose runner |
 | `platform/config` | Reading and validating environment configuration; never logs values |
 
@@ -105,9 +105,10 @@ When an operation must be atomic across modules, the calling service opens the t
 // decision module, inside Accept: one transaction for the human decision,
 // the record update and the idempotency row.
 err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-    return idempotency.Do(ctx, tx, scope, reqHash, func() (string, error) {
-        // ... decision's own SQL on its own tables ...
+    ref, replayed, err := idempotency.Do(ctx, tx, scope, reqHash, s.clock.Now(), func() (string, error) {
+        // ... decision's own SQL on its own tables; returns the result reference ...
     })
+    // ... use ref / replayed / err ...
 })
 ```
 

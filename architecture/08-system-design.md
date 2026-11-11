@@ -140,10 +140,10 @@ flowchart TB
   cli & mcp & http --> app
   app --> tenancy & task & decision & validity & brief
 
-  brief -- "SubjectsOf(tx)" --> task
+  brief -- "GetTx(tx), SubjectsOf(tx)" --> task
   brief -- "ViewBySubject(tx)" --> decision
-  brief -- "Assess(tx)" --> validity
-  validity -- "AcceptedRevisions(tx), RecordForShare(tx)" --> decision
+  brief -- "Assess(tx), OpenItems(tx)" --> validity
+  validity -- "AcceptedRevisions(tx), RecordForShare(tx), RecordBySubject(tx)" --> decision
 
   decision --> idem
   task --> idem
@@ -221,7 +221,7 @@ Writes are short transactions that change one aggregate under a lock. Reads asse
 
 ## 8.6 LLD 1 — Go packages and imports
 
-Arrows mean "imports". Anything not drawn is forbidden, and `internal/archtest` fails the build on a forbidden edge.
+Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are what `internal/archtest` enforces, as a deny-list.
 
 ```mermaid
 flowchart TB
@@ -244,25 +244,28 @@ flowchart TB
   migr["internal/platform/migrations"]
 
   cmd --> cli & mcp & config
-  cli --> app & errs & tenancy
-  mcp --> app & errs & tenancy
+  cli & mcp --> app & errs
+  cli & mcp --> tenancy & task & decision & validity & brief
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
   validity --> decision & tenancy
-  decision --> tenancy
-  task --> tenancy
-  tenancy & task & decision & validity --> pg & errs & idem & ids & clock
-  decision & validity --> hashing
+  decision & task --> tenancy
+  tenancy & task & decision & validity & brief --> pg & errs & ids & clock
+  tenancy & task & decision & validity --> idem & hashing
   idem --> pg & errs
   pg --> errs
 ```
 
+Forbidden edges (enforced):
+
 | Rule | Why |
 |---|---|
-| `platform/*` imports no domain module | Platform has no business meaning |
-| Domain modules import no adapter and no transport library (`net/http`, MCP SDK) | Rules must not depend on how they are called |
-| Only `app` constructs services | One place to see the whole wiring |
-| Every domain module may import `tenancy` | `tenancy.Actor` is the common identity type |
+| `platform/*` must not import a domain module, an adapter or `app` | Platform has no business meaning |
+| A domain module must not import an adapter, `app`, `cmd`, or a transport library (`net/http`, the MCP SDK) | Rules must not depend on how they are called |
+| A domain module must not import another domain module, **except** `brief → task, decision, validity`, `validity → decision`, and any module `→ tenancy` | Keeps the module call graph of [§8.3](#83-hld-3--components) |
+| Adapters must not import `platform/postgres` or `platform/idempotency` | Adapters reach the database only through services |
+
+Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles; only `app` **constructs** services.
 
 ## 8.7 LLD 2 — Types per module
 
@@ -277,20 +280,25 @@ type DBTX interface {
     Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
     QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
-func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error      // READ COMMITTED, retries 40001/40P01
-func InReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error  // REPEATABLE READ, READ ONLY
+func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error         // READ COMMITTED
+func InReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error     // REPEATABLE READ, READ ONLY
 func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error // REPEATABLE READ, read-write (scan)
+// All three retry the whole fn, at most 3 times with jittered backoff, when the returned
+// error chain contains a *pgconn.PgError with SQLSTATE 40001 or 40P01 (found with errors.As,
+// also after a store has wrapped it in an errs.Error). After the last attempt they return
+// errs.Unavailable. fn must therefore be safe to re-run: no network calls, no outside writes.
 
 // platform/errs
 type Kind string // invalid, not_found, forbidden, revision_conflict, idempotency_conflict, conflict, unavailable
-type Error struct { Kind Kind; Op string; Detail map[string]string; Err error }
+type Error struct { Kind Kind; Op string; Detail map[string]string; Err error } // Err keeps the cause, e.g. *pgconn.PgError; Unwrap returns it
 func E(kind Kind, op string, detail map[string]string, err error) error
 func KindOf(err error) Kind
 
 // platform/idempotency
 type Scope struct { WorkspaceID, PrincipalID uuid.UUID; Operation, Key string }
-func Do(ctx context.Context, tx DBTX, s Scope, requestHash [32]byte,
+func Do(ctx context.Context, tx DBTX, s Scope, requestHash [32]byte, now time.Time,
         effect func() (resultRef string, err error)) (resultRef string, replayed bool, err error)
+// now comes from the caller's injected clock, so this package needs no clock of its own.
 
 // platform/clock and platform/ids
 type Clock interface { Now() time.Time }          // UTC, truncated to microseconds
@@ -321,7 +329,7 @@ classDiagram
     +ID uuid
     +Kind Kind
     +Handle string
-    +DisabledAt time
+    +DisabledAt *time
   }
   class Actor {
     +WorkspaceID uuid
@@ -334,6 +342,7 @@ classDiagram
     +AddPrincipal(ctx, actor, in) Principal
     +ListPrincipals(ctx, actor) List~Principal~
     +ResolveActor(ctx, workspaceSlug, handle) Actor
+    +PrincipalByHandle(ctx, actor, handle) Principal
   }
   Workspace "1" o-- "*" Principal
   Principal ..> Kind
@@ -366,7 +375,7 @@ classDiagram
     +Kind string
     +State State
     +OwnerID uuid
-    +AssigneeID uuid
+    +AssigneeID *uuid
     +Revision int64
   }
   class Transition {
@@ -409,7 +418,7 @@ classDiagram
     +SubjectKey string
     +OwnerID uuid
     +LatestRevisionNo int
-    +AcceptedRevisionNo int
+    +AcceptedRevisionNo *int
   }
   class Revision {
     +RevisionNo int
@@ -478,6 +487,7 @@ classDiagram
     +ViewBySubject(ctx, tx, ws, subject) View
     +AcceptedRevisions(ctx, tx, ws) List~RecordRef~
     +RecordForShare(ctx, tx, ws, decisionID) Record
+    +RecordBySubject(ctx, tx, ws, subject) Record
   }
   Record "1" *-- "1..*" Revision
   Revision *-- "1" Option : chosen
@@ -488,7 +498,7 @@ classDiagram
   Service ..> rules : uses
 ```
 
-`ProposeInput` carries `SubjectKey`, `ExpectedLatestRevision`, `OwnerHandle` (first proposal only), the revision content and `IdempotencyKey`. `DecideInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Outcome`, `Reason` and `IdempotencyKey`.
+`ProposeInput` carries `SubjectKey`, `ExpectedLatestRevision`, `OwnerID` (first proposal only; the adapter resolves the handle through `tenancy`), the revision content and `IdempotencyKey`. `DecideInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Outcome`, `Reason` and `IdempotencyKey`.
 
 ### `validity`
 
@@ -547,7 +557,7 @@ classDiagram
   }
   class Assessment {
     +State State
-    +LastValidation Validation
+    +LastValidation *Validation
     +Latest List~Version~
     +Fingerprints List~Fingerprint~
   }
@@ -556,6 +566,8 @@ classDiagram
     +DecisionID uuid
     +DependencyKey string
     +AcceptedRevisionNo int
+    +ValidatedSeq *int
+    +LatestSeq *int
     +Fingerprint bytes32
     +State ItemState
     +CloseRule string
@@ -576,6 +588,7 @@ classDiagram
   class read {
     <<exported, takes DBTX>>
     +Assess(ctx, tx, ws, decisionID, acceptedRev) Assessment
+    +OpenItems(ctx, tx, ws, decisionID) List~Item~
   }
   Dependency "1" *-- "*" Version
   Declaration --> Dependency
@@ -605,7 +618,7 @@ classDiagram
     +RejectedOptions List~RejectedOption~
     +Pending PendingView
     +Validity Assessment
-    +OpenItems int
+    +OpenItems List~Item~
   }
   class Omission {
     +SubjectKey string
@@ -661,9 +674,9 @@ sequenceDiagram
 
 | Operation | Isolation | Locks taken | Tables written | Idempotency key |
 |---|---|---|---|---|
-| `workspace create` | READ COMMITTED | — | `workspaces`, `principals` | yes |
+| `workspace create` | READ COMMITTED | — | `workspaces`, `principals` | no (the unique slug is the guard; no workspace or principal exists yet to scope a key) |
 | `principal add` | READ COMMITTED | — | `principals` | yes |
-| `task create` | READ COMMITTED | — | `tasks`, `task_transitions` | yes |
+| `task create` | READ COMMITTED | — | `tasks`, `task_transitions` (creation row, revision 1) | yes |
 | `task move` | READ COMMITTED | row: `tasks` (conditional UPDATE) | `tasks`, `task_transitions` | no (expected revision) |
 | `task subject add` | READ COMMITTED | — | `task_subjects` | yes |
 | `decision propose` | READ COMMITTED | row: `decision_records` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches` | yes |
@@ -671,7 +684,7 @@ sequenceDiagram
 | `dependency declare` | READ COMMITTED | — | `dependencies` (upsert), `decision_dependencies` | yes |
 | `dependency record` | READ COMMITTED | row: `dependencies` | `dependencies`, `dependency_versions` | yes |
 | `validation record` | READ COMMITTED | `FOR SHARE`: `decision_records`, `dependencies` | `validation_observations`, `validation_checks` | yes |
-| `revalidation scan` | REPEATABLE READ, one per record | rows: open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
+| `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | rows: open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
 | `brief`, `show`, `list` | REPEATABLE READ, READ ONLY | — | — | no |
 
 Every write transaction also writes `idempotency_keys` when it takes a key. No transaction makes a network call.
@@ -682,7 +695,8 @@ Every write transaction also writes `idempotency_keys` when it takes a key. No t
 flowchart LR
   sql["PostgreSQL error<br/>SQLSTATE + constraint name"] --> store["module store.go<br/>map by constraint name"]
   store -- "known constraint" --> kind["errs.Error{Kind, Op, Detail}"]
-  store -- "unknown" --> fb["platform/postgres fallback<br/>23505→conflict · 23503/23514→invalid<br/>40001/40P01→retry · conn→unavailable"] --> kind
+  store -- "unknown" --> fb["platform/postgres fallback<br/>23505→conflict · 23503/23514→invalid<br/>conn→unavailable"] --> kind
+  sql -- "40001 / 40P01 (cause kept)" --> retry["InTx retries fn<br/>up to 3 times, then unavailable"]
   rule["pure rule violation"] --> kind
   authz["RequireKind failed"] --> kind
   kind --> svc["service wraps with op: %w"]
@@ -690,6 +704,8 @@ flowchart LR
   svc --> mcp["MCP: tool result isError + body"]
   svc --> http["HTTP: status + JSON error"]
 ```
+
+A deferred foreign key (the accepted-pointer binding) fails at `COMMIT`, outside any `store.go`; it can only fire because of a bug, so the fallback mapping (`invalid`) is acceptable there.
 
 `Detail` holds identifiers and conflicting values only (for example `latest_revision=4`), never titles, reasons or other content.
 

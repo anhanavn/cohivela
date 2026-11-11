@@ -36,14 +36,14 @@ Public documentation repeats this table. The project never claims more than the 
 | Idempotent creates | Claim row first, effect second, one transaction (§7.4) |
 
 - The default isolation level is `READ COMMITTED`; the conditional updates above are correct under it. Briefs and other multi-module reads use `REPEATABLE READ, READ ONLY`.
-- `InTx` retries a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 times with jittered backoff. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
+- `InTx`, `InReadTx` and `InSnapshotTx` retry a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 times with jittered backoff, then return `unavailable`. They detect these codes with `errors.As` on `*pgconn.PgError`, so stores must keep the cause when they wrap an error. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
 - Every concurrency rule has a test with two real connections committing, not mocks.
 
 ## 7.4 Idempotency
 
 - **Scope:** `(workspace_id, principal_id, operation, key)`. The same key from two principals is two keys.
-- **Request hash:** SHA-256 over the canonical request (same rules as §7.5) with tag `cohivela.request.<operation>.v1`. It includes every input that affects the outcome, including expected revisions and sequences.
-- **Operations that take a key (M1):** `workspace create`, `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`. Task transitions are protected by their expected revision instead; the scan is naturally idempotent.
+- **Request hash:** SHA-256 over the canonical request (same rules as §7.5) with tag `cohivela.request.<operation>.v1`. It includes every input that affects the outcome, including expected revisions and sequences, with defaults already resolved (for example the `observed_at` actually used).
+- **Operations that take a key (M1):** `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`. Task transitions are protected by their expected revision instead; the scan is naturally idempotent; `workspace create` has no workspace or principal to scope a key yet, so the unique slug is its guard and a retry returns `conflict`.
 - **Algorithm**, inside the effect's transaction:
   1. `INSERT … ON CONFLICT DO NOTHING` the claim with `request_hash`.
   2. If a row was inserted: perform the effect, then set `result_ref`.
@@ -58,6 +58,7 @@ Public documentation repeats this table. The project never claims more than the 
 - **Canonical bytes:** a dedicated Go struct per hashed thing, encoded with `encoding/json` and `SetEscapeHTML(false)`. Field order is the struct order. Lists keep their meaningful order (alternatives by ordinal). Maps are not used. Text is hashed exactly as stored, without normalization beyond what validation already applied.
 - **What is hashed:** content only — for a revision: subject key, title, context, chosen option, alternatives, reconsideration and references. Not the author, time or revision number: the same words re-proposed later have the same hash, which is useful, and the revision number already distinguishes them.
 - Changing what is hashed means a new tag version. Old hashes stay valid under their old version.
+- Option-key normalization is versioned the same way (`option-key.v1`), because changing it changes which proposals count as re-proposals.
 
 ## 7.6 Time and identifiers
 
@@ -122,7 +123,7 @@ Recorded here so they are designed, not discovered.
 
 | Level | What | Where |
 |---|---|---|
-| Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching | `*_test.go` next to the rules; no database; table-driven |
+| Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching. Hashes, fingerprints, request hashes and option-key normalization have **golden test vectors** (fixed input → fixed bytes), so an encoder or library change cannot alter them silently | `*_test.go` next to the rules; no database; table-driven |
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions, table ownership, transport isolation | `internal/archtest` |
 | Database roles | App role cannot run DDL or mutate immutable rows; agent role cannot decide (M2) | Integration tests under each role |

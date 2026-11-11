@@ -106,19 +106,20 @@ sequenceDiagram
   Note over Val: Nothing else happens yet. Recording is not detecting.
 
   Human->>Val: Scan()
-  Val->>DB: BEGIN REPEATABLE READ (one transaction per decision record)
-  Val->>Dec: AcceptedRevisions(tx, ws) — records with an accepted revision
+  Val->>Dec: AcceptedRevisions(tx, ws) in a short read-only transaction
   loop each record
+    Val->>DB: BEGIN REPEATABLE READ (this record only)
+    Val->>Dec: RecordForShare(tx) — re-read the accepted revision in this snapshot
     Val->>DB: declared dependencies, latest validation + checks, latest versions
     Val->>Val: Assess() — pure derivation of validity and fingerprints
     Val->>DB: close open items by the ordered rules → obsolete / resolved (+ transition rows)
     Val->>DB: INSERT revalidation_items … ON CONFLICT DO NOTHING (open-item index)
+    Val->>DB: COMMIT (on 40001: retry this record)
   end
-  Val->>DB: COMMIT
   Val-->>Human: created n, resolved m, obsolete k
 ```
 
-- The scan is safe to repeat and safe to run concurrently with itself: deduplication is the unique fingerprint, and closing an item is a conditional update on its revision.
+- The scan is safe to repeat and safe to run concurrently with itself: deduplication is the open-item fingerprint index, and two scans closing the same item conflict with a serialization failure, after which the loser retries that record and finds it already closed.
 - Each record is processed in its own short `REPEATABLE READ` transaction: all its reads see one snapshot, so an item is never closed on a mix of old and new state. A serialization failure retries that record only.
 - Items are closed before new ones are inserted, so a fingerprint that returns after its item was closed in the same run opens a fresh item.
 - Closing rules and their order are defined in the [domain model](03-domain-model.md#34-validity-and-revalidation).
@@ -145,10 +146,10 @@ sequenceDiagram
 
   Agent->>Brief: Get(task_id)
   Brief->>DB: BEGIN REPEATABLE READ, READ ONLY
-  Brief->>Task: Get(tx, task_id), SubjectsOf(tx, task_id)
+  Brief->>Task: GetTx(tx, task_id), SubjectsOf(tx, task_id)
   loop each subject
     Brief->>Dec: ViewBySubject(tx, subject) — accepted, rejected options, pending, flags
-    Brief->>Val: Assess(tx, record, accepted revision) — state, last validation, versions
+    Brief->>Val: Assess(tx, record, accepted revision), OpenItems(tx, record) — state, last validation, versions
   end
   Brief->>DB: COMMIT
   Brief->>Brief: assemble sections and omissions (pure)
