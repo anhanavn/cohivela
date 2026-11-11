@@ -1,0 +1,111 @@
+# 6. Interfaces
+
+All interfaces are thin adapters over the same application services. A rule enforced in a service holds for every interface; no adapter has its own business logic.
+
+## 6.1 CLI
+
+The CLI is the first interface (M1) and remains the administrative and scripting interface later.
+
+### Shape
+
+```
+cohivela [global flags] <noun> <verb> [arguments] [flags]
+```
+
+| Global flag | Environment variable | Meaning |
+|---|---|---|
+| `--workspace <slug>` | `COHIVELA_WORKSPACE` | Target workspace |
+| `--as <handle>` | `COHIVELA_ACTOR` | Acting principal. **Development and local use only**; see the [trust model](07-cross-cutting.md#71-trust-model) |
+| `--json` | — | Machine-readable output on stdout |
+| `--idempotency-key <key>` | — | For create operations; generated and printed if omitted |
+
+### Commands (M1)
+
+| Command | Service call | Notes |
+|---|---|---|
+| `doctor` | — | Configuration and database reachability *(exists)* |
+| `migrate up \| status` | migrations | Owner role |
+| `workspace create <slug> --name --first-human <handle>` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
+| `principal add <handle> --kind human\|agent\|service` | `tenancy.AddPrincipal` | |
+| `principal list` | `tenancy.ListPrincipals` | |
+| `task create --title --objective --kind --owner [--assignee]` | `task.Create` | |
+| `task show <id>` | `task.Get` | Shows the revision to use for `move` |
+| `task move <id> <state> --expected-revision [--reason]` | `task.Transition` | |
+| `task subject add <id> <subject-key>` | `task.AddSubject` | |
+| `decision propose <subject> --choose <key>:"summary" --rationale … --alt <key>:"summary":"reason" … --expected-latest-revision <n> [--owner <handle>] [--reconsider --what-changed …]` | `decision.Propose` | `--alt` repeats; `--owner` required when n = 0 |
+| `decision show <subject> [--revision n]` | `decision.Show` | Prints the content hash to decide on |
+| `decision accept <subject> --revision n --hash <hex> [--reason]` | `decision.Decide` | Human only |
+| `decision reject <subject> --revision n --hash <hex> --reason` | `decision.Decide` | Human only |
+| `dependency declare <subject> <dependency-key>` | `validity.Declare` | Human only |
+| `dependency record <dependency-key> --label --hash <hex> \| --content-file <path> [--observed-at]` | `validity.RecordVersion` | `--content-file` hashes the file locally; the file is not uploaded |
+| `validation record <subject> --revision n --hash <hex> --result supported\|uncertain\|unsupported --checked <dep>=<seq> … --rationale` | `validity.Validate` | Human only |
+| `revalidation scan` | `validity.Scan` | Idempotent |
+| `revalidation list [--state open]` | `validity.ListItems` | |
+| `brief <task-id>` | `brief.Get` | |
+
+### Output
+
+- **stdout** carries the result only: human-readable text by default, one JSON document with `--json`. The JSON shape is part of the public contract and is versioned (§6.5).
+- **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
+- Errors print as `cohivela: <code>: <message>` on stderr. With `--json`, an error is also written to stdout as `{"error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
+
+### Exit codes
+
+Exit codes are stable. A value never changes meaning once released.
+
+| Code | Meaning | Domain error kinds |
+|---|---|---|
+| 0 | Success | — |
+| 1 | Runtime failure | `unavailable`, unexpected errors |
+| 2 | Usage or configuration error | bad flags, missing setting, `invalid` |
+| 3 | Conflict: re-read and retry | `revision_conflict`, `idempotency_conflict`, `conflict` |
+| 4 | Not allowed | `forbidden` |
+| 5 | Not found | `not_found` |
+
+## 6.2 MCP (M2)
+
+`cohivela mcp` runs a Model Context Protocol server over **stdio**, started by the coding agent as a child process. It binds to exactly one principal of kind `agent` for its whole life and refuses to start for any other kind.
+
+| Tool | Service call | Effect |
+|---|---|---|
+| `get_task_brief` | `brief.Get` | Read |
+| `get_decision` | `decision.Show` | Read |
+| `search_decisions` | `search.Query` | Read, bounded to 20 hits |
+| `propose_decision` | `decision.Propose` | Creates a `proposed` revision; requires `expected_latest_revision` and `idempotency_key` |
+| `list_tasks` | `task.List` | Read |
+| `update_task_state` | `task.Transition` | Only transitions allowed for agents |
+
+There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions. Tool descriptions are hints for the model, not controls: authority is enforced by the service and by the database role regardless of what a tool description says.
+
+Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when M2 starts.
+
+## 6.3 HTTP API (M4, planned)
+
+- JSON over HTTPS, versioned under `/v1`. Resources mirror the services: `/v1/tasks`, `/v1/decisions/{subject}`, `/v1/decisions/{subject}/revisions`, `/v1/decisions/{subject}/revisions/{n}/decision`, `/v1/dependencies/{key}/versions`, `/v1/validations`, `/v1/revalidation-items`, `/v1/tasks/{id}/brief`.
+- Writes carry `If-Match: <revision>` for expected revisions and `Idempotency-Key` for creates.
+- Identity comes from OIDC sessions (humans) and delegated tokens (agents). A workspace in a URL selects a target; it never establishes identity.
+- **The web dashboard and every other client use only this public API.** No client gets a private endpoint, so anything the dashboard can do, a script can do with the same rights.
+
+## 6.4 Error model
+
+Every service error wraps exactly one kind from `platform/errs`. Adapters map kinds, never messages.
+
+| Kind | Meaning | CLI exit | HTTP | MCP |
+|---|---|---|---|---|
+| `invalid` | Input breaks a rule; fix the input | 2 | 400 / 422 | tool error result |
+| `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
+| `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
+| `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 / 412 | tool error result |
+| `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |
+| `conflict` | Unique constraint on a natural key (e.g. handle taken) | 3 | 409 | tool error result |
+| `unavailable` | Database unreachable, timeout, exhausted retries | 1 | 503 | protocol error |
+
+Domain errors in MCP are returned as tool results with `isError` set and a structured body, because the model needs to read and act on them. Only transport failures become protocol errors. No custom protocol error numbers are invented.
+
+Error messages contain identifiers and the conflicting values (e.g. "latest revision is 4"), never content such as titles, rationales or reasons.
+
+## 6.5 Compatibility
+
+- Before 1.0, any interface may change; changes are listed in `CHANGELOG.md`.
+- From 1.0: CLI command names, flags, exit codes, `--json` output and HTTP `/v1` follow [Semantic Versioning](https://semver.org/). Adding a field is compatible; removing or renaming one is not.
+- JSON output includes `"schema": "cohivela.<thing>.v1"` so consumers can detect a shape change.

@@ -1,0 +1,32 @@
+name: Feature request
+description: Describe a problem you want Cohivela to solve.
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please start from the problem, not the solution. A concrete recent incident helps more than a general idea.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What happened, when, and what it cost you or your team?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you handle it today
+      description: Workarounds, other tools, documents or conventions you use now.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution (optional)
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Design invariants
+      options:
+        - label: I have read the design invariants in architecture/README.md, and this request does not require weakening them (or I explain why below).
