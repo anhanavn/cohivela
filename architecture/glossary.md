@@ -1,0 +1,40 @@
+# Glossary
+
+Each term is defined once here and used with exactly this meaning in code, documentation and user interfaces.
+
+| Term | Definition |
+|---|---|
+| **Accepted** | Status of the one revision of a decision record that a human accepted and that has not been superseded |
+| **Actor** | The principal performing the current operation, resolved by the adapter and passed explicitly to the service |
+| **Adapter** | A thin layer that turns a transport (CLI, MCP, HTTP) into service calls and domain errors into transport errors |
+| **Alternative** | An option considered and rejected in a revision, with a required rejection reason |
+| **Brief** | The read model an agent or person reads before working on a task: accepted decisions, rejected alternatives, validity, pending proposals and omissions |
+| **Bypassed** | Status of a proposed revision that was never decided before a newer revision was proposed |
+| **Change fingerprint** | Hash identifying one specific dependency change relative to one validation; deduplicates revalidation items |
+| **Chosen option** | The option a revision proposes, with its rationale |
+| **Content hash** | Domain-tagged SHA-256 of a revision's content; what a human decision binds to |
+| **Decision record** | One question in a workspace, identified by a subject key, with a linear history of revisions |
+| **Declared dependency** | An explicit link from a decision record to a dependency key it relies on |
+| **Dependency key** | Opaque, stable name of something a decision relies on, such as `contract:reserve-ip-api` |
+| **Dependency version** | An append-only recorded fact that a dependency had a given content hash at a given time. Recorded, never detected |
+| **Expected revision** | The revision a write was based on. A mismatch fails with `revision_conflict` instead of overwriting |
+| **Human decision** | `accept` or `reject` of one exact revision and content hash, by a human, final |
+| **Idempotency key** | A caller-chosen key that makes retrying a create safe: same key and request return the original result |
+| **Lifecycle** | Whether a decision record is `active` or `archived` (archiving arrives after M1); independent of revision status and validity |
+| **Module** | A Go package under `internal/` that owns specific tables and exposes an application service |
+| **Not acknowledged** | Flag on a revision that chooses a previously rejected option without declaring a reconsideration |
+| **Omission** | An explicit statement in a brief that something expected is missing, e.g. a subject with no decision record |
+| **Option key** | Normalized identifier of an option, used to recognize the same option across revisions |
+| **Principal** | A human, agent or service that can act in a workspace. Per workspace |
+| **Proposed** | Status of the latest revision of a record while no human has decided it |
+| **Reconsideration** | A revision that deliberately brings back a rejected option and states what changed |
+| **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when it was an alternative of an accepted revision or the choice of a rejected revision |
+| **Revalidation item** | A routed work item telling a decision's owner that a dependency it was validated against has changed |
+| **Revision** | One immutable proposed answer within a decision record, numbered from 1 |
+| **Scan** | The idempotent command that derives validity for all decisions and creates or closes revalidation items |
+| **Subject key** | Stable, unique-per-workspace identifier of a decision record's question |
+| **Superseded** | Status of a previously accepted revision after a later revision was accepted |
+| **Task** | A unit of work that declares the decision subjects it depends on. Not an issue-tracker replacement |
+| **Validation** | An immutable human observation that an accepted revision is supported, uncertain or unsupported against exact dependency versions |
+| **Validity** | Derived state of a decision's accepted revision relative to its dependencies: `not_applicable`, `not_tracked`, `unknown`, `current`, `needs_revalidation`, `uncertain`, `invalidated` |
+| **Workspace** | The tenant boundary. Nothing links across workspaces |
