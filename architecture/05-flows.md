@@ -29,7 +29,7 @@ sequenceDiagram
   Adapter->>Dec: Propose(ctx, actor, input)
   Dec->>Dec: validate shape, normalize option keys (no I/O)
   Dec->>DB: BEGIN
-  Dec->>Idem: Do(scope = ws, actor, "decision.propose", key; request_hash)
+  Dec->>Idem: Do(scope = ws, actor, "decision.propose", key, request_hash)
   Idem->>DB: claim: INSERT idempotency_keys … ON CONFLICT DO NOTHING<br/>(waits if an uncommitted claim holds the key)
   alt claim not inserted, stored hash equal
     Idem-->>Dec: original result
@@ -39,7 +39,7 @@ sequenceDiagram
   else claim inserted (new key)
     Dec->>DB: lock record: UPDATE decision_records<br/>SET latest_revision_no = n+1<br/>WHERE subject AND latest_revision_no = expected
     alt 0 rows (someone proposed meanwhile)
-      Dec-->>Adapter: revision_conflict (latest = n'); claim rolls back
+      Dec-->>Adapter: revision_conflict (latest is now newer), claim rolls back
     else 1 row (or new record inserted for n = 0)
       Dec->>DB: read rejected options for the subject
       Dec->>Dec: compute content hash, re-proposal match (pure)
@@ -101,8 +101,8 @@ sequenceDiagram
   participant DB as PostgreSQL
 
   Human->>Val: RecordVersion(dependency_key, label, hash, observed_at)
-  Val->>DB: BEGIN; UPSERT dependencies; UPDATE latest_seq + 1 RETURNING seq
-  Val->>DB: INSERT dependency_versions (seq); COMMIT
+  Val->>DB: BEGIN, UPSERT dependencies, UPDATE latest_seq + 1 RETURNING seq
+  Val->>DB: INSERT dependency_versions (seq), COMMIT
   Note over Val: Nothing else happens yet. Recording is not detecting.
 
   Human->>Val: Scan()

@@ -78,7 +78,7 @@ Later modules (`job`, `outbox`, `schedule`, `artifact`, `identity` with OIDC) ar
 
 | Package | Purpose |
 |---|---|
-| `platform/postgres` | Open a pool, run a function in a transaction (`InTx`, `InReadTx`), the `DBTX` interface, constraint-name helpers, and the **fallback** mapping of PostgreSQL error codes to `errs` (modules map their own named constraints first; see the [data model](04-data-model.md#49-mapping-database-errors)) |
+| `platform/postgres` | Open a pool, run a function in a transaction (`InTx`, `InReadTx`, `InSnapshotTx`; see [system design §8.7](08-system-design.md#87-lld-2--types-per-module)), the `DBTX` interface, constraint-name helpers, and the **fallback** mapping of PostgreSQL error codes to `errs` (modules map their own named constraints first; see the [data model](04-data-model.md#49-mapping-database-errors)) |
 | `platform/errs` | The domain error kinds (`Invalid`, `NotFound`, `Forbidden`, `RevisionConflict`, `IdempotencyConflict`, `Conflict`, `Unavailable`) and helpers to wrap and test them |
 | `platform/ids` | `Generator` interface; UUIDv7 in production, a deterministic sequence in tests |
 | `platform/clock` | `Clock` interface; UTC, truncated to microseconds; a fixed or stepping clock in tests |
