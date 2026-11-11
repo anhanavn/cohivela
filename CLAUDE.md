@@ -35,7 +35,9 @@ These invariants are pending formal ratification. Treat them as binding: changin
 
 ## Engineering conventions
 
-- Organize Go code by domain module under `internal/`, with entry points under `cmd/`. Modules own their tables and expose application services; they do not write each other's tables.
+- **The design in [`architecture/`](architecture/README.md) is binding.** Read the overview, [modules](architecture/02-modules.md) and [domain model](architecture/03-domain-model.md) before writing code. If code must differ from the design, change the design first through a [decision record](architecture/decisions/README.md).
+- [CONTRIBUTING.md](CONTRIBUTING.md) defines branches, commits, pull requests, coding and testing standards. It applies to agents as well as people.
+- Organize Go code by domain module under `internal/`, with entry points under `cmd/`. Modules own their tables and expose application services; they never query each other's tables, and cross-module atomicity passes a transaction (`postgres.DBTX`) into the other module's exported function.
 - `context.Context` is the first parameter of anything doing I/O. Wrap errors with `%w`; compare with `errors.Is/As`. No panics for expected failures.
 - Inject time and ID generation where behavior depends on them. Truncate times to microseconds to match `timestamptz`.
 - SQL is parameterized. Keep transactions short; never call a network service or model inside a transaction.
@@ -48,9 +50,14 @@ These invariants are pending formal ratification. Treat them as binding: changin
 ## Git workflow
 
 - `main` holds releases only. `develop` is the integration branch and must always pass `make check`.
-- Work happens on `feature/<work-package>-<slug>` branches created from `develop`. They are merged back with `--no-ff` when the work is verified. Releases merge `develop` into `main`.
-- Commit small and often. Messages are English and imperative (`feat: …`, `fix: …`, `test: …`, `chore: …`, `docs: …`).
+- Work happens on `feature/<issue-or-work-package>-<slug>` branches created from `develop` (also `fix/`, `docs/`; see CONTRIBUTING §3). They are merged back with `--no-ff` when the work is verified. Releases merge `develop` into `main`.
+- Commit small and often. Messages follow Conventional Commits with a module scope, in English and the imperative (`feat(decision): add propose`, `test(task): cover illegal transitions`).
 
 ## Commands
 
-To be filled in as the build tooling lands. `make check` is the intended single entry point for format, vet and tests, and `make test-db` runs database tests against Compose PostgreSQL.
+| Command | Purpose |
+|---|---|
+| `make db-up` / `make db-down` | Start or stop local PostgreSQL 18 (Docker Compose) |
+| `make check` | Format check, vet, unit tests. Must pass before every commit to `develop` |
+| `make test-db` | All tests with `-race`; database tests fail instead of skipping |
+| `make build` | Build `./bin/cohivela` |
