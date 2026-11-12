@@ -373,7 +373,7 @@ classDiagram
     +ID uuid
     +Title string
     +Objective string
-    +Kind string
+    +Kind Kind
     +State State
     +OwnerID uuid
     +AssigneeID *uuid
@@ -389,6 +389,7 @@ classDiagram
     <<pure functions>>
     +CheckTransition(from, to, actorKind, reason) error
     +AllowedTargets(from, actorKind) List~State~
+    +CheckExpectedRevision(current, expected) error
   }
   class Service {
     +Create(ctx, actor, CreateInput) Task
