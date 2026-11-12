@@ -109,7 +109,7 @@ flowchart TB
   classDef plat fill:#374151,stroke:#111827,color:#fff
   classDef db fill:#065f46,stroke:#022c22,color:#fff
 
-  main["cmd/cohivela<br/>main · run · exit codes"]
+  main["cmd/cohivela<br/>main · run"]
 
   subgraph adapters["Adapters"]
     cli["adapter/cli"]:::adapter
@@ -244,7 +244,7 @@ flowchart TB
   migr["internal/platform/migrations"]
 
   cmd --> cli & mcp & config
-  cli & mcp --> app & errs
+  cli & mcp --> app & errs & config
   cli & mcp --> tenancy & task & decision & validity & brief
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy

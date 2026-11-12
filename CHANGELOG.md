@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Schema v1: workspaces, principals, tasks, task transitions and task subjects, with composite tenant keys, humans-only owner keys and column-level grants to the application role.
+- `cohivela migrate up|status`: applies the embedded goose migrations with the owner role (`COHIVELA_MIGRATE_DATABASE_URL`), under an advisory lock.
+- Local `cohivela_owner` and `cohivela_app` database roles; `make migrate`; `make test-db` migrates the test database before the tests.
+
+### Changed
+
+- CLI errors now print as `cohivela: <code>: <message>`, and a missing setting is an `invalid` error that names the variable.
+- Local development now uses separate owner and application roles: run `make db-reset` and copy `.env.example` to `.env` again.
+
 - Task domain rules: the seven task states, the transition table with human-only moves and required reasons, and the expected-revision rule (`internal/task`), with the domain error kinds (`internal/platform/errs`).
 - Architecture documentation and the first architecture decision records (`architecture/`).
 - Contributor guide, governance, security policy and code of conduct.

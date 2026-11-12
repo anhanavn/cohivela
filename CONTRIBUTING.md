@@ -39,6 +39,7 @@ Good first contributions: documentation fixes, test cases for documented behavio
 ```sh
 cp .env.example .env    # local settings; .env is gitignored
 make db-up              # PostgreSQL 18 on 127.0.0.1:55432
+make migrate            # apply the schema with the owner role
 make check              # must pass before you start
 make test-db            # must pass, not skip
 ```
@@ -48,10 +49,11 @@ make test-db            # must pass, not skip
 | Target | What it does |
 |---|---|
 | `make db-up` / `make db-down` | Start or stop the local database |
-| `make db-reset` | **Destroys local data** and starts a fresh database |
+| `make db-reset` | **Destroys local data** and starts a fresh database (the init script creates the roles again) |
+| `make migrate` | Apply pending migrations to the development database with the owner role |
 | `make fmt` | Format all Go code |
 | `make check` | Format check, `go vet`, unit tests. Must pass on every commit to `develop` |
-| `make test-db` | All tests including database tests, with `-race`; database tests fail instead of skipping |
+| `make test-db` | Migrate the test database with the owner role, then run all tests including database tests, with `-race`; database tests fail instead of skipping |
 | `make build` | Build `./bin/cohivela` |
 
 ### Repository layout
