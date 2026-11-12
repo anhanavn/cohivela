@@ -80,10 +80,13 @@ func RunAllowed(t *testing.T, pool *pgxpool.Pool, cases []Allowed) {
 	}
 }
 
-// RequireConstraintsCovered fails unless every primary key, unique, foreign key
-// and check constraint on tables is named in covered, and covered names nothing
-// else. It makes a forgotten constraint test fail the build (TEST-NEG-05).
-func RequireConstraintsCovered(t *testing.T, pool *pgxpool.Pool, tables []string, covered []string) {
+// RequireConstraintsCovered fails unless the primary key, unique, foreign key
+// and check constraints on tables are exactly the constraints that cases
+// violate plus the exempt ones. exempt maps a constraint that no row can
+// violate alone (a composite target containing the primary key) to the reason.
+// It makes a constraint without a violating case fail the build (TEST-NEG-05)
+// for the tables listed; a new table must be added to its module's list.
+func RequireConstraintsCovered(t *testing.T, pool *pgxpool.Pool, tables []string, cases []Violation, exempt map[string]string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -100,7 +103,13 @@ func RequireConstraintsCovered(t *testing.T, pool *pgxpool.Pool, tables []string
 		t.Fatalf("read constraints: %v", err)
 	}
 	slices.Sort(got) // byte order, like want; the database collation may differ
-	want := slices.Clone(covered)
+	want := make([]string, 0, len(cases)+len(exempt))
+	for _, c := range cases {
+		want = append(want, c.Constraint)
+	}
+	for name := range exempt {
+		want = append(want, name)
+	}
 	slices.Sort(want)
 	want = slices.Compact(want)
 	if !slices.Equal(got, want) {

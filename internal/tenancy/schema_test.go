@@ -57,12 +57,10 @@ func principalStmt(kind, handle, displayName string) func(context.Context, testi
 	}
 }
 
-func TestIntegrationTenancyConstraintsRejectInvalidRows(t *testing.T) {
-	t.Parallel()
-	pool := pt.Pool(t, pt.URL(t))
+// tenancyViolations lists one or more violating statements per constraint.
+func tenancyViolations() []pt.Violation {
 	long := strings.Repeat("a", 65)
-
-	pt.RunViolations(t, pool, []pt.Violation{
+	return []pt.Violation{
 		{Name: "duplicate id", Constraint: "workspaces_pkey", Code: pt.CodeUniqueViolation,
 			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
 				ws := insertWorkspace(ctx, t, tx)
@@ -110,7 +108,12 @@ func TestIntegrationTenancyConstraintsRejectInvalidRows(t *testing.T) {
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 					VALUES (uuidv7(), uuidv7(), 'human', 'lead', 'Name', now())`, nil
 			}},
-	})
+	}
+}
+
+func TestIntegrationTenancyConstraintsRejectInvalidRows(t *testing.T) {
+	t.Parallel()
+	pt.RunViolations(t, pt.Pool(t, pt.URL(t)), tenancyViolations())
 }
 
 func TestIntegrationTenancyConstraintsAcceptBoundaryValues(t *testing.T) {
@@ -133,18 +136,14 @@ func TestIntegrationTenancyConstraintsAcceptBoundaryValues(t *testing.T) {
 	})
 }
 
-// TestIntegrationTenancyConstraintsAreAllTested fails when a constraint is added
-// without a violating test above. principals_workspace_id_id and
-// principals_id_kind contain the primary key, so no row can violate them
-// alone; they exist as composite foreign key targets, and the foreign key
-// tests of other modules prove them.
+// TestIntegrationTenancyConstraintsAreAllTested fails when a constraint on a
+// tenancy table has no violating case above.
 func TestIntegrationTenancyConstraintsAreAllTested(t *testing.T) {
 	t.Parallel()
 	pool := pt.Pool(t, pt.URL(t))
-	pt.RequireConstraintsCovered(t, pool, []string{"workspaces", "principals"}, []string{
-		"workspaces_pkey", "workspaces_slug", "workspaces_slug_check", "workspaces_name_check",
-		"principals_pkey", "principals_workspace_id_id", "principals_handle", "principals_id_kind",
-		"principals_kind_check", "principals_handle_check", "principals_display_name_check", "principals_workspace_fk",
+	pt.RequireConstraintsCovered(t, pool, []string{"workspaces", "principals"}, tenancyViolations(), map[string]string{
+		"principals_workspace_id_id": "contains the primary key; target of composite foreign keys, proven by their tests",
+		"principals_id_kind":         "contains the primary key; target of the humans-only keys, proven by tasks_owner_kind_fk",
 	})
 }
 

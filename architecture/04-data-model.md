@@ -197,7 +197,7 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 | Role | Used by | Rights |
 |---|---|---|
 | `cohivela_owner` | `cohivela migrate` | Owns the schema; DDL |
-| `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all tables; **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
+| `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all Cohivela tables (none on `goose_db_version`); **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
 | `cohivela_agent` *(M2)* | `cohivela mcp`, via its own URL ([cross-cutting](07-cross-cutting.md#77-configuration)) | `SELECT` on the tables needed for briefs, on `principals` (to resolve itself) and on `idempotency_keys` (to replay); `INSERT` on `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches`, `idempotency_keys`, `tasks`, `task_transitions`, `task_subjects`; column-level `UPDATE` only on `decision_records (latest_revision_no)`, `tasks (state, revision, updated_at)` and `idempotency_keys (result_ref)`. Nothing on `human_decisions`, `validation_*`, `dependency_versions`, `decision_dependencies` or `principals` writes |
 
 Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`; the agent role (M2) cannot insert a human decision, cannot set `accepted_revision_no`, and cannot write dependency declarations.
@@ -215,6 +215,8 @@ Roles are cluster-level objects, so migrations cannot create them; migrations on
 ## 4.11 Migrations
 
 - Goose SQL files, embedded in the binary, applied by `cohivela migrate up` with the owner role. The application never migrates on start.
+- **One migrator at a time.** `migrate up` and `migrate status` hold a PostgreSQL session advisory lock (goose's fixed lock ID) for the whole run. A second migrator retries once per second for up to 60 seconds, then exits 1 with `unavailable`; it applies nothing.
+- Goose records applied versions in its own table `goose_db_version`, created and owned by `cohivela_owner`. It is goose's schema, not Cohivela's, so the rules of §4.1 do not apply to it, and the application role has no rights on it. Every connection Cohivela opens uses the session time zone UTC, so goose's `tstamp` (a `timestamp` without time zone, filled by `now()`) holds UTC and `migrate status` prints it with a `Z` suffix.
 - File names: `NNNNN_<module>_<change>.sql`, e.g. `00002_decision_create_records.sql`. One module per migration.
 - **Forward-only.** An applied migration is never edited. Mistakes are fixed by a new migration. Down migrations are written for development convenience only and are not run in production.
 - **Each migration runs in one transaction.** Statements that cannot (for example `CREATE INDEX CONCURRENTLY`) go in their own migration marked `-- +goose NO TRANSACTION`.

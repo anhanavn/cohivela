@@ -12,22 +12,26 @@ import (
 func TestExitCodeMapsEveryKind(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
+		name string
 		kind errs.Kind
 		want int
 	}{
-		{errs.Invalid, ExitUsage},
-		{errs.NotFound, ExitNotFound},
-		{errs.Forbidden, ExitForbidden},
-		{errs.RevisionConflict, ExitConflict},
-		{errs.IdempotencyConflict, ExitConflict},
-		{errs.Conflict, ExitConflict},
-		{errs.Unavailable, ExitFailure},
-		{"", ExitFailure},
+		{"invalid is a usage error", errs.Invalid, ExitUsage},
+		{"not_found", errs.NotFound, ExitNotFound},
+		{"forbidden", errs.Forbidden, ExitForbidden},
+		{"revision_conflict", errs.RevisionConflict, ExitConflict},
+		{"idempotency_conflict", errs.IdempotencyConflict, ExitConflict},
+		{"conflict", errs.Conflict, ExitConflict},
+		{"unavailable is a runtime failure", errs.Unavailable, ExitFailure},
+		{"no kind is a runtime failure", "", ExitFailure},
 	}
 	for _, tt := range tests {
-		if got := exitCode(tt.kind); got != tt.want {
-			t.Errorf("exitCode(%q) = %d, want %d", tt.kind, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := exitCode(tt.kind); got != tt.want {
+				t.Errorf("exitCode(%q) = %d, want %d", tt.kind, got, tt.want)
+			}
+		})
 	}
 }
 

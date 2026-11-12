@@ -111,12 +111,10 @@ func subjectStmt(subject string) func(context.Context, testing.TB, pgx.Tx) (stri
 	}
 }
 
-func TestIntegrationTaskConstraintsRejectInvalidRows(t *testing.T) {
-	t.Parallel()
-	pool := pt.Pool(t, pt.URL(t))
+// taskViolations lists one or more violating statements per constraint.
+func taskViolations() []pt.Violation {
 	long := strings.Repeat("é", 4097) // 4,097 characters, 8,194 bytes
-
-	pt.RunViolations(t, pool, []pt.Violation{
+	return []pt.Violation{
 		{Name: "duplicate id", Constraint: "tasks_pkey", Code: pt.CodeUniqueViolation,
 			Setup: taskStmt(func(w world, row map[string]any) { row["id"] = w.task1 })},
 		{Name: "empty title", Constraint: "tasks_title_check", Code: pt.CodeCheckViolation, Setup: taskStmt(set("title", ""))},
@@ -214,7 +212,12 @@ func TestIntegrationTaskConstraintsRejectInvalidRows(t *testing.T) {
 				return `INSERT INTO task_subjects (workspace_id, task_id, subject_key, added_by, added_at)
 					VALUES ($1, $2, 'billing', $3, now())`, []any{w.ws1, w.task1, w.human2}
 			}},
-	})
+	}
+}
+
+func TestIntegrationTaskConstraintsRejectInvalidRows(t *testing.T) {
+	t.Parallel()
+	pt.RunViolations(t, pt.Pool(t, pt.URL(t)), taskViolations())
 }
 
 func TestIntegrationTaskConstraintsAcceptBoundaryValues(t *testing.T) {
@@ -238,21 +241,13 @@ func TestIntegrationTaskConstraintsAcceptBoundaryValues(t *testing.T) {
 	})
 }
 
-// TestIntegrationTaskConstraintsAreAllTested fails when a constraint is added
-// without a violating test above. tasks_workspace_id_id contains the primary
-// key, so no row can violate it alone; it is the target of the transition and
-// subject foreign keys tested above.
+// TestIntegrationTaskConstraintsAreAllTested fails when a constraint on a task
+// table has no violating case above.
 func TestIntegrationTaskConstraintsAreAllTested(t *testing.T) {
 	t.Parallel()
 	pool := pt.Pool(t, pt.URL(t))
-	pt.RequireConstraintsCovered(t, pool, []string{"tasks", "task_transitions", "task_subjects"}, []string{
-		"tasks_pkey", "tasks_workspace_id_id", "tasks_title_check", "tasks_objective_check", "tasks_kind_check",
-		"tasks_state_check", "tasks_owner_kind_check", "tasks_revision_check", "tasks_owner_kind_fk",
-		"tasks_assignee_fk", "tasks_created_by_fk",
-		"task_transitions_pkey", "task_transitions_revision_check", "task_transitions_creation_check",
-		"task_transitions_from_state_check", "task_transitions_to_state_check", "task_transitions_reason_check",
-		"task_transitions_reason_required_check", "task_transitions_task_fk", "task_transitions_actor_fk",
-		"task_subjects_pkey", "task_subjects_subject_key_check", "task_subjects_task_fk", "task_subjects_added_by_fk",
+	pt.RequireConstraintsCovered(t, pool, []string{"tasks", "task_transitions", "task_subjects"}, taskViolations(), map[string]string{
+		"tasks_workspace_id_id": "contains the primary key; target of the transition and subject foreign keys, proven by their tests",
 	})
 }
 

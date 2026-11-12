@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,10 @@ func TestRunReadsURLsFromTheDocumentedVariables(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			t.Parallel()
-			code, _, stderr := runForTest(t, tt.args, map[string]string{tt.variable: url})
+			code, stdout, stderr := runForTest(t, tt.args, map[string]string{tt.variable: url})
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty on failure", stdout)
+			}
 			if code != cli.ExitFailure {
 				t.Errorf("exit code = %d, want %d (stderr %q)", code, cli.ExitFailure, stderr)
 			}
@@ -199,6 +203,34 @@ func TestIntegrationDoctorReportsServerVersion(t *testing.T) {
 	}
 	if stderr != "" {
 		t.Errorf("stderr = %q, want empty on success", stderr)
+	}
+}
+
+// TestIntegrationWrongPasswordReportsTheSQLStateWithoutThePassword connects to
+// the real test database with a canary password: the server answers 28P01.
+func TestIntegrationWrongPasswordReportsTheSQLStateWithoutThePassword(t *testing.T) {
+	t.Parallel()
+	u, err := url.Parse(postgrestest.URL(t))
+	if err != nil || u.User == nil {
+		t.Fatalf("test database URL does not parse with a user") // never print the URL
+	}
+	u.User = url.UserPassword(u.User.Username(), canaryPassword)
+	tests := []struct {
+		args     []string
+		variable string
+		want     string
+	}{
+		{[]string{"doctor"}, config.EnvDatabaseURL, "cohivela: unavailable: app.Doctor (sqlstate=28P01)\n"},
+		{[]string{"migrate", "status"}, config.EnvMigrateDatabaseURL, "cohivela: unavailable: app.MigrateStatus (sqlstate=28P01)\n"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			t.Parallel()
+			code, stdout, stderr := runForTest(t, tt.args, map[string]string{tt.variable: u.String()})
+			if code != cli.ExitFailure || stdout != "" || stderr != tt.want {
+				t.Errorf("run = (%d, %q, %q), want (%d, \"\", %q)", code, stdout, stderr, cli.ExitFailure, tt.want)
+			}
+		})
 	}
 }
 

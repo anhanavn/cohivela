@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pressly/goose/v3"
+
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 )
@@ -118,17 +121,50 @@ func TestIntegrationAppRoleCannotMigrate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	for name, fn := range map[string]func(context.Context) ([]Migration, error){
-		"Up":     func(ctx context.Context) ([]Migration, error) { return Up(ctx, pool) },
-		"Status": func(ctx context.Context) ([]Migration, error) { return Status(ctx, pool) },
-	} {
-		_, err := fn(ctx)
-		if errs.KindOf(err) != errs.Unavailable {
-			t.Errorf("%s as cohivela_app: kind = %q, want %q", name, errs.KindOf(err), errs.Unavailable)
-		}
-		postgrestest.RequirePgError(t, err, postgrestest.CodeInsufficientPrivilege, "")
-		if e, ok := errors.AsType[*errs.Error](err); !ok || e.Detail["sqlstate"] != postgrestest.CodeInsufficientPrivilege {
-			t.Errorf("%s as cohivela_app: error = %v, want detail sqlstate=42501", name, err)
-		}
+	tests := []struct {
+		name string
+		run  func(context.Context) ([]Migration, error)
+	}{
+		{"Up", func(ctx context.Context) ([]Migration, error) { return Up(ctx, pool) }},
+		{"Status", func(ctx context.Context) ([]Migration, error) { return Status(ctx, pool) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.run(ctx)
+			if errs.KindOf(err) != errs.Unavailable {
+				t.Errorf("kind = %q, want %q", errs.KindOf(err), errs.Unavailable)
+			}
+			if e, ok := errors.AsType[*errs.Error](err); !ok || e.Detail["sqlstate"] != postgrestest.CodeInsufficientPrivilege {
+				t.Errorf("error = %v, want detail sqlstate=42501", err)
+			}
+			postgrestest.RequirePgError(t, err, postgrestest.CodeInsufficientPrivilege, "")
+		})
+	}
+}
+
+// canary stands for PostgreSQL message text; it must never reach the error.
+const canary = "canary-pg-message-41"
+
+func TestUpErrorNamesTheFailedMigrationAndSQLStateOnly(t *testing.T) {
+	t.Parallel()
+	cause := &goose.PartialError{
+		Failed: &goose.MigrationResult{Source: &goose.Source{Version: 2}},
+		Err:    fmt.Errorf("run statement: %w", &pgconn.PgError{Code: "42P07", Message: canary}),
+	}
+	err := upError("migrations.Up", fmt.Errorf("up: %w", cause))
+
+	e, ok := errors.AsType[*errs.Error](err)
+	if !ok {
+		t.Fatalf("error = %v, want an *errs.Error", err)
+	}
+	if e.Kind != errs.Unavailable || e.Op != "migrations.Up" {
+		t.Errorf("kind, op = %q, %q, want %q, %q", e.Kind, e.Op, errs.Unavailable, "migrations.Up")
+	}
+	want := map[string]string{"migration": "2", "sqlstate": "42P07"}
+	if len(e.Detail) != len(want) || e.Detail["migration"] != "2" || e.Detail["sqlstate"] != "42P07" {
+		t.Errorf("detail = %v, want %v", e.Detail, want)
+	}
+	if strings.Contains(err.Error(), canary) {
+		t.Errorf("error text %q contains the PostgreSQL message", err)
 	}
 }

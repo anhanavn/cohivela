@@ -38,8 +38,11 @@ test:
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
 # The test database is migrated first with the owner role; the tests then connect
 # as the application role. An unset owner URL fails here instead of skipping.
+# Recipe lines that expand a URL start with @ so make never prints a password.
 test-db:
-	COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
+	@test -n "$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" || (echo "COHIVELA_TEST_MIGRATE_DATABASE_URL is not set; copy .env.example to .env"; exit 2)
+	@echo "cohivela migrate up (test database, owner role)"
+	@COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
 	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...
 
 build:
