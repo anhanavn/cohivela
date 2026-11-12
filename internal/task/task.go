@@ -3,6 +3,12 @@
 // (architecture/03-domain-model.md §3.5).
 package task
 
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
 // State is the state of a task. Values are the spelling used in storage and JSON.
 type State string
 
@@ -56,4 +62,21 @@ type Transition struct {
 	To             State
 	HumanOnly      bool
 	ReasonRequired bool
+}
+
+// Task is the stored task. Revision counts the changes since creation and is
+// the expected revision for the next transition.
+type Task struct {
+	WorkspaceID uuid.UUID
+	ID          uuid.UUID
+	Title       string
+	Objective   string
+	Kind        Kind
+	State       State
+	OwnerID     uuid.UUID
+	AssigneeID  *uuid.UUID // nil when unassigned
+	Revision    int64
+	CreatedBy   uuid.UUID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }

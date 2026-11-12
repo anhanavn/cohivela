@@ -1,9 +1,12 @@
 package task
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/tenancy"
@@ -134,4 +137,48 @@ func CheckExpectedRevision(current, expected int64) error {
 		}, nil)
 	}
 	return nil
+}
+
+// Limits of architecture/07-cross-cutting.md §7.9; migration 00002 mirrors them.
+const (
+	MaxTitleChars     = 200
+	MaxObjectiveBytes = 8192
+)
+
+// subjectKeyFormat is the subject-key format of architecture/03-domain-model.md §3.4.
+var subjectKeyFormat = regexp.MustCompile(`^[a-z0-9._:/-]{1,128}$`)
+
+func checkCreate(op string, in CreateInput) error {
+	invalid := func(field, rule string) error {
+		return errs.E(errs.Invalid, op, map[string]string{"field": field, "rule": rule}, nil)
+	}
+	if rule := textRule(in.Title, utf8.RuneCountInString(in.Title) > MaxTitleChars); rule != "" {
+		return invalid("title", rule)
+	}
+	if rule := textRule(in.Objective, len(in.Objective) > MaxObjectiveBytes); rule != "" {
+		return invalid("objective", rule)
+	}
+	switch {
+	case !in.Kind.Valid():
+		return invalid("kind", "unknown_kind")
+	case in.OwnerID == uuid.Nil:
+		return invalid("owner_id", "required")
+	case in.AssigneeID != nil && *in.AssigneeID == uuid.Nil:
+		return invalid("assignee_id", "nil_uuid")
+	}
+	return nil
+}
+
+// textRule returns the rule a required text field breaks, or "": valid UTF-8
+// without NUL, not empty, and not too long.
+func textRule(s string, tooLong bool) string {
+	switch {
+	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
+		return "utf8_without_nul"
+	case s == "":
+		return "required"
+	case tooLong:
+		return "max_length"
+	}
+	return ""
 }
