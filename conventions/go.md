@@ -222,7 +222,7 @@ How to check: every new exported identifier in the diff has a comment that start
 
 ## DEP — Dependencies
 
-The direct dependencies today are `github.com/jackc/pgx/v5` and `github.com/pressly/goose/v3` (ADR-0012). One more is accepted but not yet added: `github.com/google/uuid` (ADR-0008). It is added when the code first needs it.
+The direct dependencies today are `github.com/jackc/pgx/v5`, `github.com/pressly/goose/v3` (ADR-0012) and `github.com/google/uuid` (ADR-0008).
 
 | ID | Rule | Severity | Why |
 |---|---|---|---|

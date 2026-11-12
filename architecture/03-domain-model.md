@@ -29,7 +29,7 @@ flowchart LR
   | `agent` | A coding agent or other model-driven client | No, never |
   | `service` | A deterministic automation (importer, worker) | No |
 
-- An **actor** is the principal performing the current operation, resolved by the adapter before the service is called. A disabled principal cannot act.
+- An **actor** is the principal performing the current operation, resolved by the adapter before the service is called. A disabled principal cannot act: resolution returns `not_found`, exactly as for an unknown handle or workspace, so the response does not reveal which one it was.
 
 The kind is the first and coarsest authority check. Roles and delegation are added in M4; they can only narrow what the kind allows, never widen it.
 

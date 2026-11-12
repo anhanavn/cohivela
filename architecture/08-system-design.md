@@ -340,7 +340,7 @@ classDiagram
     +IsHuman() bool
   }
   class Service {
-    +CreateWorkspace(ctx, in) Workspace
+    +CreateWorkspace(ctx, in) CreateWorkspaceResult
     +AddPrincipal(ctx, actor, in) Principal
     +ListPrincipals(ctx, actor) List~Principal~
     +ResolveActor(ctx, workspaceSlug, handle) Actor
@@ -352,7 +352,7 @@ classDiagram
   Service ..> Actor : resolves
 ```
 
-`RequireKind(actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden`.
+`RequireKind(op, actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden`. `CreateWorkspaceResult` holds the new `Workspace` and its first human `Principal`.
 
 ### `task`
 

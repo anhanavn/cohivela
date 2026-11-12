@@ -204,7 +204,9 @@ internal/
   tenancy/ task/ decision/ validity/ brief/
   platform/
     postgres/ errs/ ids/ clock/ hashing/ idempotency/ migrations/ config/
-    postgres/postgrestest/ test helpers: database URL, fresh workspace per test
+    postgres/postgrestest/ test helpers: database URLs, pools, schema and grant checks
+    clock/clocktest/       stepping clock for tests
+  tenancy/tenancytest/     test helper: fresh workspace and principals through the service
   archtest/                architecture rules as tests
 architecture/              this design
 conventions/               coding, SQL, testing, documentation and review rules
