@@ -4,53 +4,33 @@ Guidance for Claude Code (and humans) working in this repository.
 
 ## Project
 
-Cohivela is a decision layer shared by people and coding agents. Decision records capture:
+Cohivela is a decision layer shared by people and coding agents. A *decision record* holds one question. Agents and people propose answers as immutable *revisions*, each naming the chosen option and the rejected alternatives with reasons. Only a human accepts or rejects a revision, bound to that exact revision and its content hash. A human *validation* records which version of each declared dependency was checked; a newer dependency version derives the decision as *needs revalidation*. An agent starting a *task* reads a *brief* of the decisions it depends on. The full summary is [The design in one page](architecture/README.md#the-design-in-one-page); terms are defined in the [glossary](architecture/glossary.md).
 
-- the chosen option and the rejected alternatives with reasons;
-- who validated a decision, and against which version or data window;
-- when it needs revalidation.
-
-Agents read decisions over MCP, within permissions. Tasks, handoffs and governed automations are built on the same evidence model. The project is **pre-alpha**.
+The project is **pre-alpha**. Milestones ([architecture/README.md](architecture/README.md#milestones-covered)): M1 headless core and CLI; M2 local MCP server for agents; M3 worker and durable jobs *(planned)*; M4 HTTP API, identity and row-level security *(planned)*.
 
 ## Stack
 
-- **Core:** Go modular monolith (one codebase; API and worker entry points as they become necessary).
-- **Storage:** PostgreSQL is the system of record, including durable jobs. No Redis, Kafka, graph or vector database unless a measured need is recorded.
-- **Dashboard:** TypeScript. Not started.
-- **Python:** only for justified offline evaluation work, never in the request path.
+- **Core:** one Go module and one binary, `cohivela`, with a subcommand per entry point; a modular monolith ([ADR-0002](architecture/decisions/0002-modular-monolith-single-binary.md)).
+- **Storage:** PostgreSQL is the system of record and the only datastore ([ADR-0003](architecture/decisions/0003-postgresql-only-datastore.md)).
+- **No model calls in the core** ([ADR-0013](architecture/decisions/0013-no-model-calls-in-the-core.md)).
+- **Dashboard:** a separate project built later on the public HTTP API (M4, planned).
 
 ## Design invariants
 
-These invariants are pending formal ratification. Treat them as binding: changing one requires an explicit decision record, not a code change.
-
-1. **Authority is deterministic.** Permissions, state transitions and human decisions are enforced in code. Model output and source text are untrusted data: they may propose, but never grant rights or approve.
-2. **Revisions are immutable** and carry provenance (source, version, observed time). Corrections create new revisions.
-3. **Independent states stay independent:** knowledge status, lifecycle, implementation state, validation/applicability, task completion, run success, approval and delivery.
-4. **Human decisions bind** an exact revision, content hash and (where content is published) audience. Editing invalidates the decision. Expiry never means approval.
-5. **Missing data is explicit.** No validation is "unknown". An unavailable source is not zero. A stale observation is not healthy. Correlation is not a root cause.
-6. **Tenant isolation is structural.** Every tenant-owned row carries `workspace_id`, and references between tenant rows include it (composite keys), so an identifier from another workspace cannot be linked.
-7. **Mutations use expected revisions** (optimistic concurrency) and scoped idempotency keys. No last-writer-wins for decisions.
-8. **External effects go through an intent record.** Unknown outcomes are reconciled before any retry.
-9. **Derived content respects source permissions.** Summaries, counts, titles, notifications and exports must not reveal anything the reader cannot read at the source.
+The nine [design invariants](architecture/README.md#design-invariants) are binding; read them before writing code. Changing one requires a decision record, never just a code change. They are not restated here so that there is only one wording.
 
 ## Engineering conventions
 
+- **The conventions in [`conventions/`](conventions/README.md) are binding**: the [index](conventions/README.md) (rule IDs and severity scale), [Go](conventions/go.md), [SQL and migrations](conventions/sql.md), [testing](conventions/testing.md), [documentation](conventions/documentation.md) and [review](conventions/review.md). Every review, by a person or an agent, follows [conventions/review.md](conventions/review.md): its role map, lens order, finding format with rule IDs, severity, verdict and report template. Where a convention and `architecture/` disagree, the architecture wins; the bullets below only summarize, and the conventions win over them.
 - **The design in [`architecture/`](architecture/README.md) is binding.** Read the overview, [modules](architecture/02-modules.md) and [domain model](architecture/03-domain-model.md) before writing code. If code must differ from the design, change the design first through a [decision record](architecture/decisions/README.md).
-- [CONTRIBUTING.md](CONTRIBUTING.md) defines branches, commits, pull requests, coding and testing standards. It applies to agents as well as people.
-- Organize Go code by domain module under `internal/`, with entry points under `cmd/`. Modules own their tables and expose application services; they never query each other's tables, and cross-module atomicity passes a transaction (`postgres.DBTX`) into the other module's exported function.
-- `context.Context` is the first parameter of anything doing I/O. Wrap errors with `%w`; compare with `errors.Is/As`. No panics for expected failures.
-- Inject time and ID generation where behavior depends on them. Truncate times to microseconds to match `timestamptz`.
-- SQL is parameterized. Keep transactions short; never call a network service or model inside a transaction.
-- Store instants as `timestamptz` in UTC. Store user-facing schedules with an IANA time zone.
-- Logs use `log/slog` and write to stderr. They contain identifiers and error classes, never secrets or customer content.
-- Tests are table-driven, cover failure paths and concurrency, and run against a real PostgreSQL for persistence code. A database test may skip only when its URL is unset, and `COHIVELA_REQUIRE_DB=1` turns that skip into a failure.
-- Comments and documentation are in English and explain *why*.
-- A new dependency, service or datastore needs a stated reason in the pull request.
+- **Documentation first.** Design is written and reviewed before code. Every change that alters behavior, interfaces or design updates the documents [DOC-SYNC-01](conventions/documentation.md#sync--keeping-documents-true) lists in the same branch. Documents state only what is true and get an independent review (the `solution-architect` agent for `architecture/` and ADRs, `code-reviewer` otherwise) before they are merged into `develop` ([REV-PROC-01](conventions/review.md#proc--when-reviews-happen-and-who-reviews)).
+- [CONTRIBUTING.md](CONTRIBUTING.md) defines the workflow: setup, branches, commits, pull requests and releases. It applies to agents as well as people.
+- Rules most often missed, each defined in the conventions: module boundaries and table ownership (GO-LAYOUT-, SQL-QRY-04); `context.Context` first for I/O (GO-CTX-01); errors wrapped with `%w` and inspected with `errors.Is/As` (GO-ERR-01, GO-ERR-03); injected clock and IDs, UTC truncated to microseconds (GO-TIME-01, GO-TIME-02); parameterized SQL scoped to the workspace and no external call inside a transaction (SQL-QRY-01, SQL-QRY-02, SQL-TX-03); no content or secrets in logs or errors (GO-LOG-02, GO-SEC-01); real PostgreSQL for persistence tests, which skip only when their URL is unset (TEST-DB-01, TEST-DB-02); a justified dependency (GO-DEP-01).
 
 ## Git workflow
 
-- `main` holds releases only. `develop` is the integration branch and must always pass `make check`.
-- Work happens on `feature/<issue-or-work-package>-<slug>` branches created from `develop` (also `fix/`, `docs/`; see CONTRIBUTING §3). They are merged back with `--no-ff` when the work is verified. Releases merge `develop` into `main`.
+- `main` holds releases only. `develop` is the integration branch and always passes `make check` and `make test-db`; nobody commits to it directly.
+- Work happens on `feature/<issue>-<slug>` (or `feature/<slug>`) branches created from `develop` (also `fix/`, `docs/`; see CONTRIBUTING §3). They are merged back with `--no-ff` only when the required reviews meet every merge criterion of [conventions/review.md](conventions/review.md) except the maintainer's approval, and only a maintainer pushes the merge (REV-PROC-07, REV-PROC-08). Releases merge `develop` into `main`.
 - Commit small and often. Messages follow Conventional Commits with a module scope, in English and the imperative (`feat(decision): add propose`, `test(task): cover illegal transitions`).
 
 ## Commands
@@ -58,6 +38,6 @@ These invariants are pending formal ratification. Treat them as binding: changin
 | Command | Purpose |
 |---|---|
 | `make db-up` / `make db-down` | Start or stop local PostgreSQL 18 (Docker Compose) |
-| `make check` | Format check, vet, unit tests. Must pass before every commit to `develop` |
+| `make check` | Format check, vet, unit tests. Must pass on every commit |
 | `make test-db` | All tests with `-race`; database tests fail instead of skipping |
 | `make build` | Build `./bin/cohivela` |

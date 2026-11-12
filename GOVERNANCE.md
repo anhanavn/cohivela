@@ -8,11 +8,11 @@ This document describes how decisions are made in the Cohivela project and how p
 |---|---|---|
 | **User** | Anyone using Cohivela | Open issues, join discussions |
 | **Contributor** | Anyone whose pull request was merged | Everything a user can; be assigned issues |
-| **Maintainer** | Listed in the `CODEOWNERS` file (published with the first public release) | Review and merge pull requests, triage issues, accept decision records, cut releases |
+| **Maintainer** | The founding maintainer, who owns the repository, and anyone added under [Becoming a maintainer](#becoming-a-maintainer). A published list of maintainers (`CODEOWNERS` or `MAINTAINERS.md`) is planned; it does not exist yet | Review and merge pull requests, triage issues, accept decision records, cut releases |
 
 ## How decisions are made
 
-1. **Everyday changes** are decided in pull request review. One maintainer approval and passing CI are enough.
+1. **Everyday changes** are decided in pull request review. A change merges when it meets the merge criteria of [conventions/review.md](conventions/review.md#verdict--verdict-and-merge-criteria) (REV-VERDICT-02), which include the required reviews, real test evidence and a maintainer's approval.
 2. **Significant design changes** (see [CONTRIBUTING.md §8](CONTRIBUTING.md#8-changes-that-need-extra-care)) are proposed as an [architecture decision record](architecture/decisions/README.md) and discussed in its pull request for at least five working days, unless urgent for security.
 3. Maintainers seek **consensus**. If consensus is not reached, the project lead decides and records the reasoning and the rejected options in the decision record.
 4. Decisions are reversible by the same process: a new decision record that supersedes the old one.

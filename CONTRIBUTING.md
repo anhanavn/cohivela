@@ -60,6 +60,8 @@ make test-db            # must pass, not skip
 cmd/cohivela/        entry point
 internal/            all Go code; see architecture/02-modules.md
 architecture/        design documents and decision records
+conventions/         binding engineering and review conventions, with rule IDs
+.claude/agents/      instructions for the project's AI agents, including reviewers
 deploy/dev/          local development database setup
 ```
 
@@ -68,8 +70,8 @@ deploy/dev/          local development database setup
 | Branch | Purpose | Rules |
 |---|---|---|
 | `main` | Released code only | Every merge is a release and is tagged `vMAJOR.MINOR.PATCH`. No direct commits |
-| `develop` | Integration branch | Always passes `make check` and `make test-db`. No direct commits; changes arrive by pull request |
-| `feature/<issue>-<slug>` | New behavior | Branched from `develop`, e.g. `feature/42-decision-propose`. Maintainers may use a work-package ID instead of an issue number |
+| `develop` | Integration branch | Always passes `make check` and `make test-db`. No direct commits; changes arrive by a reviewed pull request or by a reviewed local merge that a maintainer pushes (§5) |
+| `feature/<issue>-<slug>` | New behavior | Branched from `develop`, e.g. `feature/42-decision-propose`; `feature/<slug>` when there is no issue. Branch and merge names never carry internal planning IDs |
 | `fix/<issue>-<slug>` | Bug fixes | Branched from `develop` |
 | `docs/<slug>` | Documentation only | Branched from `develop` |
 | `release/vX.Y.Z` | Release preparation | Branched from `develop`, merged into `main` and back into `develop` |
@@ -102,7 +104,7 @@ Signed-off-by: Your Name <you@example.com>
 | `ci` | Continuous integration |
 | `chore` | Anything else that does not touch behavior |
 
-- **Scope** is the module or area: `decision`, `validity`, `task`, `tenancy`, `brief`, `cli`, `mcp`, `postgres`, `migrations`, `architecture`.
+- **Scope** is the module or area: `decision`, `validity`, `task`, `tenancy`, `brief`, `cli`, `mcp`, `postgres`, `migrations`, `build`, `architecture`, `conventions`, `agents`. The scope may be omitted for a change that spans several areas, e.g. `chore: remove stale references`.
 - **Summary** is at most 72 characters, imperative: "add expected-revision check", not "added" or "adds".
 - **Body** explains *why*. The diff already shows *what*.
 - A breaking change adds `!` after the type or scope and a `BREAKING CHANGE:` footer.
@@ -119,56 +121,58 @@ Signed-off-by: Your Name <you@example.com>
 
 ### Review
 
-- Every pull request needs approval from at least one maintainer and a passing CI run.
-- Reviewers check, in order: invariants and authority, tenant isolation, concurrency and idempotency, error handling, tests (including failure paths), then style.
+The review process is defined in [conventions/review.md](conventions/review.md): who reviews which change, the order in which reviewers look, how findings cite rule IDs, the [severity scale](conventions/README.md#severity), the verdict and the merge criteria. People and review agents follow it alike.
+
+- Every pull request needs the reviews the [role map](conventions/review.md#proc--when-reviews-happen-and-who-reviews) requires and approval from at least one maintainer. A passing CI run is also required once a CI workflow exists *(planned, not enforced yet)*.
+- Reviewers apply the lenses in the order of [review.md](conventions/review.md#order--review-order), starting with invariants and authority, tenant isolation, concurrency and idempotency, and errors, and post each review in the report format it defines.
 - Reviewers comment on the code, never on the person. Authors respond to every comment, either with a change or a reason.
-- Changes listed in §8 need an accepted decision record or explicit maintainer sign-off on that specific point.
+- Changes listed in §8 link an accepted decision record; maintainer sign-off does not replace it ([DOC-ADR-02](conventions/documentation.md#adr--architecture-decision-records)).
+
+### Maintainer local merge
+
+Instead of a merged pull request, a branch may reach `develop` through a local `--no-ff` merge, made by a maintainer or by an agent working for one, that a maintainer then pushes. Only a maintainer pushes, and the same reviews and merge criteria apply ([REV-PROC-01, REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)):
+
+- the merge is made only on a head commit whose required reviews meet every merge criterion except the maintainer's approval;
+- the merge commit message names each required reviewer role and its verdict;
+- the merge reaches `develop` only when a maintainer who read those reviews pushes it. A later commit needs a new review first ([REV-VERDICT-03](conventions/review.md#verdict--verdict-and-merge-criteria)).
 
 ## 6. Coding standards
 
+The rules for code, SQL, tests and documents live in [`conventions/`](conventions/README.md), which is binding. Each rule has a stable ID (for example `GO-ERR-02`) and a default severity, and reviews cite those IDs. This section is only a summary: where it and a convention differ, the convention wins, and where a convention and `architecture/` differ, the architecture wins.
+
+| Document | Covers |
+|---|---|
+| [Go](conventions/go.md) (`GO-`) | Package layout and module boundaries, naming, service contracts, errors, context, concurrency, time and IDs, logging, CLI, security, comments, dependencies, formatting |
+| [SQL and migrations](conventions/sql.md) (`SQL-`) | Schema, tenant keys, queries, transactions, locks and idempotency, database errors, roles and grants, migrations, indexes |
+| [Testing](conventions/testing.md) (`TEST-`) | See §7 |
+| [Documentation](conventions/documentation.md) (`DOC-`) | See *Documentation* below |
+| [Review](conventions/review.md) (`REV-`) | See §5 |
+
 ### Go
 
-- `gofmt` and `go vet` clean. Follow [Effective Go](https://go.dev/doc/effective_go) and the [Go code review comments](https://go.dev/wiki/CodeReviewComments).
-- `context.Context` is the first parameter of anything that does I/O.
-- Errors wrap with `%w` and are compared with `errors.Is` / `errors.As`. Service errors wrap a kind from `internal/platform/errs`. No `panic` for expected failures.
-- Time and IDs come from injected `clock.Clock` and `ids.Generator`, never `time.Now()` or `uuid.New()` in domain code.
-- Pure rules (state machines, derivations, normalization) take no context, clock or database.
-- Follow the module rules in [architecture/02-modules.md](architecture/02-modules.md): a module never queries another module's tables.
-- Logs use `log/slog` on stderr and contain identifiers and error kinds, **never** content, secrets or connection strings.
-- Comments and documentation are in English and explain *why*. Exported identifiers have doc comments.
+Code is `gofmt` and `go vet` clean (`make check`) and follows the module boundaries in [architecture/02-modules.md](architecture/02-modules.md). The rules most often missed: `context.Context` first for I/O, errors wrapped with `%w`, time and IDs injected, and no content or secrets in logs. See [conventions/go.md](conventions/go.md).
 
 ### SQL
 
-- Parameterized queries only. Never build SQL from user input.
-- Every query on a tenant table filters by `workspace_id`.
-- Every write to a versioned row is a conditional update on the expected revision.
-- Keep transactions short. Never call the network or a model inside a transaction.
-- Follow the naming and key conventions in [architecture/04-data-model.md](architecture/04-data-model.md#41-conventions).
+SQL text is constant and takes values only as parameters, every query on a tenant table filters by `workspace_id`, versioned rows change only by a conditional update on the expected revision, and transactions stay short with no network or model call inside. See [conventions/sql.md](conventions/sql.md) and the [data model](architecture/04-data-model.md).
 
 ### Documentation
 
-- English, plain and direct. Short sentences. Define a term once in the [glossary](architecture/glossary.md) and use it consistently.
-- Diagrams are Mermaid in Markdown so they are reviewed like code.
+Documentation is a first-class deliverable: the design is written before the code, and a change is not done until the documents describe it accurately. A change to behavior, interfaces or design updates the affected `architecture/` pages, the glossary, the README and `CHANGELOG.md` in the same pull request. Documents state only what is true and verified, label planned work, and are reviewed with the same care as code. The rules (what lives where, keeping documents in sync, truth, ADRs, style and nothing private in public files) are in [conventions/documentation.md](conventions/documentation.md).
 
 ## 7. Testing
 
-- Tests are **table-driven** and cover failure paths, not only the happy path.
-- Persistence code is tested against **real PostgreSQL**, never mocks. A database test may skip only when `COHIVELA_TEST_DATABASE_URL` is unset; `make test-db` sets `COHIVELA_REQUIRE_DB=1`, which turns a skip into a failure.
-- Each test creates its own workspace and never truncates tables, so tests run in parallel.
-- Concurrency rules are tested with two connections that both try to commit.
-- Every module has at least one cross-workspace negative test.
-- A bug fix starts with a test that fails without the fix.
+Tests are table-driven and cover failure paths, concurrency and cross-workspace access, not only the happy path. Persistence code is tested against real PostgreSQL, never mocks. A database test may skip only when `COHIVELA_TEST_DATABASE_URL` is unset; `make test-db` sets `COHIVELA_REQUIRE_DB=1`, which turns a skip into a failure. A bug fix starts with a test that fails without the fix. Every pull request carries real `make check` output, and real `make test-db` output when it touches persistence. The rules are in [conventions/testing.md](conventions/testing.md).
 
 ## 8. Changes that need extra care
 
-These changes need an accepted [decision record](architecture/decisions/README.md) (or, for small cases, explicit maintainer sign-off in the review):
+A change to anything listed under [When to write one](architecture/decisions/README.md#when-to-write-one) needs an accepted [decision record](architecture/decisions/README.md) before it merges, and the pull request links it ([DOC-ADR-01, DOC-ADR-02](conventions/documentation.md#adr--architecture-decision-records)). Maintainer sign-off does not replace the decision record. That list covers:
 
 - any [design invariant](architecture/README.md#design-invariants);
-- authority rules, principal kinds, database roles or grants;
-- immutable tables, keys, composite foreign keys;
-- module boundaries or table ownership;
-- public interfaces: CLI commands, flags, exit codes, `--json` shapes, MCP tools, HTTP routes;
-- a new datastore, service, or framework-level dependency.
+- a module boundary, table ownership or the communication rules;
+- an immutable table, a key, an authority rule or a database role;
+- a public interface contract (CLI, MCP, HTTP, exit codes, JSON shapes);
+- a new datastore, service or framework-level dependency.
 
 ### Adding a migration
 
