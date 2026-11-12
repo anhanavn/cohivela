@@ -1,0 +1,129 @@
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
+)
+
+func TestIntegrationTxHelpersRetrySerializationFailuresAndDeadlocks(t *testing.T) {
+	t.Parallel()
+	pool := postgrestest.Pool(t, postgrestest.URL(t))
+	helpers := map[string]func(context.Context, func(pgx.Tx) error) error{
+		"InTx":         func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InTx(ctx, pool, fn) },
+		"InReadTx":     func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InReadTx(ctx, pool, fn) },
+		"InSnapshotTx": func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InSnapshotTx(ctx, pool, fn) },
+	}
+	serialization := &pgconn.PgError{Code: "40001"}
+	tests := []struct {
+		name         string
+		failFirst    int   // attempts that fail before one succeeds
+		err          error // returned by a failing attempt
+		wantAttempts int
+		wantKind     errs.Kind // "" with wantNil means success
+		wantNil      bool
+	}{
+		{"success runs once", 0, nil, 1, "", true},
+		{"one serialization failure is retried", 1, serialization, 2, "", true},
+		{"a deadlock wrapped in errs.Error is retried", 1, errs.E(errs.Conflict, "store", nil, &pgconn.PgError{Code: "40P01"}), 2, "", true},
+		{"three failures exhaust the retries", 3, serialization, 3, errs.Unavailable, false},
+		{"other errors are not retried", 3, errs.E(errs.NotFound, "store", nil, nil), 1, errs.NotFound, false},
+		{"other PostgreSQL errors are not retried", 3, &pgconn.PgError{Code: "23505"}, 1, "", false},
+	}
+	for name, helper := range helpers {
+		for _, tt := range tests {
+			t.Run(name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				attempts := 0
+				err := helper(ctx, func(tx pgx.Tx) error {
+					attempts++
+					if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {
+						return err
+					}
+					if attempts <= tt.failFirst {
+						return tt.err
+					}
+					return nil
+				})
+				if attempts != tt.wantAttempts {
+					t.Errorf("attempts = %d, want %d", attempts, tt.wantAttempts)
+				}
+				if tt.wantNil != (err == nil) {
+					t.Fatalf("error = %v, want nil: %v", err, tt.wantNil)
+				}
+				if !tt.wantNil && errs.KindOf(err) != tt.wantKind {
+					t.Errorf("kind = %q, want %q", errs.KindOf(err), tt.wantKind)
+				}
+				if tt.wantKind == errs.Unavailable {
+					if _, ok := errors.AsType[*pgconn.PgError](err); !ok {
+						t.Errorf("error %v lost its PostgreSQL cause", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestIntegrationInReadTxIsReadOnly(t *testing.T) {
+	t.Parallel()
+	pool := postgrestest.Pool(t, postgrestest.URL(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := postgres.InReadTx(ctx, pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "CREATE TEMPORARY TABLE read_only_probe (id int)")
+		return err
+	})
+	postgrestest.RequirePgError(t, err, "25006", "") // read_only_sql_transaction
+}
+
+func TestClassifyMapsOnlyUnmappedErrors(t *testing.T) {
+	t.Parallel()
+	mapped := errs.E(errs.RevisionConflict, "store", nil, &pgconn.PgError{Code: "23505"})
+	tests := []struct {
+		name     string
+		err      error
+		wantKind errs.Kind
+		same     bool // returned unchanged
+	}{
+		{"nil stays nil", nil, "", true},
+		{"a mapped error keeps its kind", mapped, errs.RevisionConflict, true},
+		{"unique violation is a conflict", &pgconn.PgError{Code: "23505", ConstraintName: "x_key", Message: "canary"}, errs.Conflict, false},
+		{"foreign key violation is invalid", &pgconn.PgError{Code: "23503"}, errs.Invalid, false},
+		{"check violation is invalid", &pgconn.PgError{Code: "23514"}, errs.Invalid, false},
+		{"serialization failure is left for retry", &pgconn.PgError{Code: "40001"}, "", true},
+		{"other PostgreSQL errors are a bug", &pgconn.PgError{Code: "42501"}, "", true},
+		{"anything else is unavailable", context.DeadlineExceeded, errs.Unavailable, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := postgres.Classify("op", tt.err)
+			if errs.KindOf(got) != tt.wantKind {
+				t.Errorf("kind = %q, want %q", errs.KindOf(got), tt.wantKind)
+			}
+			if tt.same && got != tt.err {
+				t.Errorf("Classify = %v, want the error unchanged", got)
+			}
+			if got != nil && tt.err != nil && !errors.Is(got, tt.err) {
+				t.Errorf("Classify dropped the cause")
+			}
+			if e, ok := errors.AsType[*errs.Error](got); ok && !tt.same {
+				for _, v := range e.Detail {
+					if v == "canary" {
+						t.Errorf("detail %v carries PostgreSQL message text", e.Detail)
+					}
+				}
+			}
+		})
+	}
+}
