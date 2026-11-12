@@ -46,6 +46,9 @@ func TestGoldenVectors(t *testing.T) {
 	}{
 		{"Sum", Sum("cohivela.test.v1", sample{Title: "a<b>&c é", Items: []string{"z", "a"}, Count: 2}),
 			"c9e34b09f72c0700245c0c6bf411af637239d7767dc63f0acb6974d497dbd16e"},
+		// encoding/json escapes U+2028 and U+2029 even without HTML escaping.
+		{"Sum with line and paragraph separators", Sum("cohivela.test.v1", sample{Title: "a\u2028b\u2029c"}),
+			"9ec9302eeb0580139d42176a74b223c3ca6dc40b4e0a2cee8353a3d1a8e00d0f"},
 		{"Raw", Raw("cohivela.revalidation.v1", []byte("contract:reserve-ip"), []byte("\n"), make([]byte, 32), make([]byte, 32)),
 			"93bf52e07aea9bf2edfe75651bfe602d008c1cff4778f7d2d5364eb65d027155"},
 	}

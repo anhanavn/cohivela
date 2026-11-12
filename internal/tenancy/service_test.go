@@ -48,6 +48,17 @@ func workspaceCount(t testing.TB, env tenancytest.Env, slug string) int {
 	return n
 }
 
+// claimCount counts the idempotency claims of the actor's workspace: an
+// assertion-only SELECT (TEST-DB-08).
+func claimCount(t testing.TB, env tenancytest.Env, actor tenancy.Actor) int {
+	t.Helper()
+	var n int
+	if err := env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, actor.WorkspaceID).Scan(&n); err != nil {
+		t.Fatalf("count claims: %v", err)
+	}
+	return n
+}
+
 func TestIntegrationCreateWorkspaceCreatesTheFirstHuman(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
@@ -148,6 +159,7 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("list before: %v", err)
 			}
+			beforeClaims := claimCount(t, env, human)
 			_, err = env.Tenancy.AddPrincipal(testCtx(t), tt.actor, tt.in)
 			requireKind(t, err, tt.kind, tt.field)
 			after, err := env.Tenancy.ListPrincipals(testCtx(t), human)
@@ -156,6 +168,9 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 			}
 			if len(after) != len(before) {
 				t.Errorf("principals = %d, want %d (nothing written)", len(after), len(before))
+			}
+			if claims := claimCount(t, env, human); claims != beforeClaims {
+				t.Errorf("idempotency claims = %d, want %d: the key stays unclaimed", claims, beforeClaims)
 			}
 		})
 	}

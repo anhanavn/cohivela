@@ -69,6 +69,16 @@ func (f fixture) counts(t testing.TB, workspaceID uuid.UUID) (tasks, transitions
 	return tasks, transitions
 }
 
+// claims counts the idempotency claims of a workspace: an assertion-only SELECT.
+func (f fixture) claims(t testing.TB, workspaceID uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := f.env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, workspaceID).Scan(&n); err != nil {
+		t.Fatalf("count claims: %v", err)
+	}
+	return n
+}
+
 func requireKind(t testing.TB, err error, kind errs.Kind, detail string) {
 	t.Helper()
 	if errs.KindOf(err) != kind {
@@ -140,10 +150,14 @@ func TestIntegrationCreateRejectsBadInputAndWritesNothing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			beforeTasks, beforeLog := f.counts(t, f.human.WorkspaceID)
+			beforeClaims := f.claims(t, f.human.WorkspaceID)
 			_, err := f.tasks.Create(testCtx(t), f.agent, tt.in)
 			requireKind(t, err, tt.kind, tt.detail)
 			if tasks, log := f.counts(t, f.human.WorkspaceID); tasks != beforeTasks || log != beforeLog {
 				t.Errorf("rows = (%d, %d), want (%d, %d): nothing written", tasks, log, beforeTasks, beforeLog)
+			}
+			if claims := f.claims(t, f.human.WorkspaceID); claims != beforeClaims {
+				t.Errorf("idempotency claims = %d, want %d: the key stays unclaimed", claims, beforeClaims)
 			}
 		})
 	}
@@ -338,7 +352,11 @@ func TestIntegrationAddSubject(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			before := f.claims(t, tt.actor.WorkspaceID)
 			requireKind(t, f.tasks.AddSubject(testCtx(t), tt.actor, tt.in), tt.kind, tt.detail)
+			if after := f.claims(t, tt.actor.WorkspaceID); after != before {
+				t.Errorf("idempotency claims = %d, want %d: the key stays unclaimed", after, before)
+			}
 		})
 	}
 

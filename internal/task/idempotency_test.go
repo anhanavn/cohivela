@@ -82,6 +82,21 @@ func TestIntegrationIdempotencyKeysAreScopedByPrincipalAndOperation(t *testing.T
 	}
 }
 
+// TestIntegrationFailedCreateLeavesTheKeyFree retries a key after a failure
+// that happened inside the claim's transaction: the retry must run, not
+// replay or conflict (TEST-NEG-04).
+func TestIntegrationFailedCreateLeavesTheKeyFree(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	in := task.CreateInput{Title: "Title", Objective: "Objective", Kind: task.KindOther, OwnerID: f.agent.PrincipalID, IdempotencyKey: tenancytest.NewKey()}
+	_, err := f.tasks.Create(testCtx(t), f.agent, in)
+	requireKind(t, err, errs.Invalid, "rule=human_principal_in_workspace")
+	in.OwnerID = f.human.PrincipalID
+	if tk, err := f.tasks.Create(testCtx(t), f.agent, in); err != nil || tk.OwnerID != f.human.PrincipalID {
+		t.Errorf("retry with the same key = (%+v, %v), want a new task", tk, err)
+	}
+}
+
 func TestIntegrationAddSubjectReplaysAndConflicts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
