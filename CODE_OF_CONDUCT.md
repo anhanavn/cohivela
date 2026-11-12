@@ -6,7 +6,7 @@ In short: be welcoming, be respectful of differing viewpoints, accept constructi
 
 ## Reporting
 
-Report unacceptable behavior privately to the project maintainers at **CONDUCT_CONTACT_TBD** (a dedicated address is published before the repository becomes public). All reports are reviewed promptly and fairly, and the reporter's privacy is respected. Maintainers who are involved in a report do not take part in handling it.
+Report unacceptable behavior privately to the project maintainers by email to **support@cohivela.com**, with "Code of Conduct" in the subject. All reports are reviewed promptly and fairly, and the reporter's privacy is respected. Maintainers who are involved in a report do not take part in handling it.
 
 ## Enforcement
 
