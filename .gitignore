@@ -8,6 +8,8 @@
 /pm/
 # Personal Claude Code settings and instructions.
 /.claude/settings.local.json
+# Maintainer-private planning agent (works with the private planning folder).
+/.claude/agents/orchestrator.md
 /CLAUDE.local.md
 
 # -----------------------------------------------------------------------------
