@@ -9,6 +9,8 @@ import (
 
 	"github.com/anhanavn/cohivela/internal/platform/clock"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/hashing"
+	"github.com/anhanavn/cohivela/internal/platform/idempotency"
 	"github.com/anhanavn/cohivela/internal/platform/ids"
 	"github.com/anhanavn/cohivela/internal/platform/postgres"
 )
@@ -40,9 +42,12 @@ type CreateWorkspaceResult struct {
 	FirstHuman Principal
 }
 
-// CreateWorkspace is the bootstrap operation and takes no actor. A taken slug
-// returns errs.Conflict; there is no idempotency key, the unique slug is the
-// guard (architecture/07-cross-cutting.md §7.4).
+// CreateWorkspace is the bootstrap operation and takes no actor; there is no
+// idempotency key, the unique slug is the guard (architecture/07-cross-cutting.md §7.4).
+//
+// Errors: errs.Invalid for a malformed slug, name, handle or display name,
+// errs.Conflict for a taken slug, errs.Unavailable when the database cannot be
+// reached.
 func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) (CreateWorkspaceResult, error) {
 	const op = "tenancy.CreateWorkspace"
 	if in.FirstHumanDisplayName == "" {
@@ -76,14 +81,36 @@ func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) 
 // AddPrincipalInput adds a principal to the actor's workspace. An empty display
 // name defaults to the handle.
 type AddPrincipalInput struct {
-	Handle      string
-	DisplayName string
-	Kind        Kind
+	Handle         string
+	DisplayName    string
+	Kind           Kind
+	IdempotencyKey string
 }
 
+// addPrincipalRequest is what a retry must repeat exactly: every input that
+// affects the outcome, with the display name default already applied.
+type addPrincipalRequest struct {
+	Handle      string `json:"handle"`
+	DisplayName string `json:"display_name"`
+	Kind        Kind   `json:"kind"`
+}
+
+// Idempotent operations of this module and their request-hash tags (§7.4).
+const (
+	opAddPrincipal  = "tenancy.add_principal"
+	tagAddPrincipal = "cohivela.request.tenancy.add_principal.v1"
+)
+
 // AddPrincipal adds a principal to the actor's workspace. Only humans may add
-// principals (architecture/03-domain-model.md §3.7); a taken handle returns
-// errs.Conflict.
+// principals (architecture/03-domain-model.md §3.7).
+//
+// A retry with the same IdempotencyKey and request returns the principal the
+// first call created.
+//
+// Errors: errs.Invalid for an unknown kind, a malformed handle, display name
+// or idempotency key; errs.Forbidden for an agent or service actor;
+// errs.Conflict for a taken handle; errs.IdempotencyConflict for a key reused
+// with a different request; errs.Unavailable when the database cannot be reached.
 func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipalInput) (Principal, error) {
 	const op = "tenancy.AddPrincipal"
 	if in.DisplayName == "" {
@@ -92,26 +119,42 @@ func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipal
 	if !in.Kind.Valid() {
 		return Principal{}, invalidField(op, "kind", "unknown_kind")
 	}
-	if err := firstErr(checkHandle(op, in.Handle), checkName(op, "display_name", in.DisplayName)); err != nil {
+	if err := firstErr(checkHandle(op, in.Handle), checkName(op, "display_name", in.DisplayName),
+		idempotency.CheckKey(op, in.IdempotencyKey)); err != nil {
 		return Principal{}, err
 	}
 	if err := RequireKind(op, actor, KindHuman); err != nil {
 		return Principal{}, err
 	}
 
+	now := s.clock.Now()
 	p := Principal{WorkspaceID: actor.WorkspaceID, ID: s.ids.New(), Kind: in.Kind, Handle: in.Handle,
-		DisplayName: in.DisplayName, CreatedAt: s.clock.Now()}
+		DisplayName: in.DisplayName, CreatedAt: now}
+	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opAddPrincipal, Key: in.IdempotencyKey}
+	hash := hashing.Sum(tagAddPrincipal, addPrincipalRequest{Handle: in.Handle, DisplayName: in.DisplayName, Kind: in.Kind})
+	var out Principal
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		return mapWriteError(op, insertPrincipal(ctx, tx, actor.WorkspaceID, p))
+		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
+			return p.ID.String(), mapWriteError(op, insertPrincipal(ctx, tx, actor.WorkspaceID, p))
+		})
+		if err != nil {
+			return err
+		}
+		if !replayed {
+			out = p
+			return nil
+		}
+		out, err = principalByID(ctx, tx, actor.WorkspaceID, ref)
+		return postgres.Classify(op, err)
 	})
 	if err != nil {
 		return Principal{}, err
 	}
-	return p, nil
+	return out, nil
 }
 
 // ListPrincipals lists the principals of the actor's workspace by handle,
-// including disabled ones.
+// including disabled ones. errs.Unavailable when the database cannot be reached.
 func (s *Service) ListPrincipals(ctx context.Context, actor Actor) ([]Principal, error) {
 	const op = "tenancy.ListPrincipals"
 	var out []Principal
@@ -126,7 +169,9 @@ func (s *Service) ListPrincipals(ctx context.Context, actor Actor) ([]Principal,
 // ResolveActor finds the principal that acts: the one with handle in the
 // workspace with workspaceSlug, if it is not disabled. An unknown workspace,
 // an unknown handle and a disabled principal all return errs.NotFound with the
-// same detail, so resolution does not reveal which part failed.
+// same detail, so resolution does not reveal which part failed. A malformed
+// slug or handle is errs.Invalid; errs.Unavailable when the database cannot be
+// reached.
 func (s *Service) ResolveActor(ctx context.Context, workspaceSlug, handle string) (Actor, error) {
 	const op = "tenancy.ResolveActor"
 	if err := firstErr(checkSlug(op, workspaceSlug), checkHandle(op, handle)); err != nil {
@@ -149,6 +194,8 @@ func (s *Service) ResolveActor(ctx context.Context, workspaceSlug, handle string
 
 // PrincipalByHandle finds a principal of the actor's workspace by handle,
 // including a disabled one; adapters use it to resolve --owner and --assignee.
+// Errors: errs.Invalid for a malformed handle, errs.NotFound for a handle not
+// in the workspace, errs.Unavailable when the database cannot be reached.
 func (s *Service) PrincipalByHandle(ctx context.Context, actor Actor, handle string) (Principal, error) {
 	const op = "tenancy.PrincipalByHandle"
 	if err := checkHandle(op, handle); err != nil {

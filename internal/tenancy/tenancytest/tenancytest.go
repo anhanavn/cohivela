@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/anhanavn/cohivela/internal/platform/clock"
@@ -57,7 +58,7 @@ func (e Env) Principal(t testing.TB, human tenancy.Actor, kind tenancy.Kind) ten
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	p, err := e.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{Handle: e.IDs.New().String(), Kind: kind})
+	p, err := e.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: NewKey(), Handle: e.IDs.New().String(), Kind: kind})
 	if err != nil {
 		t.Fatalf("add test principal: %v", err)
 	}
@@ -68,3 +69,6 @@ func (e Env) Principal(t testing.TB, human tenancy.Actor, kind tenancy.Kind) ten
 func ActorOf(p tenancy.Principal) tenancy.Actor {
 	return tenancy.Actor{WorkspaceID: p.WorkspaceID, PrincipalID: p.ID, Kind: p.Kind}
 }
+
+// NewKey returns a fresh idempotency key for one test call.
+func NewKey() string { return uuid.NewString() }

@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -74,6 +75,17 @@ func listPrincipals(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID
 func principalByHandle(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, handle string) (Principal, error) {
 	return scanPrincipal(tx.QueryRow(ctx, `SELECT `+principalColumns+` FROM principals
 		WHERE workspace_id = $1 AND handle = $2`, workspaceID, handle))
+}
+
+// principalByID reads the principal a replayed AddPrincipal created; ref is
+// the ID stored as the claim's result.
+func principalByID(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, ref string) (Principal, error) {
+	id, err := uuid.Parse(ref)
+	if err != nil {
+		return Principal{}, fmt.Errorf("idempotency result is not a principal ID: %w", err)
+	}
+	return scanPrincipal(tx.QueryRow(ctx, `SELECT `+principalColumns+` FROM principals
+		WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
 }
 
 // actorBySlugAndHandle is actor resolution, the other statement that starts

@@ -3,10 +3,8 @@ package task
 import (
 	"context"
 	"errors"
-	"regexp"
+	"fmt"
 	"strconv"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,19 +12,12 @@ import (
 
 	"github.com/anhanavn/cohivela/internal/platform/clock"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/hashing"
+	"github.com/anhanavn/cohivela/internal/platform/idempotency"
 	"github.com/anhanavn/cohivela/internal/platform/ids"
 	"github.com/anhanavn/cohivela/internal/platform/postgres"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
-
-// Limits of architecture/07-cross-cutting.md §7.9; migration 00002 mirrors them.
-const (
-	MaxTitleChars     = 200
-	MaxObjectiveBytes = 8192
-)
-
-// subjectKeyFormat is the subject-key format of architecture/03-domain-model.md §3.4.
-var subjectKeyFormat = regexp.MustCompile(`^[a-z0-9._:/-]{1,128}$`)
 
 // Service creates tasks, moves them through the state machine and records the
 // subjects they depend on.
@@ -44,19 +35,53 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Service
 // CreateInput creates a task in the actor's workspace. OwnerID must be a human
 // principal of that workspace; AssigneeID, when set, any principal of it.
 type CreateInput struct {
-	Title      string
-	Objective  string
-	Kind       Kind
-	OwnerID    uuid.UUID
-	AssigneeID *uuid.UUID
+	Title          string
+	Objective      string
+	Kind           Kind
+	OwnerID        uuid.UUID
+	AssigneeID     *uuid.UUID
+	IdempotencyKey string
 }
+
+// createRequest and addSubjectRequest are what a retry must repeat exactly.
+type createRequest struct {
+	Title      string     `json:"title"`
+	Objective  string     `json:"objective"`
+	Kind       Kind       `json:"kind"`
+	OwnerID    uuid.UUID  `json:"owner_id"`
+	AssigneeID *uuid.UUID `json:"assignee_id"`
+}
+
+type addSubjectRequest struct {
+	TaskID     uuid.UUID `json:"task_id"`
+	SubjectKey string    `json:"subject_key"`
+}
+
+// Idempotent operations of this module and their request-hash tags (§7.4).
+const (
+	opCreate      = "task.create"
+	tagCreate     = "cohivela.request.task.create.v1"
+	opAddSubject  = "task.add_subject"
+	tagAddSubject = "cohivela.request.task.add_subject.v1"
+)
 
 // Create creates a task in state backlog at revision 1 and writes its creation
 // row to the transition log in the same transaction. Every principal kind may
 // create tasks (architecture/03-domain-model.md §3.7).
+//
+// A retry with the same IdempotencyKey and request returns the task the first
+// call created, as it is now.
+//
+// Errors: errs.Invalid for bad input, an owner that is not a human principal
+// of the workspace or an assignee outside it; errs.Forbidden for an actor of
+// an unknown kind; errs.IdempotencyConflict for a key reused with a different
+// request; errs.Unavailable when the database cannot be reached.
 func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInput) (Task, error) {
 	const op = "task.Create"
 	if err := checkCreate(op, in); err != nil {
+		return Task{}, err
+	}
+	if err := idempotency.CheckKey(op, in.IdempotencyKey); err != nil {
 		return Task{}, err
 	}
 	if err := tenancy.RequireKind(op, actor, tenancy.KindHuman, tenancy.KindAgent, tenancy.KindService); err != nil {
@@ -67,55 +92,40 @@ func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInpu
 	t := Task{WorkspaceID: actor.WorkspaceID, ID: s.ids.New(), Title: in.Title, Objective: in.Objective, Kind: in.Kind,
 		State: StateBacklog, OwnerID: in.OwnerID, AssigneeID: in.AssigneeID, Revision: 1,
 		CreatedBy: actor.PrincipalID, CreatedAt: now, UpdatedAt: now}
+	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opCreate, Key: in.IdempotencyKey}
+	hash := hashing.Sum(tagCreate, createRequest{Title: in.Title, Objective: in.Objective, Kind: in.Kind,
+		OwnerID: in.OwnerID, AssigneeID: in.AssigneeID})
+	var out Task
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := insertTask(ctx, tx, actor.WorkspaceID, t); err != nil {
-			return mapWriteError(op, err)
+		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
+			if err := insertTask(ctx, tx, actor.WorkspaceID, t); err != nil {
+				return "", mapWriteError(op, err)
+			}
+			return t.ID.String(), mapWriteError(op, insertTransition(ctx, tx, actor.WorkspaceID, transitionRow{
+				TaskID: t.ID, Revision: 1, To: StateBacklog, ActorID: actor.PrincipalID, At: now}))
+		})
+		if err != nil {
+			return err
 		}
-		return mapWriteError(op, insertTransition(ctx, tx, actor.WorkspaceID, transitionRow{
-			TaskID: t.ID, Revision: 1, To: StateBacklog, ActorID: actor.PrincipalID, At: now}))
+		if !replayed {
+			out = t
+			return nil
+		}
+		id, err := uuid.Parse(ref)
+		if err != nil {
+			return fmt.Errorf("idempotency result is not a task ID: %w", err)
+		}
+		out, err = GetTx(ctx, tx, actor.WorkspaceID, id)
+		return err
 	})
 	if err != nil {
 		return Task{}, err
 	}
-	return t, nil
+	return out, nil
 }
 
-func checkCreate(op string, in CreateInput) error {
-	invalid := func(field, rule string) error {
-		return errs.E(errs.Invalid, op, map[string]string{"field": field, "rule": rule}, nil)
-	}
-	if rule := textRule(in.Title, utf8.RuneCountInString(in.Title) > MaxTitleChars); rule != "" {
-		return invalid("title", rule)
-	}
-	if rule := textRule(in.Objective, len(in.Objective) > MaxObjectiveBytes); rule != "" {
-		return invalid("objective", rule)
-	}
-	switch {
-	case !in.Kind.Valid():
-		return invalid("kind", "unknown_kind")
-	case in.OwnerID == uuid.Nil:
-		return invalid("owner_id", "required")
-	case in.AssigneeID != nil && *in.AssigneeID == uuid.Nil:
-		return invalid("assignee_id", "nil_uuid")
-	}
-	return nil
-}
-
-// textRule returns the rule a required text field breaks, or "": valid UTF-8
-// without NUL, not empty, and not too long.
-func textRule(s string, tooLong bool) string {
-	switch {
-	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
-		return "utf8_without_nul"
-	case s == "":
-		return "required"
-	case tooLong:
-		return "max_length"
-	}
-	return ""
-}
-
-// Get returns a task of the actor's workspace; any other task is errs.NotFound.
+// Get returns a task of the actor's workspace; any other task is
+// errs.NotFound. errs.Unavailable when the database cannot be reached.
 func (s *Service) Get(ctx context.Context, actor tenancy.Actor, id uuid.UUID) (Task, error) {
 	var t Task
 	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -216,13 +226,23 @@ func classifyLostUpdate(ctx context.Context, tx pgx.Tx, op string, workspaceID u
 
 // AddSubjectInput declares that a task depends on a decision subject.
 type AddSubjectInput struct {
-	TaskID     uuid.UUID
-	SubjectKey string
+	TaskID         uuid.UUID
+	SubjectKey     string
+	IdempotencyKey string
 }
 
 // AddSubject records that a task of the actor's workspace depends on a
-// subject. The subject need not have a decision record yet. Adding the same
-// subject twice is errs.Conflict; a task outside the workspace is errs.NotFound.
+// subject. The subject need not have a decision record yet.
+//
+// A retry with the same IdempotencyKey and request succeeds without adding
+// anything.
+//
+// Errors: errs.Invalid for a missing task ID, a malformed subject key or
+// idempotency key; errs.Forbidden for an actor of an unknown kind;
+// errs.NotFound for a task outside the workspace; errs.Conflict when the
+// subject was already added under another key; errs.IdempotencyConflict for a
+// key reused with a different request; errs.Unavailable when the database
+// cannot be reached.
 func (s *Service) AddSubject(ctx context.Context, actor tenancy.Actor, in AddSubjectInput) error {
 	const op = "task.AddSubject"
 	switch {
@@ -231,11 +251,19 @@ func (s *Service) AddSubject(ctx context.Context, actor tenancy.Actor, in AddSub
 	case !subjectKeyFormat.MatchString(in.SubjectKey):
 		return errs.E(errs.Invalid, op, map[string]string{"field": "subject_key", "rule": "format"}, nil)
 	}
+	if err := idempotency.CheckKey(op, in.IdempotencyKey); err != nil {
+		return err
+	}
 	if err := tenancy.RequireKind(op, actor, tenancy.KindHuman, tenancy.KindAgent, tenancy.KindService); err != nil {
 		return err
 	}
 	now := s.clock.Now()
+	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opAddSubject, Key: in.IdempotencyKey}
+	hash := hashing.Sum(tagAddSubject, addSubjectRequest{TaskID: in.TaskID, SubjectKey: in.SubjectKey})
 	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		return mapWriteError(op, insertSubject(ctx, tx, actor.WorkspaceID, in.TaskID, in.SubjectKey, actor.PrincipalID, now))
+		_, _, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
+			return in.TaskID.String(), mapWriteError(op, insertSubject(ctx, tx, actor.WorkspaceID, in.TaskID, in.SubjectKey, actor.PrincipalID, now))
+		})
+		return err
 	})
 }
