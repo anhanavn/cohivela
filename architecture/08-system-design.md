@@ -109,7 +109,7 @@ flowchart TB
   classDef plat fill:#374151,stroke:#111827,color:#fff
   classDef db fill:#065f46,stroke:#022c22,color:#fff
 
-  main["cmd/cohivela<br/>main · run · exit codes"]
+  main["cmd/cohivela<br/>main · run"]
 
   subgraph adapters["Adapters"]
     cli["adapter/cli"]:::adapter
@@ -244,7 +244,8 @@ flowchart TB
   migr["internal/platform/migrations"]
 
   cmd --> cli & mcp & config
-  cli & mcp --> app & errs
+  cli & mcp --> app & errs & config
+  app & config & migr --> errs
   cli & mcp --> tenancy & task & decision & validity & brief
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
@@ -688,6 +689,7 @@ sequenceDiagram
 | `validation record` | READ COMMITTED | `FOR SHARE`: `decision_records`, `dependencies` | `validation_observations`, `validation_checks` | yes |
 | `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | rows: open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
 | `brief`, `show`, `list` | REPEATABLE READ, READ ONLY | — | — | no |
+| `migrate up` | One transaction per migration (goose) | session advisory lock (goose's fixed ID) for the whole run | the migrated tables, `goose_db_version` | no (applied versions are skipped) |
 
 Every write transaction also writes `idempotency_keys` when it takes a key. No transaction makes a network call.
 

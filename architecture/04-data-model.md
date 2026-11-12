@@ -46,9 +46,9 @@ erDiagram
 
 ## 4.3 `tenancy` module
 
-**`workspaces`** — `id` PK, `slug` UNIQUE (`a-z0-9-`, 3–64), `name`, `created_at`. Not tenant-owned: it *is* the tenant.
+**`workspaces`** — `id` PK, `slug` UNIQUE (`a-z0-9-`, 3–64), `name` (1–200 characters), `created_at`. Not tenant-owned: it *is* the tenant.
 
-**`principals`** — `workspace_id`, `id`, `kind` (`human` | `agent` | `service`), `handle` (unique per workspace), `display_name`, `disabled_at` (nullable), `created_at`.
+**`principals`** — `workspace_id`, `id`, `kind` (`human` | `agent` | `service`), `handle` (unique per workspace; the handle format of [§7.9](07-cross-cutting.md#79-limits)), `display_name` (1–200 characters), `disabled_at` (nullable), `created_at`.
 
 - `PRIMARY KEY (id)`, `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, handle)`.
 - `UNIQUE (workspace_id, id, kind)`: the target for "this column must reference a **human**" (below).
@@ -159,11 +159,11 @@ Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan
 
 ## 4.6 `task` module
 
-**`tasks`** — `id` PK, `workspace_id`, `title`, `objective`, `kind`, `state`, `owner_id` (human only, structural), `assignee_id` (nullable, any principal), `revision bigint NOT NULL DEFAULT 1`, `created_by`, `created_at`, `updated_at`. `UNIQUE (workspace_id, id)`.
+**`tasks`** — `id` PK, `workspace_id`, `title`, `objective`, `kind`, `state`, `owner_id` and `owner_kind` (human only, structural), `assignee_id` (nullable, any principal), `revision bigint NOT NULL DEFAULT 1` (≥ 1), `created_by`, `created_at`, `updated_at`. `UNIQUE (workspace_id, id)`. Every principal column is a composite foreign key to `principals`; there is no separate key to `workspaces`, because the owner key already requires a principal, and so a workspace, with the same `workspace_id`.
 
-**`task_transitions`** — immutable. PK `(workspace_id, task_id, revision)`, where `revision` is the task's revision **after** the transition; `from_state` (NULL for the creation row), `to_state`, `reason`, `actor_id`, `at`. Creating a task writes the row for revision 1; the first move writes revision 2. The primary key makes "two transitions from the same revision" impossible even if the conditional update were forgotten.
+**`task_transitions`** — immutable. PK `(workspace_id, task_id, revision)`, where `revision` is the task's revision **after** the transition; `from_state` (NULL for the creation row), `to_state`, `reason` (nullable), `actor_id`, `at`. Creating a task writes the row for revision 1; the first move writes revision 2. The primary key makes "two transitions from the same revision" impossible even if the conditional update were forgotten. Two checks mirror the domain rules ([§3.5](03-domain-model.md#35-tasks)): `(revision = 1) = (from_state IS NULL)`, and a reason is present when the move blocks, cancels, reopens or goes from `in_review` back to `in_progress`.
 
-**`task_subjects`** — PK `(workspace_id, task_id, subject_key)`; `added_by`, `added_at`. `subject_key` is deliberately **not** a foreign key to `decision_records`: a task may depend on a subject nobody has decided yet, and the brief reports that as an omission.
+**`task_subjects`** — immutable. PK `(workspace_id, task_id, subject_key)`; `subject_key` (subject-key format), `added_by`, `added_at`. `subject_key` is deliberately **not** a foreign key to `decision_records`: a task may depend on a subject nobody has decided yet, and the brief reports that as an omission.
 
 ## 4.7 Platform: `idempotency_keys`
 
@@ -197,7 +197,7 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 | Role | Used by | Rights |
 |---|---|---|
 | `cohivela_owner` | `cohivela migrate` | Owns the schema; DDL |
-| `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all tables; **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
+| `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all Cohivela tables (none on `goose_db_version`); **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
 | `cohivela_agent` *(M2)* | `cohivela mcp`, via its own URL ([cross-cutting](07-cross-cutting.md#77-configuration)) | `SELECT` on the tables needed for briefs, on `principals` (to resolve itself) and on `idempotency_keys` (to replay); `INSERT` on `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches`, `idempotency_keys`, `tasks`, `task_transitions`, `task_subjects`; column-level `UPDATE` only on `decision_records (latest_revision_no)`, `tasks (state, revision, updated_at)` and `idempotency_keys (result_ref)`. Nothing on `human_decisions`, `validation_*`, `dependency_versions`, `decision_dependencies` or `principals` writes |
 
 Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`; the agent role (M2) cannot insert a human decision, cannot set `accepted_revision_no`, and cannot write dependency declarations.
@@ -208,15 +208,15 @@ Row-level security policies keyed on `workspace_id` are added before the first m
 
 Roles are cluster-level objects, so migrations cannot create them; migrations only grant to them.
 
-*Planned — arrives with the first schema migration.* Today the only init script creates the `cohivela_test` database, both development URLs use the Compose bootstrap user, and `make test-db` runs `go test` directly. The target set-up is:
-
-- **Development:** the Compose init scripts (`deploy/dev/initdb/`) create `cohivela_owner` and `cohivela_app` (and later `cohivela_agent`) with development-only passwords, make `cohivela_owner` the owner of both the development and test databases, and the `.env.example` URLs point at the matching roles.
+- **Development:** the Compose init script (`deploy/dev/initdb/01-roles-and-databases.sql`) creates `cohivela_owner` and `cohivela_app` with development-only passwords (`cohivela_agent` arrives with M2), makes `cohivela_owner` the owner of both the development and test databases, and revokes `CONNECT` and `TEMPORARY` on them from `PUBLIC`, so the application role cannot create even temporary tables. The `.env.example` URLs point at the matching roles.
 - **Self-hosting:** an operator guide (planned, before the first release) will give the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
 - **Tests:** `make test-db` runs `cohivela migrate up` against the test database with the owner URL **before** `go test`, then the tests connect with the application-role URL.
 
 ## 4.11 Migrations
 
 - Goose SQL files, embedded in the binary, applied by `cohivela migrate up` with the owner role. The application never migrates on start.
+- **One migrator at a time.** `migrate up` and `migrate status` hold a PostgreSQL session advisory lock (goose's fixed lock ID) for the whole run. A second migrator retries once per second for up to 60 seconds, then exits 1 with `unavailable`; it applies nothing.
+- Goose records applied versions in its own table `goose_db_version`, created and owned by `cohivela_owner`. It is goose's schema, not Cohivela's, so the rules of §4.1 do not apply to it, and the application role has no rights on it. Every connection Cohivela opens uses the session time zone UTC, so goose's `tstamp` (a `timestamp` without time zone, filled by `now()`) holds UTC and `migrate status` prints it with a `Z` suffix.
 - File names: `NNNNN_<module>_<change>.sql`, e.g. `00002_decision_create_records.sql`. One module per migration.
 - **Forward-only.** An applied migration is never edited. Mistakes are fixed by a new migration. Down migrations are written for development convenience only and are not run in production.
 - **Each migration runs in one transaction.** Statements that cannot (for example `CREATE INDEX CONCURRENTLY`) go in their own migration marked `-- +goose NO TRANSACTION`.

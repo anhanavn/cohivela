@@ -7,7 +7,7 @@ The core is a **modular monolith**: one codebase and one process, split into mod
 ```mermaid
 flowchart TB
   subgraph L1["Entry points — cmd/"]
-    main["cmd/cohivela<br/>parse args, load config, exit codes"]
+    main["cmd/cohivela<br/>signals, load config, exit"]
   end
   subgraph L2["Adapters — internal/adapter/*"]
     cli["cli"]
@@ -195,9 +195,9 @@ Order of checks inside a mutation:
 ## 2.8 Repository layout
 
 ```
-cmd/cohivela/              entry point: main, run, exit codes
+cmd/cohivela/              entry point: main, run (signals, environment, streams)
 internal/
-  adapter/cli/             command parsing and output formatting (M1)
+  adapter/cli/             command parsing, output formatting and exit codes (M1)
   adapter/mcp/             MCP tools over stdio (M2)
   adapter/httpapi/         HTTP API (M4)
   app/                     composition root

@@ -16,8 +16,8 @@ import (
 // as a configuration error (exit code 2), distinct from a failure to reach the database.
 var ErrInvalidConfig = errors.New("invalid database configuration")
 
-// Open parses databaseURL, creates a connection pool and verifies connectivity with a
-// ping bounded by ctx. The caller owns the returned pool and must Close it.
+// Open parses databaseURL, creates a connection pool whose sessions use the time zone
+// UTC, and verifies connectivity with a ping bounded by ctx. The caller owns the returned pool and must Close it.
 //
 // A malformed URL yields an error wrapping ErrInvalidConfig. The underlying parser
 // error is deliberately dropped because it can contain the original URL.
@@ -26,6 +26,9 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot parse database URL", ErrInvalidConfig)
 	}
+	// Times are UTC everywhere (architecture/07-cross-cutting.md §7.6). This also
+	// makes goose's now() in goose_db_version record UTC.
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

@@ -93,14 +93,15 @@ Prerequisites: [Go](https://go.dev/dl/) 1.27 or later, Docker with Compose v2, a
 git clone https://github.com/anhanavn/cohivela.git
 cd cohivela
 cp .env.example .env      # local development settings
-make db-up                # start PostgreSQL 18 in Docker
+make db-up                # start PostgreSQL 18 in Docker (creates the owner and app roles)
+make migrate              # apply the schema to the development database (owner role)
 make build                # build ./bin/cohivela
 ./bin/cohivela doctor     # check that Cohivela can reach the database
 make check                # format check, vet and unit tests
 make test-db              # all tests, including database tests, with -race
 ```
 
-Only `doctor` exists today. The domain commands arrive with the first milestone; see the [roadmap](#roadmap).
+Only `doctor` and `migrate up|status` exist today. The domain commands arrive with the first milestone; see the [roadmap](#roadmap).
 
 ## Roadmap
 

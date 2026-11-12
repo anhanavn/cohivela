@@ -19,12 +19,14 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 | `--json` | — | Machine-readable output on stdout |
 | `--idempotency-key <key>` | — | For the operations listed in [cross-cutting §7.4](07-cross-cutting.md#74-idempotency) (not `workspace create`); generated and printed if omitted |
 
+The global flags are *planned*: they arrive with the first workspace command. `doctor` and `migrate` take none, and neither prints `--json` output yet.
+
 ### Commands (M1)
 
 | Command | Service call | Notes |
 |---|---|---|
 | `doctor` | — | Configuration and database reachability *(exists)* |
-| `migrate up \| status` | migrations | Owner role |
+| `migrate up \| status` | migrations | Owner role *(exists)*. `up` applies pending migrations and prints one `applied <file>` line each, or `schema is up to date`; `status` prints `applied <file> <time>` or `pending <file>` per migration. A failing migration is rolled back and reported as `unavailable` with the migration version and SQLSTATE; earlier migrations stay applied |
 | `workspace create <slug> --name --first-human <handle>` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
 | `principal add <handle> --kind human\|agent\|service` | `tenancy.AddPrincipal` | |
 | `principal list` | `tenancy.ListPrincipals` | |
@@ -48,7 +50,7 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 - Handles given in flags (`--as`, `--owner`, `--assignee`) are resolved to principal IDs by the adapter through `tenancy` before the service is called. Apart from `tenancy`'s own resolution functions (`ResolveActor`, `PrincipalByHandle`), services take IDs only.
 - **stdout** carries the result only: human-readable text by default, one JSON document with `--json`. The JSON shape is part of the public contract and is versioned (§6.5).
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
-- Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), or `usage` for a usage or configuration error that has no kind. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
+- Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), `usage` for a usage error that has no kind (an unknown command or a wrong argument count, followed by the usage text), or `internal` for an unexpected error that has no kind (a bug; exit 1). A missing or malformed setting is an `invalid` error naming the variable, never its value. The message is the operation and its details, for example `cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)`. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
 
 ### Exit codes
 

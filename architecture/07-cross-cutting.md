@@ -98,10 +98,13 @@ Connection URLs contain credentials. They are never printed, logged or included 
 
 | Input | Limit |
 |---|---|
+| Workspace slug | 3–64 characters of `a-z 0-9 -` |
+| Workspace name, principal display name | 1–200 characters |
+| Principal handle | 1–64 characters of `a-z 0-9 . _ -`, starting with a letter or digit |
 | Subject key | 128 characters |
 | Option key | 64 characters |
 | Title | 200 characters |
-| Context, rationale, reason, what changed | 8,192 bytes each (UTF-8) |
+| Context, rationale, reason, what changed, task objective | 8,192 bytes each (UTF-8) |
 | Alternatives per revision | 20 |
 | References per revision | 20; URL 2,048 characters |
 | Idempotency key | 1–128 printable ASCII characters |
@@ -135,7 +138,7 @@ Rules:
 
 - Tests are table-driven and cover failure paths, not only the happy path.
 - Each test creates its own workspace with a fresh ID and never truncates tables, so tests can run in parallel and concurrency tests can commit.
-- *(Planned, with the first migration.)* The test database is migrated once before `go test` runs, with the owner URL; tests connect with the application-role URL. Until then, database tests use the bootstrap user.
+- `make test-db` migrates the test database once before `go test` runs, with the owner URL; tests connect with the application-role URL.
 - `make test-db` sets `COHIVELA_REQUIRE_DB=1` and `-race`. A pull request touching persistence must show it passing, not skipping.
 - A test that was read is not a test that ran. Pull requests include real command output.
 
