@@ -126,7 +126,7 @@ Matching is an exact `option_key` match within one subject. Similar wording unde
 
 Validity answers: *is the accepted revision still known to hold against what it depends on?*
 
-- A **declared dependency** links a decision record to an opaque, stable **dependency key**, such as `contract:reserve-ip`. M1 supports kind `contract`. Declaring requires a **human**. In M1 a declaration is permanent: undeclaring is not offered, because removing a changed dependency would clear a `needs_revalidation` signal; when it is added later it will be human-only, with a reason.
+- A **declared dependency** links a decision record to an opaque, stable **dependency key**, such as `contract:reserve-ip`. Dependency keys use the subject-key format (lowercase, 1–128 characters of `a-z 0-9 . _ : / -`), so they never contain a newline or `=`. M1 supports kind `contract`. Declaring requires a **human**. In M1 a declaration is permanent: undeclaring is not offered, because removing a changed dependency would clear a `needs_revalidation` signal; when it is added later it will be human-only, with a reason.
 - A **dependency version** is an append-only fact: dependency key, sequence number, version label, content hash, observed time, who recorded it and how (`manual` or `fixture`). Versions are **recorded** by a command, never detected. Recording the same hash again (for example a revert v1 → v2 → v1) is allowed and gets a new sequence number.
 - A **validation** is an immutable observation by a **human**: the accepted revision it checked, the result (`supported`, `unsupported`, `uncertain`), the rationale, and the exact version (sequence and hash) of every declared dependency it checked. Rules:
   - It must check **exactly** the declared dependencies of the record, each at its **latest** sequence. The validator states the sequences; if a newer version was recorded meanwhile, it fails with `revision_conflict` instead of claiming something nobody looked at.
@@ -158,7 +158,7 @@ Consequences worth stating:
 
 A **revalidation item** routes one change to the record's owner.
 
-- The **change fingerprint** is `SHA-256("cohivela.revalidation.v1\n" ‖ dependency_key ‖ validated_hash ‖ latest_hash)`, with a fixed marker for a hash that does not exist (dependency not checked, or no version recorded).
+- The **change fingerprint** is `SHA-256("cohivela.revalidation.v1\n" ‖ dependency_key ‖ "\n" ‖ validated_hash ‖ latest_hash)`, where each hash is 32 raw bytes and 32 zero bytes stand for a hash that does not exist (dependency not checked, or no version recorded). The exact byte layout is in [cross-cutting §7.5](07-cross-cutting.md#75-content-hashing).
 - The **scan** (`cohivela revalidation scan`) computes validity for every record with an accepted revision and, for each dependency that makes it `needs_revalidation`, ensures **one open item** per fingerprint. It is idempotent: running it twice, or recording the same version twice, creates no duplicates. Only *open* items are deduplicated, so a change that comes back after its earlier item was closed (v1 → v2 → v1 → v2) opens a new item and the owner is told again.
 - Items are created only by the scan, never by recording a version. Recording is a fact; routing is a separate, repeatable step.
 - The same scan closes open items. The rules are applied **in this order**, first match wins:
@@ -246,7 +246,7 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 | Run the revalidation scan | ✓ | — | ✓ |
 | Read a brief, a record or history | ✓ | ✓ | ✓ |
 
-A forbidden operation returns `forbidden` and changes nothing. Tests cover every ✗ cell for the `agent` kind.
+A forbidden operation returns `forbidden` and changes nothing. Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
 
 ## 3.8 Independent states
 

@@ -283,7 +283,7 @@ type DBTX interface {
 func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error         // READ COMMITTED
 func InReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error     // REPEATABLE READ, READ ONLY
 func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error // REPEATABLE READ, read-write (scan)
-// All three retry the whole fn, at most 3 times with jittered backoff, when the returned
+// All three run fn at most 3 times in total (first try + 2 retries), with jittered backoff, when the returned
 // error chain contains a *pgconn.PgError with SQLSTATE 40001 or 40P01 (found with errors.As,
 // also after a store has wrapped it in an errs.Error). After the last attempt they return
 // errs.Unavailable. fn must therefore be safe to re-run: no network calls, no outside writes.
@@ -305,7 +305,8 @@ type Clock interface { Now() time.Time }          // UTC, truncated to microseco
 type Generator interface { New() uuid.UUID }       // UUIDv7 in production
 
 // platform/hashing
-func Sum(tag string, v any) [32]byte              // tag + "\n" + canonical JSON of v
+func Sum(tag string, v any) [32]byte              // tag + "\n" + canonical JSON of v (content and request hashes)
+func Raw(tag string, parts ...[]byte) [32]byte    // tag + "\n" + parts concatenated, no separators added; the caller passes key, "\n", validated, latest (07 §7.5)
 ```
 
 ### `tenancy`
@@ -655,7 +656,7 @@ sequenceDiagram
   Run->>CLI: dispatch "decision accept"
   CLI->>CLI: parse flags → DecideInput (no I/O)
   CLI->>App: build services (config, pool, clock, ids)
-  App->>PG: Open(ctx, COHIVELA_DATABASE_URL)
+  App->>PG: Open(ctx, COHIVELA_DATABASE_URL), with the logger built by run on stderr
   CLI->>Ten: ResolveActor(ctx, workspace, --as)
   Ten->>DB: SELECT principal (workspace, handle, not disabled)
   CLI->>Dec: Decide(ctx, actor, input)
@@ -696,7 +697,7 @@ flowchart LR
   sql["PostgreSQL error<br/>SQLSTATE + constraint name"] --> store["module store.go<br/>map by constraint name"]
   store -- "known constraint" --> kind["errs.Error{Kind, Op, Detail}"]
   store -- "unknown" --> fb["platform/postgres fallback<br/>23505→conflict · 23503/23514→invalid<br/>conn→unavailable"] --> kind
-  sql -- "40001 / 40P01 (cause kept)" --> retry["InTx retries fn<br/>up to 3 times, then unavailable"]
+  sql -- "40001 / 40P01 (cause kept)" --> retry["InTx re-runs fn<br/>at most 3 attempts, then unavailable"]
   rule["pure rule violation"] --> kind
   authz["RequireKind failed"] --> kind
   kind --> svc["service wraps with op: %w"]

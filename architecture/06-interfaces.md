@@ -37,7 +37,7 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 | `decision accept <subject> --revision n --hash <hex> [--reason]` | `decision.Decide` | Human only |
 | `decision reject <subject> --revision n --hash <hex> --reason` | `decision.Decide` | Human only |
 | `dependency declare <subject> <dependency-key>` | `validity.Declare` | Human only |
-| `dependency record <dependency-key> --label --hash <hex> \| --content-file <path> [--observed-at]` | `validity.RecordVersion` | `--content-file` hashes the file locally; the file is not uploaded |
+| `dependency record <dependency-key> --label --hash <hex> \| --content-file <path> [--observed-at]` | `validity.RecordVersion` | `--content-file` computes the plain SHA-256 of the file bytes locally (the same value `sha256sum` prints); the file is not uploaded |
 | `validation record <subject> --revision n --hash <hex> --result supported\|uncertain\|unsupported --checked <dep>=<seq> … --rationale` | `validity.Validate` | Human only |
 | `revalidation scan` | `validity.Scan` | Idempotent |
 | `revalidation list [--state open]` | `validity.ListItems` | |
@@ -45,10 +45,10 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 
 ### Output
 
-- Handles given in flags (`--as`, `--owner`, `--assignee`) are resolved to principal IDs by the adapter through `tenancy` before the service is called; services take IDs only.
+- Handles given in flags (`--as`, `--owner`, `--assignee`) are resolved to principal IDs by the adapter through `tenancy` before the service is called. Apart from `tenancy`'s own resolution functions (`ResolveActor`, `PrincipalByHandle`), services take IDs only.
 - **stdout** carries the result only: human-readable text by default, one JSON document with `--json`. The JSON shape is part of the public contract and is versioned (§6.5).
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
-- Errors print as `cohivela: <code>: <message>` on stderr. With `--json`, an error is also written to stdout as `{"error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
+- Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), or `usage` for a usage or configuration error that has no kind. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
 
 ### Exit codes
 
@@ -108,5 +108,5 @@ Error messages contain identifiers and the conflicting values (e.g. "latest revi
 ## 6.5 Compatibility
 
 - Before 1.0, any interface may change; changes are listed in `CHANGELOG.md`.
-- From 1.0: CLI command names, flags, exit codes, `--json` output and HTTP `/v1` follow [Semantic Versioning](https://semver.org/). Adding a field is compatible; removing or renaming one is not.
+- From 1.0: CLI command names, flags, exit codes, `--json` output and HTTP `/v1` follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Adding a field is compatible; removing or renaming one is not.
 - JSON output includes `"schema": "cohivela.<thing>.v1"` so consumers can detect a shape change.

@@ -178,4 +178,4 @@ The snapshot guarantees that the brief never shows, for example, an accepted rev
 | Validation against a version that is no longer latest | `revision_conflict` | None |
 | Target in another workspace | `not_found` | None |
 | Database unreachable or timeout | `unavailable` | Transaction rolled back |
-| Serialization failure (`40001`) or deadlock (`40P01`) | Retried by `InTx` up to 3 times, then `unavailable` | None or one effect |
+| Serialization failure (`40001`) or deadlock (`40P01`) | Retried by the transaction helper, at most 3 attempts in total (the first try and up to 2 retries), then `unavailable` | None or one effect |

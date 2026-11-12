@@ -12,7 +12,7 @@ People and agents act concurrently and retry after timeouts. Last-writer-wins wo
 
 - Every write to a versioned target carries the **expected revision** and is a conditional update; zero affected rows is `revision_conflict`, carrying the current value.
 - Every create carries an **idempotency key**, scoped by `(workspace, principal, operation, key)`. The key is claimed with `INSERT … ON CONFLICT DO NOTHING` **before** the effect, in the same transaction. A replay with the same request hash returns the original result; a different hash returns `idempotency_conflict`.
-- Transactions are retried on serialization failures and deadlocks only, at most three times, and transaction functions contain no network calls.
+- Transactions are retried on serialization failures and deadlocks only, at most three attempts in total, and transaction functions contain no network calls.
 
 ## Consequences
 

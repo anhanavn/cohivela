@@ -12,7 +12,7 @@ The core's guarantees depend on precise SQL: conditional updates, `ON CONFLICT`,
 
 - Use `jackc/pgx/v5` directly with parameterized, hand-written SQL in each module's `store.go` and `read.go`.
 - Use `pressly/goose` as a library, with SQL migrations embedded in the binary and applied by `cohivela migrate` with the owner role.
-- Map PostgreSQL error codes to domain error kinds in one place (`platform/postgres`).
+- Map database errors to domain error kinds in two places only: each module maps its own **named constraints** in its `store.go`, and `platform/postgres` holds the **fallback** by SQLSTATE for anything unnamed ([data model §4.9](../04-data-model.md#49-mapping-database-errors)).
 - Re-evaluate a query generator (`sqlc`) after three modules have hand-written stores.
 
 ## Consequences

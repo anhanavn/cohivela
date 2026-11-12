@@ -15,7 +15,7 @@ This folder is the design of the Cohivela core: what the parts are, what each pa
 | 5 | [Key flows](05-flows.md) | Step-by-step sequences for the operations that matter most |
 | 6 | [Interfaces](06-interfaces.md) | CLI, MCP and HTTP surfaces, the error model and exit codes |
 | 7 | [Cross-cutting concerns](07-cross-cutting.md) | Trust model, tenancy, concurrency, idempotency, hashing, time, configuration, logging, testing |
-| 8 | [System design: high level to low level](08-system-design.md) | All diagrams in one place: context, containers, components, deployment, packages, types, request lifecycle, transactions, errors |
+| 8 | [System design: high level to low level](08-system-design.md) | The system at four zoom levels (context, containers, components, deployment), plus low-level views: packages, types, request lifecycle, transactions, errors. State machines are linked from their defining pages |
 | — | [Glossary](glossary.md) | Every domain term, defined once |
 | — | [Decision records](decisions/README.md) | Why the design is the way it is, and what was rejected |
 

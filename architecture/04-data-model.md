@@ -128,7 +128,7 @@ The foreign key is checked at commit, because the record row is updated (to take
 
 ## 4.5 `validity` module
 
-**`dependencies`** — the catalog of dependency keys. PK `(workspace_id, dependency_key)`; `kind` (`contract`), `latest_seq` (`integer NOT NULL DEFAULT 0`), `created_at`.
+**`dependencies`** — the catalog of dependency keys. PK `(workspace_id, dependency_key)`; `dependency_key` has the same format CHECK as `subject_key`; `kind` (`contract`), `latest_seq` (`integer NOT NULL DEFAULT 0`), `created_at`.
 
 Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 … RETURNING latest_seq`. The row lock serializes concurrent recorders of the same key, so sequence numbers have no gaps or duplicates and need no retry loop.
 
@@ -136,7 +136,7 @@ Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 �
 
 **`decision_dependencies`** — immutable in M1. PK `(workspace_id, decision_id, dependency_key)`; `declared_by` (humans only, structural), `declared_at`. FKs to `decision_records` and `dependencies`. Undeclaring is not offered in M1 (see the [domain model](03-domain-model.md#34-validity-and-revalidation)).
 
-**`validation_observations`** — immutable. `id` PK; `workspace_id`, `decision_id`, `revision_no`, `content_hash` (FK to `decision_revisions`, same binding as human decisions), `result` (`supported` \| `uncertain` \| `unsupported`), `rationale`, `validated_by`, `validator_kind` (human only, structural), `validated_at`.
+**`validation_observations`** — immutable. `id` PK and `UNIQUE (workspace_id, id)` (the target of `validation_checks`); `workspace_id`, `decision_id`, `revision_no`, `content_hash` (FK to `decision_revisions`, same binding as human decisions), `result` (`supported` \| `uncertain` \| `unsupported`), `rationale`, `validated_by`, `validator_kind` (human only, structural), `validated_at`.
 
 **`validation_checks`** — immutable. PK `(workspace_id, validation_id, dependency_key)`; `seq`, `content_hash`. FK `(workspace_id, dependency_key, seq, content_hash)` → `dependency_versions`, so a check can never disagree with the version it names.
 
@@ -144,7 +144,7 @@ Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 �
 
 | Column | Notes |
 |---|---|
-| `workspace_id`, `id` | PK `(id)` |
+| `workspace_id`, `id` | PK `(id)`, `UNIQUE (workspace_id, id)` (the target of `revalidation_item_transitions`) |
 | `decision_id`, `dependency_key` | — |
 | `accepted_revision_no` | The accepted revision the item was computed for (closing rule 1) |
 | `fingerprint` | 32 bytes. Partial unique index `UNIQUE (workspace_id, decision_id, fingerprint) WHERE state = 'open'` — deduplicates open items only, so a change that returns after its item closed opens a new one |
@@ -208,8 +208,10 @@ Row-level security policies keyed on `workspace_id` are added before the first m
 
 Roles are cluster-level objects, so migrations cannot create them; migrations only grant to them.
 
+*Planned — arrives with the first schema migration.* Today the only init script creates the `cohivela_test` database, both development URLs use the Compose bootstrap user, and `make test-db` runs `go test` directly. The target set-up is:
+
 - **Development:** the Compose init scripts (`deploy/dev/initdb/`) create `cohivela_owner` and `cohivela_app` (and later `cohivela_agent`) with development-only passwords, make `cohivela_owner` the owner of both the development and test databases, and the `.env.example` URLs point at the matching roles.
-- **Self-hosting:** the operator guide gives the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
+- **Self-hosting:** an operator guide (planned, before the first release) will give the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
 - **Tests:** `make test-db` runs `cohivela migrate up` against the test database with the owner URL **before** `go test`, then the tests connect with the application-role URL.
 
 ## 4.11 Migrations

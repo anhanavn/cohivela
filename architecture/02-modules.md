@@ -15,7 +15,7 @@ flowchart TB
     http["httpapi (M4)"]
   end
   subgraph L3["Composition root — internal/app"]
-    app["app.New: builds services from config, pool, clock, ids"]
+    app["app.New: builds services from config, pool, clock, ids, logger"]
   end
   subgraph L4["Domain modules — internal/{module}"]
     tenancy["tenancy"]
@@ -80,7 +80,7 @@ Later modules (`job`, `outbox`, `schedule`, `artifact`, `identity` with OIDC) ar
 |---|---|
 | `platform/postgres` | Open a pool, run a function in a transaction (`InTx`, `InReadTx`, `InSnapshotTx`; see [system design §8.7](08-system-design.md#87-lld-2--types-per-module)), the `DBTX` interface, constraint-name helpers, and the **fallback** mapping of PostgreSQL error codes to `errs` (modules map their own named constraints first; see the [data model](04-data-model.md#49-mapping-database-errors)) |
 | `platform/errs` | The domain error kinds (`Invalid`, `NotFound`, `Forbidden`, `RevisionConflict`, `IdempotencyConflict`, `Conflict`, `Unavailable`) and helpers to wrap and test them |
-| `platform/ids` | `Generator` interface; UUIDv7 in production, a deterministic sequence in tests |
+| `platform/ids` | `Generator` interface; UUIDv7 in production. Unit tests of pure code may use a deterministic sequence; database tests use real UUIDv7 because the shared test database is never truncated |
 | `platform/clock` | `Clock` interface; UTC, truncated to microseconds; a fixed or stepping clock in tests |
 | `platform/hashing` | Domain-tagged SHA-256 of canonical bytes ([cross-cutting](07-cross-cutting.md#75-content-hashing)) |
 | `platform/idempotency` | The `idempotency_keys` table and `Do(ctx, tx, scope, requestHash, now, effect)` ([cross-cutting](07-cross-cutting.md#74-idempotency)) |
@@ -171,15 +171,15 @@ func (s *Service) Accept(ctx context.Context, actor tenancy.Actor, in AcceptInpu
 - **`ctx` first.** Cancellation and deadlines flow from the adapter.
 - **`actor` explicit.** The service never reads identity from the environment or the context; the adapter resolves it ([cross-cutting](07-cross-cutting.md#71-trust-model)).
 - **Input struct** contains `ExpectedRevision` where the target is versioned and `IdempotencyKey` where the operation creates something.
-- **Result struct** contains the new revision number, so the caller can chain the next write.
+- **Result** (a result struct or the updated aggregate, as listed in [08 §8.7](08-system-design.md#87-lld-2--types-per-module)) contains the new revision number where the target is versioned, so the caller can chain the next write.
 - **Errors** wrap an `errs` kind with `%w`, so adapters map them with `errors.Is` without parsing strings.
 
 Order of checks inside a mutation:
 
 1. Validate input shape (`errs.Invalid`). No database access yet.
 2. Check the actor's kind for the operation (`errs.Forbidden`).
-3. Open the transaction. Check the actor's workspace matches the target; mismatches are reported as `errs.NotFound`, so existence never leaks across workspaces.
-4. Apply idempotency, then the conditional write (`errs.RevisionConflict` when zero rows match).
+3. Open the transaction and claim the idempotency key, when the operation takes one. The key's scope includes the actor's workspace, so a claim never touches another workspace.
+4. Read and write the target through queries filtered by the actor's workspace: a target in another workspace is simply not found (`errs.NotFound`), so existence never leaks. The write is the conditional update (`errs.RevisionConflict` when zero rows match).
 5. Commit. Log the identifier and the outcome, never the content.
 
 ## 2.7 Enforcing the boundaries
@@ -207,5 +207,6 @@ internal/
     postgres/postgrestest/ test helpers: database URL, fresh workspace per test
   archtest/                architecture rules as tests
 architecture/              this design
+conventions/               coding, SQL, testing, documentation and review rules
 deploy/dev/                local development database setup
 ```

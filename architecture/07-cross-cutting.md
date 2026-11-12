@@ -36,7 +36,7 @@ Public documentation repeats this table. The project never claims more than the 
 | Idempotent creates | Claim row first, effect second, one transaction (§7.4) |
 
 - The default isolation level is `READ COMMITTED`; the conditional updates above are correct under it. Briefs and other multi-module reads use `REPEATABLE READ, READ ONLY`.
-- `InTx`, `InReadTx` and `InSnapshotTx` retry a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 times with jittered backoff, then return `unavailable`. They detect these codes with `errors.As` on `*pgconn.PgError`, so stores must keep the cause when they wrap an error. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
+- `InTx`, `InReadTx` and `InSnapshotTx` retry a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 attempts in total (the first try and up to 2 retries) with jittered backoff, then return `unavailable`. They detect these codes with `errors.As` on `*pgconn.PgError`, so stores must keep the cause when they wrap an error. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
 - Every concurrency rule has a test with two real connections committing, not mocks.
 
 ## 7.4 Idempotency
@@ -58,13 +58,14 @@ Public documentation repeats this table. The project never claims more than the 
 - **Canonical bytes:** a dedicated Go struct per hashed thing, encoded with `encoding/json` and `SetEscapeHTML(false)`. Field order is the struct order. Lists keep their meaningful order (alternatives by ordinal). Maps are not used. Text is hashed exactly as stored, without normalization beyond what validation already applied.
 - **What is hashed:** content only — for a revision: subject key, title, context, chosen option, alternatives, reconsideration and references. Not the author, time or revision number: the same words re-proposed later have the same hash, which is useful, and the revision number already distinguishes them.
 - Changing what is hashed means a new tag version. Old hashes stay valid under their old version.
+- **Two hash forms, never mixed.** *Content hashes* and *request hashes* use the canonical JSON above (`hashing.Sum`). The *change fingerprint* uses fixed binary fields (`hashing.Raw`): the tag `cohivela.revalidation.v1`, a newline, the dependency key, a newline, then the 32-byte validated hash and the 32-byte latest hash, with 32 zero bytes standing for a hash that does not exist. Dependency keys cannot contain a newline, so the fields cannot run into each other. A dependency version's `content_hash` is the plain SHA-256 of the external artifact, because it identifies something outside Cohivela.
 - Option-key normalization is versioned the same way (`option-key.v1`), because changing it changes which proposals count as re-proposals.
 
 ## 7.6 Time and identifiers
 
 - A `clock.Clock` is injected into every service. Production uses UTC truncated to microseconds; tests use a fixed or stepping clock.
 - `observed_at` (when something was true in the world) is supplied by the caller and stored separately from `recorded_at` (when Cohivela learned it), which always comes from the clock.
-- IDs are UUIDv7 from an injected `ids.Generator`. Tests use a deterministic generator.
+- IDs are UUIDv7 from an injected `ids.Generator`. Unit tests of pure code may use a deterministic generator and assert exact IDs. Database tests use the real UUIDv7 generator, because the shared test database is never truncated and a repeating sequence would collide with earlier runs; they assert the IDs that operations return.
 - Schedules shown to users (M3) are stored with an IANA time zone.
 
 ## 7.7 Configuration
@@ -88,7 +89,8 @@ Connection URLs contain credentials. They are never printed, logged or included 
 
 - `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in M2, the MCP protocol.
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
-- Every log line of one operation shares an `op_id`.
+- Every log line of one operation shares an `op_id`: a UUIDv7 that the adapter takes from the injected `ids.Generator` per command, MCP tool call or HTTP request and attaches to the logger it passes down.
+- The logger is built once by the entry point on stderr and injected through `app.New`; nothing logs through a global default logger.
 - Metrics and tracing (OpenTelemetry) arrive with the long-running server (M4). The CLI does not need them.
 - No telemetry is sent anywhere, ever, unless an operator explicitly enables it; content is never included.
 
@@ -125,7 +127,7 @@ Recorded here so they are designed, not discovered.
 |---|---|---|
 | Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching. Hashes, fingerprints, request hashes and option-key normalization have **golden test vectors** (fixed input → fixed bytes), so an encoder or library change cannot alter them silently | `*_test.go` next to the rules; no database; table-driven |
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
-| Architecture | Import directions, table ownership, transport isolation | `internal/archtest` |
+| Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` |
 | Database roles | App role cannot run DDL or mutate immutable rows; agent role cannot decide (M2) | Integration tests under each role |
 | End to end | The M1 scenario (§5.1) through the CLI `run` function, asserting output and exit codes | `cmd/cohivela` tests |
 
@@ -133,7 +135,7 @@ Rules:
 
 - Tests are table-driven and cover failure paths, not only the happy path.
 - Each test creates its own workspace with a fresh ID and never truncates tables, so tests can run in parallel and concurrency tests can commit.
-- The test database is migrated once before `go test` runs, with the owner URL; tests connect with the application-role URL.
+- *(Planned, with the first migration.)* The test database is migrated once before `go test` runs, with the owner URL; tests connect with the application-role URL. Until then, database tests use the bootstrap user.
 - `make test-db` sets `COHIVELA_REQUIRE_DB=1` and `-race`. A pull request touching persistence must show it passing, not skipping.
 - A test that was read is not a test that ran. Pull requests include real command output.
 
