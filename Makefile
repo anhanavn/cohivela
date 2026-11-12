@@ -2,9 +2,9 @@
 
 # Load local settings from .env if it exists (it is gitignored).
 -include .env
-export COHIVELA_DATABASE_URL COHIVELA_TEST_DATABASE_URL
+export COHIVELA_DATABASE_URL COHIVELA_TEST_DATABASE_URL COHIVELA_MIGRATE_DATABASE_URL COHIVELA_TEST_MIGRATE_DATABASE_URL
 
-.PHONY: db-up db-down db-reset fmt fmt-check vet test test-db build check
+.PHONY: db-up db-down db-reset migrate fmt fmt-check vet test test-db build check
 
 db-up:
 	docker compose up -d --wait
@@ -17,6 +17,10 @@ db-reset:
 	docker compose down -v
 	docker compose up -d --wait
 
+# Applies pending migrations to the development database with the owner role.
+migrate:
+	go run ./cmd/cohivela migrate up
+
 fmt:
 	gofmt -w .
 
@@ -26,13 +30,16 @@ fmt-check:
 vet:
 	go vet ./...
 
-# Unit tests only: the test database URL is cleared so database tests skip and
+# Unit tests only: the test database URLs are cleared so database tests skip and
 # `make check` does not depend on a running database. `make test-db` runs them.
 test:
-	COHIVELA_TEST_DATABASE_URL= go test ./...
+	COHIVELA_TEST_DATABASE_URL= COHIVELA_TEST_MIGRATE_DATABASE_URL= go test ./...
 
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
+# The test database is migrated first with the owner role; the tests then connect
+# as the application role. An unset owner URL fails here instead of skipping.
 test-db:
+	COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
 	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...
 
 build:
