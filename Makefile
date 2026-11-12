@@ -26,8 +26,10 @@ fmt-check:
 vet:
 	go vet ./...
 
+# Unit tests only: the test database URL is cleared so database tests skip and
+# `make check` does not depend on a running database. `make test-db` runs them.
 test:
-	go test ./...
+	COHIVELA_TEST_DATABASE_URL= go test ./...
 
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
 test-db:

@@ -19,7 +19,7 @@ Small, reversible choices inside a module do not need one.
 1. Copy [`0000-template.md`](0000-template.md) to the next free number, e.g. `0014-short-title.md`.
 2. Set the status to **Proposed** and open a pull request that contains only the ADR, or the ADR plus a spike.
 3. Discuss in the pull request. A maintainer merges it as **Accepted**, or closes it with the reason recorded.
-4. ADRs are never edited after acceptance except to change their status. To change a decision, write a new ADR that **supersedes** the old one, and set the old one's status to "Superseded by ADR-NNNN".
+4. After the first public release, ADRs are never edited after acceptance except to change their status. (Before it, factual corrections found in review may be made in place, in a commit that says so.) To change a decision, write a new ADR that **supersedes** the old one, and set the old one's status to "Superseded by ADR-NNNN".
 
 ## Index
 

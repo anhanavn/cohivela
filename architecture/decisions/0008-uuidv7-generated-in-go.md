@@ -16,7 +16,7 @@ Aggregate identifiers are UUIDv7, generated in Go by an injected `ids.Generator`
 
 - Time-ordered keys keep B-tree inserts local.
 - Services know an ID before inserting, which simplifies building related rows in one transaction.
-- Tests use a deterministic generator and assert exact IDs.
+- Unit tests of pure code use a deterministic generator and assert exact IDs. Database tests use real UUIDv7, because the shared test database is never truncated; they assert the IDs operations return.
 - UUIDv7 embeds a creation timestamp; this is acceptable because creation times are not secret in this domain.
 
 ## Alternatives considered

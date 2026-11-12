@@ -26,7 +26,7 @@ flowchart LR
   A["Agent proposes<br/>chosen option +<br/>rejected alternatives"] --> H["Human accepts<br/>the exact revision"]
   H --> V["Human validates<br/>against contract v1"]
   V --> C["Contract v2<br/>is recorded"]
-  C --> R["Decision needs<br/>revalidation;<br/>owner is notified"]
+  C --> R["Decision needs<br/>revalidation,<br/>owner is notified"]
   H --> B["Next agent's brief:<br/>decision, rejected options<br/>with reasons, validity"]
   R --> B
 ```

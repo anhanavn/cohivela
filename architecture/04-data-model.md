@@ -128,7 +128,7 @@ The foreign key is checked at commit, because the record row is updated (to take
 
 ## 4.5 `validity` module
 
-**`dependencies`** — the catalog of dependency keys. PK `(workspace_id, dependency_key)`; `kind` (`contract`), `latest_seq` (`integer NOT NULL DEFAULT 0`), `created_at`.
+**`dependencies`** — the catalog of dependency keys. PK `(workspace_id, dependency_key)`; `dependency_key` has the same format CHECK as `subject_key`; `kind` (`contract`), `latest_seq` (`integer NOT NULL DEFAULT 0`), `created_at`.
 
 Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 … RETURNING latest_seq`. The row lock serializes concurrent recorders of the same key, so sequence numbers have no gaps or duplicates and need no retry loop.
 
@@ -136,7 +136,7 @@ Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 �
 
 **`decision_dependencies`** — immutable in M1. PK `(workspace_id, decision_id, dependency_key)`; `declared_by` (humans only, structural), `declared_at`. FKs to `decision_records` and `dependencies`. Undeclaring is not offered in M1 (see the [domain model](03-domain-model.md#34-validity-and-revalidation)).
 
-**`validation_observations`** — immutable. `id` PK; `workspace_id`, `decision_id`, `revision_no`, `content_hash` (FK to `decision_revisions`, same binding as human decisions), `result` (`supported` \| `uncertain` \| `unsupported`), `rationale`, `validated_by`, `validator_kind` (human only, structural), `validated_at`.
+**`validation_observations`** — immutable. `id` PK and `UNIQUE (workspace_id, id)` (the target of `validation_checks`); `workspace_id`, `decision_id`, `revision_no`, `content_hash` (FK to `decision_revisions`, same binding as human decisions), `result` (`supported` \| `uncertain` \| `unsupported`), `rationale`, `validated_by`, `validator_kind` (human only, structural), `validated_at`.
 
 **`validation_checks`** — immutable. PK `(workspace_id, validation_id, dependency_key)`; `seq`, `content_hash`. FK `(workspace_id, dependency_key, seq, content_hash)` → `dependency_versions`, so a check can never disagree with the version it names.
 
@@ -144,7 +144,7 @@ Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 �
 
 | Column | Notes |
 |---|---|
-| `workspace_id`, `id` | PK `(id)` |
+| `workspace_id`, `id` | PK `(id)`, `UNIQUE (workspace_id, id)` (the target of `revalidation_item_transitions`) |
 | `decision_id`, `dependency_key` | — |
 | `accepted_revision_no` | The accepted revision the item was computed for (closing rule 1) |
 | `fingerprint` | 32 bytes. Partial unique index `UNIQUE (workspace_id, decision_id, fingerprint) WHERE state = 'open'` — deduplicates open items only, so a change that returns after its item closed opens a new one |
@@ -153,7 +153,7 @@ Recording a version runs `UPDATE dependencies SET latest_seq = latest_seq + 1 �
 | `state` | `open` \| `resolved` \| `obsolete` |
 | `opened_at`, `closed_at`, `close_rule` | `close_rule` ∈ `new_accepted_revision`, `validated`, `fingerprint_gone` |
 
-Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`; zero rows means another scan closed it first.
+Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan runs at `REPEATABLE READ`, so if another scan closed the item concurrently, PostgreSQL raises a serialization failure (`40001`) rather than returning zero rows, and the record is retried from a fresh snapshot.
 
 **`revalidation_item_transitions`** — immutable log. PK `(workspace_id, item_id, to_state)`; `from_state`, `close_rule`, `actor_id`, `at`. An item has at most two rows: opened and closed.
 
@@ -161,7 +161,7 @@ Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`; zero row
 
 **`tasks`** — `id` PK, `workspace_id`, `title`, `objective`, `kind`, `state`, `owner_id` (human only, structural), `assignee_id` (nullable, any principal), `revision bigint NOT NULL DEFAULT 1`, `created_by`, `created_at`, `updated_at`. `UNIQUE (workspace_id, id)`.
 
-**`task_transitions`** — immutable. PK `(workspace_id, task_id, revision)`; `from_state`, `to_state`, `reason`, `actor_id`, `at`. The primary key makes "two transitions from the same revision" impossible even if the conditional update were forgotten.
+**`task_transitions`** — immutable. PK `(workspace_id, task_id, revision)`, where `revision` is the task's revision **after** the transition; `from_state` (NULL for the creation row), `to_state`, `reason`, `actor_id`, `at`. Creating a task writes the row for revision 1; the first move writes revision 2. The primary key makes "two transitions from the same revision" impossible even if the conditional update were forgotten.
 
 **`task_subjects`** — PK `(workspace_id, task_id, subject_key)`; `added_by`, `added_at`. `subject_key` is deliberately **not** a foreign key to `decision_records`: a task may depend on a subject nobody has decided yet, and the brief reports that as an omission.
 
@@ -188,6 +188,8 @@ Constraint violations are translated **by constraint name** in the owning module
 
 `platform/postgres` provides only the fallback for unnamed cases: `23505` → `conflict`, `23503` / `23514` → `invalid`, `40001` / `40P01` → retry, connection errors → `unavailable`. A store reaching the fallback for a known constraint is a bug.
 
+A violation of a humans-only key (for example `decision_records_owner_kind_fk` when the named owner is an agent) maps to `invalid` ("owner must be a human principal").
+
 When a conditional update matches zero rows, the store re-reads the row inside the same transaction to classify the cause (`not_found` versus `revision_conflict` with the current value), rather than guessing.
 
 ## 4.10 Database roles and grants
@@ -196,7 +198,7 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 |---|---|---|
 | `cohivela_owner` | `cohivela migrate` | Owns the schema; DDL |
 | `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all tables; **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
-| `cohivela_agent` *(M2)* | `cohivela mcp`, via its own URL ([cross-cutting](07-cross-cutting.md#77-configuration)) | `SELECT` on the tables needed for briefs; `INSERT` on `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches`, `idempotency_keys`, `tasks`, `task_transitions`, `task_subjects`; column-level `UPDATE` only on `decision_records (latest_revision_no)`, `tasks (state, revision, updated_at)` and `idempotency_keys (result_ref)`. Nothing on `human_decisions`, `validation_*`, `dependency_versions`, `decision_dependencies` or `principals` writes |
+| `cohivela_agent` *(M2)* | `cohivela mcp`, via its own URL ([cross-cutting](07-cross-cutting.md#77-configuration)) | `SELECT` on the tables needed for briefs, on `principals` (to resolve itself) and on `idempotency_keys` (to replay); `INSERT` on `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches`, `idempotency_keys`, `tasks`, `task_transitions`, `task_subjects`; column-level `UPDATE` only on `decision_records (latest_revision_no)`, `tasks (state, revision, updated_at)` and `idempotency_keys (result_ref)`. Nothing on `human_decisions`, `validation_*`, `dependency_versions`, `decision_dependencies` or `principals` writes |
 
 Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`; the agent role (M2) cannot insert a human decision, cannot set `accepted_revision_no`, and cannot write dependency declarations.
 
@@ -206,8 +208,10 @@ Row-level security policies keyed on `workspace_id` are added before the first m
 
 Roles are cluster-level objects, so migrations cannot create them; migrations only grant to them.
 
+*Planned — arrives with the first schema migration.* Today the only init script creates the `cohivela_test` database, both development URLs use the Compose bootstrap user, and `make test-db` runs `go test` directly. The target set-up is:
+
 - **Development:** the Compose init scripts (`deploy/dev/initdb/`) create `cohivela_owner` and `cohivela_app` (and later `cohivela_agent`) with development-only passwords, make `cohivela_owner` the owner of both the development and test databases, and the `.env.example` URLs point at the matching roles.
-- **Self-hosting:** the operator guide gives the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
+- **Self-hosting:** an operator guide (planned, before the first release) will give the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
 - **Tests:** `make test-db` runs `cohivela migrate up` against the test database with the owner URL **before** `go test`, then the tests connect with the application-role URL.
 
 ## 4.11 Migrations

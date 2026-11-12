@@ -28,7 +28,7 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Principal** | A human, agent or service that can act in a workspace. Per workspace |
 | **Proposed** | Status of the latest revision of a record while no human has decided it |
 | **Reconsideration** | A revision that deliberately brings back a rejected option and states what changed |
-| **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when it was an alternative of an accepted revision or the choice of a rejected revision |
+| **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when its most recent verdict is a rejection — as an alternative of an accepted revision, or as the choice of a rejected revision |
 | **Revalidation item** | A routed work item telling a decision's owner that a dependency it was validated against has changed |
 | **Revision** | One immutable proposed answer within a decision record, numbered from 1 |
 | **Scan** | The idempotent command that derives validity for all decisions and creates or closes revalidation items |
