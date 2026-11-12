@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/postgres"
@@ -36,7 +37,7 @@ func TestIntegrationTxHelpersRetrySerializationFailuresAndDeadlocks(t *testing.T
 		{"a deadlock wrapped in errs.Error is retried", 1, errs.E(errs.Conflict, "store", nil, &pgconn.PgError{Code: "40P01"}), 2, "", true},
 		{"three failures exhaust the retries", 3, serialization, 3, errs.Unavailable, false},
 		{"other errors are not retried", 3, errs.E(errs.NotFound, "store", nil, nil), 1, errs.NotFound, false},
-		{"other PostgreSQL errors are not retried", 3, &pgconn.PgError{Code: "23505"}, 1, "", false},
+		{"other PostgreSQL errors are not retried but classified", 3, &pgconn.PgError{Code: "23505"}, 1, errs.Conflict, false},
 	}
 	for name, helper := range helpers {
 		for _, tt := range tests {
@@ -71,6 +72,22 @@ func TestIntegrationTxHelpersRetrySerializationFailuresAndDeadlocks(t *testing.T
 				}
 			})
 		}
+	}
+}
+
+func TestTxHelpersReportAnUnreachableDatabaseAsUnavailable(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, "postgres://u@"+postgrestest.ClosedAddr(t)+"/x?sslmode=disable&connect_timeout=2")
+	if err != nil {
+		t.Fatalf("create pool: %v", err)
+	}
+	defer pool.Close()
+	ran := false
+	err = postgres.InTx(ctx, pool, func(pgx.Tx) error { ran = true; return nil })
+	if errs.KindOf(err) != errs.Unavailable || ran {
+		t.Errorf("InTx on a closed port = (%v, ran %v), want unavailable without running fn", err, ran)
 	}
 }
 

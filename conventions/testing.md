@@ -16,10 +16,10 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | Test database `cohivela_test`, roles `cohivela_owner` and `cohivela_app` | Created by `deploy/dev/initdb/01-roles-and-databases.sql` |
 | `postgres.Open`, `postgres.ServerVersion` | Exist in `internal/platform/postgres` |
 | Transaction helpers `InTx`, `InReadTx`, `InSnapshotTx` | Exist in `internal/platform/postgres`, with `postgres.DBTX` and the fallback mapping `postgres.Classify` |
-| Fresh-workspace helper ([02 §2.8](../architecture/02-modules.md#28-repository-layout) lists it under `postgrestest`) | Exists as `tenancytest.NewEnv` and `Env.Workspace` / `Env.Principal` in `internal/tenancy/tenancytest`; it creates rows through `tenancy`'s service (TEST-DB-05) |
+| Fresh-workspace helper ([02 §2.8](../architecture/02-modules.md#28-repository-layout) lists it under `tenancy/tenancytest`) | Exists as `tenancytest.NewEnv` and `Env.Workspace` / `Env.Principal` in `internal/tenancy/tenancytest`; it creates rows through `tenancy`'s service (TEST-DB-05) |
 | Agent-role test URL helper in `postgrestest`, `cohivela_agent` role | Planned (M2) |
 | `platform/errs` (kinds, `errs.KindOf`) | Exists |
-| `platform/hashing`, `platform/idempotency` | Planned |
+| `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create` and `task subject add` take keys |
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |
 | `tenancy` and `task` services (no idempotency keys yet), with their tables | Exist |
 | Domain modules `decision`, `validity`, `brief`; all services | Planned |

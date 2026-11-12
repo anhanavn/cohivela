@@ -64,7 +64,9 @@ func inTx(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, op string
 		err := pgx.BeginTxFunc(ctx, pool, opts, fn)
 		code, retry := retryable(err)
 		if !retry {
-			return err
+			// Errors from fn keep their kind; a failed BEGIN or COMMIT (database
+			// down, deadline while waiting for a connection) gets one here.
+			return Classify(op, err)
 		}
 		if attempt == maxAttempts {
 			return errs.E(errs.Unavailable, op, map[string]string{"sqlstate": code, "rule": "retries_exhausted"}, err)

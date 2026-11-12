@@ -167,7 +167,7 @@ Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan
 
 ## 4.7 Platform: `idempotency_keys`
 
-PK `(workspace_id, principal_id, operation, key)`; `request_hash` (32 bytes), `result_ref` (text, e.g. a UUID or `decision_id:revision_no`; set in the same transaction right after the effect), `created_at`. `result_ref` is the only mutable column. See [cross-cutting](07-cross-cutting.md#74-idempotency). Rows are kept for at least 7 days; a cleanup job arrives with the worker (M3). Until then they are kept indefinitely.
+PK `(workspace_id, principal_id, operation, key)`; `operation` (`a-z . _`, starting with a letter, up to 64 characters, e.g. `task.create`), `key` (the idempotency key format of [§7.9](07-cross-cutting.md#79-limits)), `request_hash` (32 bytes), `result_ref` (1–128 characters, e.g. a UUID or `decision_id:revision_no`; NULL only between the claim and the effect inside one transaction), `created_at`. FK `(workspace_id, principal_id)` → `principals`. `result_ref` is the only mutable column. See [cross-cutting](07-cross-cutting.md#74-idempotency). Rows are kept for at least 7 days; a cleanup job arrives with the worker (M3). Until then they are kept indefinitely.
 
 ## 4.8 Mutable columns
 

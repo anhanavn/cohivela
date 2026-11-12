@@ -48,7 +48,7 @@ func newFixture(t testing.TB) fixture {
 
 func (f fixture) create(t testing.TB, actor tenancy.Actor) task.Task {
 	t.Helper()
-	tk, err := f.tasks.Create(testCtx(t), actor, task.CreateInput{
+	tk, err := f.tasks.Create(testCtx(t), actor, task.CreateInput{IdempotencyKey: tenancytest.NewKey(),
 		Title: "Reserve IPs", Objective: "Reserve addresses for the new cluster", Kind: task.KindEngineering, OwnerID: f.human.PrincipalID,
 	})
 	if err != nil {
@@ -88,7 +88,7 @@ func TestIntegrationCreateStartsInBacklogWithItsCreationRow(t *testing.T) {
 	ctx := testCtx(t)
 	for _, actor := range []tenancy.Actor{f.human, f.agent, f.service} {
 		assignee := f.agent.PrincipalID
-		tk, err := f.tasks.Create(ctx, actor, task.CreateInput{Title: "Title", Objective: "Objective", Kind: task.KindResearch,
+		tk, err := f.tasks.Create(ctx, actor, task.CreateInput{IdempotencyKey: tenancytest.NewKey(), Title: "Title", Objective: "Objective", Kind: task.KindResearch,
 			OwnerID: f.human.PrincipalID, AssigneeID: &assignee})
 		if err != nil {
 			t.Fatalf("Create by %s = %v", actor.Kind, err)
@@ -115,7 +115,7 @@ func TestIntegrationCreateRejectsBadInputAndWritesNothing(t *testing.T) {
 	nilID := uuid.Nil
 	foreign := f.otherHuman.PrincipalID
 	valid := func(change func(*task.CreateInput)) task.CreateInput {
-		in := task.CreateInput{Title: "Title", Objective: "Objective", Kind: task.KindOther, OwnerID: f.human.PrincipalID}
+		in := task.CreateInput{IdempotencyKey: tenancytest.NewKey(), Title: "Title", Objective: "Objective", Kind: task.KindOther, OwnerID: f.human.PrincipalID}
 		change(&in)
 		return in
 	}
@@ -237,6 +237,7 @@ func TestIntegrationTransitionRefusesAndChangesNothing(t *testing.T) {
 		{"reason over 8192 bytes", f.agent, ready, task.TransitionInput{To: task.StateBlocked, ExpectedRevision: 2, Reason: canary + strings.Repeat("é", 4096)}, errs.Invalid, "field=reason"},
 		{"agent cancels", f.agent, ready, task.TransitionInput{To: task.StateCancelled, ExpectedRevision: 2, Reason: canary}, errs.Forbidden, ""},
 		{"service cancels", f.service, ready, task.TransitionInput{To: task.StateCancelled, ExpectedRevision: 2, Reason: canary}, errs.Forbidden, ""},
+		{"service finishes", f.service, ready, task.TransitionInput{To: task.StateDone, ExpectedRevision: 2}, errs.Forbidden, ""},
 		{"agent finishes", f.agent, ready, task.TransitionInput{To: task.StateDone, ExpectedRevision: 2}, errs.Forbidden, ""},
 		{"agent reopens", f.agent, done, task.TransitionInput{To: task.StateReady, ExpectedRevision: 5, Reason: canary}, errs.Forbidden, ""},
 		{"service reopens", f.service, done, task.TransitionInput{To: task.StateReady, ExpectedRevision: 5, Reason: canary}, errs.Forbidden, ""},
@@ -318,7 +319,7 @@ func TestIntegrationAddSubject(t *testing.T) {
 	ctx := testCtx(t)
 	tk := f.create(t, f.human)
 	for _, key := range []string{"network:ip-plan", "contract:reserve-ip", "billing"} {
-		if err := f.tasks.AddSubject(ctx, f.agent, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: key}); err != nil {
+		if err := f.tasks.AddSubject(ctx, f.agent, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: key}); err != nil {
 			t.Fatalf("AddSubject(%s) = %v", key, err)
 		}
 	}
@@ -329,11 +330,11 @@ func TestIntegrationAddSubject(t *testing.T) {
 		kind   errs.Kind
 		detail string
 	}{
-		{"same subject again", f.service, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: "billing"}, errs.Conflict, "rule=already_added"},
-		{"malformed key", f.agent, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: "Billing " + canary}, errs.Invalid, "field=subject_key"},
-		{"missing task id", f.agent, task.AddSubjectInput{SubjectKey: "x"}, errs.Invalid, "field=task_id"},
-		{"task in another workspace", f.otherHuman, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: "other"}, errs.NotFound, "rule=no_such_task"},
-		{"unknown task", f.agent, task.AddSubjectInput{TaskID: f.env.IDs.New(), SubjectKey: "other"}, errs.NotFound, ""},
+		{"same subject again", f.service, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "billing"}, errs.Conflict, "rule=already_added"},
+		{"malformed key", f.agent, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "Billing " + canary}, errs.Invalid, "field=subject_key"},
+		{"missing task id", f.agent, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), SubjectKey: "x"}, errs.Invalid, "field=task_id"},
+		{"task in another workspace", f.otherHuman, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "other"}, errs.NotFound, "rule=no_such_task"},
+		{"unknown task", f.agent, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: f.env.IDs.New(), SubjectKey: "other"}, errs.NotFound, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -364,7 +365,7 @@ func TestIntegrationConcurrentAddSubjectHasOneWinner(t *testing.T) {
 	tk := f.create(t, f.human)
 	add := func(actor tenancy.Actor) func() error {
 		return func() error {
-			return f.tasks.AddSubject(testCtx(t), actor, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: "contract:reserve-ip"})
+			return f.tasks.AddSubject(testCtx(t), actor, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "contract:reserve-ip"})
 		}
 	}
 	errA, errB := race(add(f.agent), add(f.human))

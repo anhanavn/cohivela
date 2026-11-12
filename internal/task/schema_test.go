@@ -45,7 +45,7 @@ func insertTask(t testing.TB, env tenancytest.Env, human tenancy.Actor) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tk, err := task.NewService(env.Pool, env.Clock, env.IDs).Create(ctx, human, task.CreateInput{
+	tk, err := task.NewService(env.Pool, env.Clock, env.IDs).Create(ctx, human, task.CreateInput{IdempotencyKey: tenancytest.NewKey(),
 		Title: "Test task", Objective: "Test objective", Kind: task.KindEngineering, OwnerID: human.PrincipalID})
 	if err != nil {
 		t.Fatalf("create task: %v", err)

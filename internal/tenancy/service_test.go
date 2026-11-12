@@ -120,11 +120,11 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 	service := env.Principal(t, human, tenancy.KindService)
 	ctx := testCtx(t)
 
-	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{Handle: "claude.code-1", DisplayName: "Claude", Kind: tenancy.KindAgent})
+	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "claude.code-1", DisplayName: "Claude", Kind: tenancy.KindAgent})
 	if err != nil || p.WorkspaceID != human.WorkspaceID || p.Kind != tenancy.KindAgent || p.DisplayName != "Claude" {
 		t.Fatalf("AddPrincipal = (%+v, %v), want an agent in the actor's workspace", p, err)
 	}
-	if _, err := env.Tenancy.AddPrincipal(ctx, otherHuman, tenancy.AddPrincipalInput{Handle: "claude.code-1", Kind: tenancy.KindAgent}); err != nil {
+	if _, err := env.Tenancy.AddPrincipal(ctx, otherHuman, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "claude.code-1", Kind: tenancy.KindAgent}); err != nil {
 		t.Errorf("same handle in another workspace = %v, want nil", err)
 	}
 
@@ -135,19 +135,26 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 		kind  errs.Kind
 		field string
 	}{
-		{"unknown kind", human, tenancy.AddPrincipalInput{Handle: "x1", Kind: "robot"}, errs.Invalid, "kind"},
-		{"bad handle", human, tenancy.AddPrincipalInput{Handle: "Bad " + canary, Kind: tenancy.KindHuman}, errs.Invalid, "handle"},
-		{"display name too long", human, tenancy.AddPrincipalInput{Handle: "x2", DisplayName: canary + strings.Repeat("a", 200), Kind: tenancy.KindHuman}, errs.Invalid, "display_name"},
-		{"taken handle", human, tenancy.AddPrincipalInput{Handle: "claude.code-1", Kind: tenancy.KindHuman}, errs.Conflict, "handle"},
-		{"agent may not add principals", agent, tenancy.AddPrincipalInput{Handle: "x3", Kind: tenancy.KindHuman}, errs.Forbidden, ""},
-		{"service may not add principals", service, tenancy.AddPrincipalInput{Handle: "x4", Kind: tenancy.KindAgent}, errs.Forbidden, ""},
+		{"unknown kind", human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "x1", Kind: "robot"}, errs.Invalid, "kind"},
+		{"bad handle", human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "Bad " + canary, Kind: tenancy.KindHuman}, errs.Invalid, "handle"},
+		{"display name too long", human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "x2", DisplayName: canary + strings.Repeat("a", 200), Kind: tenancy.KindHuman}, errs.Invalid, "display_name"},
+		{"taken handle", human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "claude.code-1", Kind: tenancy.KindHuman}, errs.Conflict, "handle"},
+		{"agent may not add principals", agent, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "x3", Kind: tenancy.KindHuman}, errs.Forbidden, ""},
+		{"service may not add principals", service, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "x4", Kind: tenancy.KindAgent}, errs.Forbidden, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			before, _ := env.Tenancy.ListPrincipals(testCtx(t), human)
-			_, err := env.Tenancy.AddPrincipal(testCtx(t), tt.actor, tt.in)
+			before, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+			if err != nil {
+				t.Fatalf("list before: %v", err)
+			}
+			_, err = env.Tenancy.AddPrincipal(testCtx(t), tt.actor, tt.in)
 			requireKind(t, err, tt.kind, tt.field)
-			if after, _ := env.Tenancy.ListPrincipals(testCtx(t), human); len(after) != len(before) {
+			after, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+			if err != nil {
+				t.Fatalf("list after: %v", err)
+			}
+			if len(after) != len(before) {
 				t.Errorf("principals = %d, want %d (nothing written)", len(after), len(before))
 			}
 		})
@@ -160,11 +167,17 @@ func TestIntegrationPrincipalsAreScopedToTheActorsWorkspace(t *testing.T) {
 	ws, human := env.Workspace(t)
 	other, otherHuman := env.Workspace(t)
 	ctx := testCtx(t)
-	if _, err := env.Tenancy.AddPrincipal(ctx, otherHuman, tenancy.AddPrincipalInput{Handle: "only-there", Kind: tenancy.KindAgent}); err != nil {
+	if _, err := env.Tenancy.AddPrincipal(ctx, otherHuman, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "only-there", Kind: tenancy.KindAgent}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	b, _ := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{Handle: "b-agent", Kind: tenancy.KindAgent})
-	a, _ := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{Handle: "a-agent", Kind: tenancy.KindAgent})
+	b, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "b-agent", Kind: tenancy.KindAgent})
+	if err != nil {
+		t.Fatalf("add b-agent: %v", err)
+	}
+	a, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "a-agent", Kind: tenancy.KindAgent})
+	if err != nil {
+		t.Fatalf("add a-agent: %v", err)
+	}
 
 	list, err := env.Tenancy.ListPrincipals(ctx, human)
 	// The first human's handle is a UUID string, which starts with a digit and sorts first.
@@ -178,6 +191,8 @@ func TestIntegrationPrincipalsAreScopedToTheActorsWorkspace(t *testing.T) {
 	}
 	_, err = env.Tenancy.PrincipalByHandle(ctx, human, "only-there")
 	requireKind(t, err, errs.NotFound, "handle")
+	_, err = env.Tenancy.PrincipalByHandle(ctx, human, "Bad "+canary)
+	requireKind(t, err, errs.Invalid, "handle")
 	if p, err := env.Tenancy.PrincipalByHandle(ctx, otherHuman, "only-there"); err != nil || p.WorkspaceID != other.ID {
 		t.Errorf("PrincipalByHandle in its own workspace = (%+v, %v)", p, err)
 	}
@@ -190,7 +205,7 @@ func TestIntegrationResolveActorRefusesUnknownAndDisabledPrincipals(t *testing.T
 	env := tenancytest.NewEnv(t)
 	ws, human := env.Workspace(t)
 	ctx := testCtx(t)
-	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{Handle: "retired", Kind: tenancy.KindAgent})
+	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "retired", Kind: tenancy.KindAgent})
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -291,7 +306,7 @@ func TestIntegrationConcurrentGuardsHaveOneWinner(t *testing.T) {
 		_, human := env.Workspace(t)
 		add := func(kind tenancy.Kind) func() error {
 			return func() error {
-				_, err := env.Tenancy.AddPrincipal(testCtx(t), human, tenancy.AddPrincipalInput{Handle: "reviewer", Kind: kind})
+				_, err := env.Tenancy.AddPrincipal(testCtx(t), human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "reviewer", Kind: kind})
 				return err
 			}
 		}
@@ -301,4 +316,43 @@ func TestIntegrationConcurrentGuardsHaveOneWinner(t *testing.T) {
 			t.Errorf("principals = (%d, %v), want 2 (first human and one reviewer)", len(list), err)
 		}
 	})
+}
+
+// TEST-CONC-03 for tenancy.add_principal.
+func TestIntegrationAddPrincipalIsIdempotent(t *testing.T) {
+	t.Parallel()
+	env := tenancytest.NewEnv(t)
+	_, human := env.Workspace(t)
+	in := tenancy.AddPrincipalInput{Handle: "ci-bot", Kind: tenancy.KindService, IdempotencyKey: tenancytest.NewKey()}
+	var mu sync.Mutex
+	var got []tenancy.Principal
+	add := func() error {
+		p, err := env.Tenancy.AddPrincipal(testCtx(t), human, in)
+		mu.Lock()
+		got = append(got, p)
+		mu.Unlock()
+		return err
+	}
+	if errA, errB := race(add, add); errA != nil || errB != nil {
+		t.Fatalf("errors = (%v, %v), want both nil", errA, errB)
+	}
+	if got[0].ID != got[1].ID || !got[0].CreatedAt.Equal(got[1].CreatedAt) {
+		t.Errorf("principals = %+v and %+v, want the same one", got[0], got[1])
+	}
+
+	changed := in
+	changed.Kind = tenancy.KindAgent
+	_, err := env.Tenancy.AddPrincipal(testCtx(t), human, changed)
+	requireKind(t, err, errs.IdempotencyConflict, "")
+
+	second := env.Principal(t, human, tenancy.KindHuman) // same key, another principal: a separate effect
+	other := in
+	other.Handle = "ci-bot-2"
+	if p, err := env.Tenancy.AddPrincipal(testCtx(t), second, other); err != nil || p.ID == got[0].ID {
+		t.Errorf("same key by another principal = (%+v, %v), want a new principal", p, err)
+	}
+	list, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+	if err != nil || len(list) != 4 {
+		t.Errorf("principals = (%d, %v), want 4: first human, ci-bot, second human, ci-bot-2", len(list), err)
+	}
 }

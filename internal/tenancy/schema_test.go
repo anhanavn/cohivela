@@ -29,13 +29,18 @@ func insertWorkspace(t testing.TB, env tenancytest.Env) string {
 }
 
 // insertPrincipal adds a principal of kind to the workspace through the
-// service and returns its ID. Adding needs only a human actor's workspace.
+// service, acting as its first human, and returns its ID.
 func insertPrincipal(t testing.TB, env tenancytest.Env, workspaceID string, kind tenancy.Kind) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	p, err := env.Tenancy.AddPrincipal(ctx, tenancy.Actor{WorkspaceID: uuid.MustParse(workspaceID), Kind: tenancy.KindHuman},
-		tenancy.AddPrincipalInput{Handle: env.IDs.New().String(), Kind: kind})
+	// The workspace's first human acts; the list holds only it and principals added later.
+	list, err := env.Tenancy.ListPrincipals(ctx, tenancy.Actor{WorkspaceID: uuid.MustParse(workspaceID)})
+	if err != nil || len(list) == 0 || list[0].Kind != tenancy.KindHuman {
+		t.Fatalf("find the first human: (%d principals, %v)", len(list), err)
+	}
+	p, err := env.Tenancy.AddPrincipal(ctx, tenancytest.ActorOf(list[0]),
+		tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: env.IDs.New().String(), Kind: kind})
 	if err != nil {
 		t.Fatalf("add principal: %v", err)
 	}

@@ -107,7 +107,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Context, rationale, reason, what changed, task objective | 8,192 bytes each (UTF-8) |
 | Alternatives per revision | 20 |
 | References per revision | 20; URL 2,048 characters |
-| Idempotency key | 1–128 printable ASCII characters |
+| Idempotency key | 1–128 printable ASCII characters (space to `~`) |
 | Search results (M2) | 20 |
 
 Short fields (keys, title) are limited in characters (`char_length`); long text fields in bytes (`octet_length`). All text must be valid UTF-8 without NUL characters, checked before hashing. Limits are enforced by the service (`invalid`) and mirrored by database checks.
