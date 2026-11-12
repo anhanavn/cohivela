@@ -1,74 +1,76 @@
 package tenancy_test
 
 // Schema tests for the tenancy tables (architecture/04-data-model.md §4.3).
-// They use raw SQL because they test the constraints and grants beneath the
-// service (TEST-DB-08, TEST-NEG-05, TEST-NEG-06); every statement runs in a
-// rolled-back transaction as the application role.
+// Setup rows come from the service (TEST-DB-05); the statements under test are
+// raw SQL because they test the constraints and grants beneath the service
+// (TEST-DB-08, TEST-NEG-05, TEST-NEG-06), each in a rolled-back transaction as
+// the application role.
 
 import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	pt "github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
+	"github.com/anhanavn/cohivela/internal/tenancy"
+	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
 )
 
-// insertWorkspace inserts a workspace with a fresh UUIDv7 id and slug.
-func insertWorkspace(ctx context.Context, t testing.TB, tx pgx.Tx) string {
+// insertWorkspace creates a workspace through the service (TEST-DB-05) and
+// returns its ID; the rows are committed, and each test makes its own.
+func insertWorkspace(t testing.TB, env tenancytest.Env) string {
 	t.Helper()
-	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO workspaces (id, slug, name, created_at)
-		VALUES (uuidv7(), uuidv7()::text, 'Test workspace', now()) RETURNING id::text`).Scan(&id)
-	if err != nil {
-		t.Fatalf("insert workspace: %v", err)
-	}
-	return id
+	ws, _ := env.Workspace(t)
+	return ws.ID.String()
 }
 
-// insertPrincipal inserts a principal of the given kind with a fresh handle.
-func insertPrincipal(ctx context.Context, t testing.TB, tx pgx.Tx, workspaceID, kind string) string {
+// insertPrincipal adds a principal of kind to the workspace through the
+// service and returns its ID. Adding needs only a human actor's workspace.
+func insertPrincipal(t testing.TB, env tenancytest.Env, workspaceID string, kind tenancy.Kind) string {
 	t.Helper()
-	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
-		VALUES ($1, uuidv7(), $2, uuidv7()::text, 'Test principal', now()) RETURNING id::text`,
-		workspaceID, kind).Scan(&id)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	p, err := env.Tenancy.AddPrincipal(ctx, tenancy.Actor{WorkspaceID: uuid.MustParse(workspaceID), Kind: tenancy.KindHuman},
+		tenancy.AddPrincipalInput{Handle: env.IDs.New().String(), Kind: kind})
 	if err != nil {
-		t.Fatalf("insert principal: %v", err)
+		t.Fatalf("add principal: %v", err)
 	}
-	return id
+	return p.ID.String()
 }
 
 // workspaceStmt inserts a workspace with the given slug and name.
-func workspaceStmt(slug, name string) func(context.Context, testing.TB, pgx.Tx) (string, []any) {
-	return func(context.Context, testing.TB, pgx.Tx) (string, []any) {
+func workspaceStmt(slug, name string) func(context.Context, testing.TB) (string, []any) {
+	return func(context.Context, testing.TB) (string, []any) {
 		return `INSERT INTO workspaces (id, slug, name, created_at) VALUES (uuidv7(), $1, $2, now())`,
 			[]any{slug, name}
 	}
 }
 
 // principalStmt inserts a principal with the given fields into a fresh workspace.
-func principalStmt(kind, handle, displayName string) func(context.Context, testing.TB, pgx.Tx) (string, []any) {
-	return func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-		ws := insertWorkspace(ctx, t, tx)
+func principalStmt(env tenancytest.Env, kind, handle, displayName string) func(context.Context, testing.TB) (string, []any) {
+	return func(ctx context.Context, t testing.TB) (string, []any) {
+		ws := insertWorkspace(t, env)
 		return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 			VALUES ($1, uuidv7(), $2, $3, $4, now())`, []any{ws, kind, handle, displayName}
 	}
 }
 
 // tenancyViolations lists one or more violating statements per constraint.
-func tenancyViolations() []pt.Violation {
+func tenancyViolations(env tenancytest.Env) []pt.Violation {
 	long := strings.Repeat("a", 65)
 	return []pt.Violation{
 		{Name: "duplicate id", Constraint: "workspaces_pkey", Code: pt.CodeUniqueViolation,
-			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-				ws := insertWorkspace(ctx, t, tx)
+			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
+				ws := insertWorkspace(t, env)
 				return `INSERT INTO workspaces (id, slug, name, created_at) VALUES ($1, uuidv7()::text, 'Other', now())`, []any{ws}
 			}},
 		{Name: "duplicate slug", Constraint: "workspaces_slug", Code: pt.CodeUniqueViolation,
-			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-				ws := insertWorkspace(ctx, t, tx)
+			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
+				ws := insertWorkspace(t, env)
 				return `INSERT INTO workspaces (id, slug, name, created_at)
 					SELECT uuidv7(), slug, 'Other', now() FROM workspaces WHERE id = $1`, []any{ws}
 			}},
@@ -81,30 +83,30 @@ func tenancyViolations() []pt.Violation {
 			Setup: workspaceStmt("team-a-long", strings.Repeat("é", 201))},
 
 		{Name: "duplicate id", Constraint: "principals_pkey", Code: pt.CodeUniqueViolation,
-			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-				ws := insertWorkspace(ctx, t, tx)
-				p := insertPrincipal(ctx, t, tx, ws, "human")
+			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
+				ws := insertWorkspace(t, env)
+				p := insertPrincipal(t, env, ws, "human")
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 					VALUES ($1, $2, 'human', uuidv7()::text, 'Other', now())`, []any{ws, p}
 			}},
 		{Name: "duplicate handle in a workspace", Constraint: "principals_handle", Code: pt.CodeUniqueViolation,
-			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-				ws := insertWorkspace(ctx, t, tx)
-				p := insertPrincipal(ctx, t, tx, ws, "human")
+			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
+				ws := insertWorkspace(t, env)
+				p := insertPrincipal(t, env, ws, "human")
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 					SELECT workspace_id, uuidv7(), 'agent', handle, 'Other', now() FROM principals WHERE id = $1`, []any{p}
 			}},
-		{Name: "unknown kind", Constraint: "principals_kind_check", Code: pt.CodeCheckViolation, Setup: principalStmt("robot", "r1", "Robot")},
-		{Name: "empty handle", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", "", "Name")},
-		{Name: "handle over 64 characters", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", long, "Name")},
-		{Name: "handle upper case", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", "Lead", "Name")},
-		{Name: "handle starts with a dash", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", "-lead", "Name")},
-		{Name: "handle with a space", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", "tech lead", "Name")},
-		{Name: "empty display name", Constraint: "principals_display_name_check", Code: pt.CodeCheckViolation, Setup: principalStmt("human", "lead", "")},
+		{Name: "unknown kind", Constraint: "principals_kind_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "robot", "r1", "Robot")},
+		{Name: "empty handle", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "", "Name")},
+		{Name: "handle over 64 characters", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", long, "Name")},
+		{Name: "handle upper case", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "Lead", "Name")},
+		{Name: "handle starts with a dash", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "-lead", "Name")},
+		{Name: "handle with a space", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "tech lead", "Name")},
+		{Name: "empty display name", Constraint: "principals_display_name_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "lead", "")},
 		{Name: "display name over 200 characters", Constraint: "principals_display_name_check", Code: pt.CodeCheckViolation,
-			Setup: principalStmt("human", "lead", strings.Repeat("é", 201))},
+			Setup: principalStmt(env, "human", "lead", strings.Repeat("é", 201))},
 		{Name: "unknown workspace", Constraint: "principals_workspace_fk", Code: pt.CodeForeignKeyViolation,
-			Setup: func(context.Context, testing.TB, pgx.Tx) (string, []any) {
+			Setup: func(context.Context, testing.TB) (string, []any) {
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 					VALUES (uuidv7(), uuidv7(), 'human', 'lead', 'Name', now())`, nil
 			}},
@@ -113,23 +115,24 @@ func tenancyViolations() []pt.Violation {
 
 func TestIntegrationTenancyConstraintsRejectInvalidRows(t *testing.T) {
 	t.Parallel()
-	pt.RunViolations(t, pt.Pool(t, pt.URL(t)), tenancyViolations())
+	env := tenancytest.NewEnv(t)
+	pt.RunViolations(t, env.Pool, tenancyViolations(env))
 }
 
 func TestIntegrationTenancyConstraintsAcceptBoundaryValues(t *testing.T) {
 	t.Parallel()
-	pool := pt.Pool(t, pt.URL(t))
-	pt.RunAllowed(t, pool, []pt.Allowed{
+	env := tenancytest.NewEnv(t)
+	pt.RunAllowed(t, env.Pool, []pt.Allowed{
 		{Name: "slug of 3 characters", Setup: workspaceStmt("a-1", "N")},
 		{Name: "slug of 64 characters", Setup: workspaceStmt(strings.Repeat("b", 64), "N")},
 		{Name: "name of 200 multibyte characters", Setup: workspaceStmt("name-200", strings.Repeat("é", 200))},
-		{Name: "handle of 1 character", Setup: principalStmt("agent", "a", "Agent")},
-		{Name: "handle of 64 characters with dot, dash and underscore", Setup: principalStmt("service", "svc.import-1_"+strings.Repeat("x", 51), "Importer")},
-		{Name: "display name of 200 multibyte characters", Setup: principalStmt("human", "lead", strings.Repeat("é", 200))},
+		{Name: "handle of 1 character", Setup: principalStmt(env, "agent", "a", "Agent")},
+		{Name: "handle of 64 characters with dot, dash and underscore", Setup: principalStmt(env, "service", "svc.import-1_"+strings.Repeat("x", 51), "Importer")},
+		{Name: "display name of 200 multibyte characters", Setup: principalStmt(env, "human", "lead", strings.Repeat("é", 200))},
 		{Name: "same handle in another workspace",
-			Setup: func(ctx context.Context, t testing.TB, tx pgx.Tx) (string, []any) {
-				p := insertPrincipal(ctx, t, tx, insertWorkspace(ctx, t, tx), "human")
-				other := insertWorkspace(ctx, t, tx)
+			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
+				p := insertPrincipal(t, env, insertWorkspace(t, env), "human")
+				other := insertWorkspace(t, env)
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
 					SELECT $2, uuidv7(), 'human', handle, 'Other', now() FROM principals WHERE id = $1`, []any{p, other}
 			}},
@@ -140,8 +143,8 @@ func TestIntegrationTenancyConstraintsAcceptBoundaryValues(t *testing.T) {
 // tenancy table has no violating case above.
 func TestIntegrationTenancyConstraintsAreAllTested(t *testing.T) {
 	t.Parallel()
-	pool := pt.Pool(t, pt.URL(t))
-	pt.RequireConstraintsCovered(t, pool, []string{"workspaces", "principals"}, tenancyViolations(), map[string]string{
+	env := tenancytest.NewEnv(t)
+	pt.RequireConstraintsCovered(t, env.Pool, []string{"workspaces", "principals"}, tenancyViolations(env), map[string]string{
 		"principals_workspace_id_id": "contains the primary key; target of composite foreign keys, proven by their tests",
 		"principals_id_kind":         "contains the primary key; target of the humans-only keys, proven by tasks_owner_kind_fk",
 	})
@@ -158,7 +161,8 @@ func TestIntegrationTenancyGrantsFollowTheMutableColumns(t *testing.T) {
 
 func TestIntegrationAppRoleCannotChangeTenancyHistory(t *testing.T) {
 	t.Parallel()
-	pool := pt.Pool(t, pt.URL(t))
+	env := tenancytest.NewEnv(t)
+	pool := env.Pool
 	denied := []struct {
 		name string
 		sql  string // $1 is a workspace id, $2 a principal id in it
@@ -176,9 +180,9 @@ func TestIntegrationAppRoleCannotChangeTenancyHistory(t *testing.T) {
 	for _, d := range denied {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
+			ws := insertWorkspace(t, env)
+			p := insertPrincipal(t, env, ws, "human")
 			pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				ws := insertWorkspace(ctx, t, tx)
-				p := insertPrincipal(ctx, t, tx, ws, "human")
 				args := []any{ws, p}
 				if !strings.Contains(d.sql, "$1") {
 					args = nil
@@ -191,9 +195,9 @@ func TestIntegrationAppRoleCannotChangeTenancyHistory(t *testing.T) {
 
 	t.Run("update the mutable principal columns", func(t *testing.T) {
 		t.Parallel()
+		ws := insertWorkspace(t, env)
+		p := insertPrincipal(t, env, ws, "human")
 		pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-			ws := insertWorkspace(ctx, t, tx)
-			p := insertPrincipal(ctx, t, tx, ws, "human")
 			tag, err := tx.Exec(ctx, `UPDATE principals SET display_name = 'New name', disabled_at = now()
 				WHERE workspace_id = $1 AND id = $2`, ws, p)
 			if err != nil || tag.RowsAffected() != 1 {

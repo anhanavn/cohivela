@@ -11,19 +11,21 @@ import (
 )
 
 // Violation is one statement that must fail with a PostgreSQL error naming a
-// constraint (TEST-NEG-05). Setup inserts the rows the statement needs and
-// returns the statement and its arguments; it runs in the same transaction.
+// constraint (TEST-NEG-05). Setup creates the rows the statement needs through
+// the services, which commit, and returns the statement and its arguments. It
+// runs before the statement's transaction opens, so a parallel test never
+// holds a pooled connection while waiting for another one.
 type Violation struct {
 	Name       string // case name; what makes the statement invalid
 	Constraint string // expected PgError.ConstraintName
 	Code       string // expected SQLSTATE, e.g. "23514"
-	Setup      func(ctx context.Context, t testing.TB, tx pgx.Tx) (sql string, args []any)
+	Setup      func(ctx context.Context, t testing.TB) (sql string, args []any)
 }
 
 // Allowed is one statement that must succeed: a boundary value a constraint accepts.
 type Allowed struct {
 	Name  string
-	Setup func(ctx context.Context, t testing.TB, tx pgx.Tx) (sql string, args []any)
+	Setup func(ctx context.Context, t testing.TB) (sql string, args []any)
 }
 
 // SQLSTATEs used by schema and role tests.
@@ -55,8 +57,8 @@ func RunViolations(t *testing.T, pool *pgxpool.Pool, cases []Violation) {
 	for _, c := range cases {
 		t.Run(c.Constraint+"/"+c.Name, func(t *testing.T) {
 			t.Parallel()
+			sql, args := c.Setup(context.Background(), t)
 			InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				sql, args := c.Setup(ctx, t, tx)
 				_, err := tx.Exec(ctx, sql, args...)
 				RequirePgError(t, err, c.Code, c.Constraint)
 			})
@@ -70,8 +72,8 @@ func RunAllowed(t *testing.T, pool *pgxpool.Pool, cases []Allowed) {
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
+			sql, args := c.Setup(context.Background(), t)
 			InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				sql, args := c.Setup(ctx, t, tx)
 				if _, err := tx.Exec(ctx, sql, args...); err != nil {
 					t.Fatalf("exec = %v, want success", err)
 				}
