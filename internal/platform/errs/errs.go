@@ -28,8 +28,10 @@ const (
 // Error is a domain error: one kind, the operation that failed, identifiers or
 // conflicting values in Detail, and an optional cause.
 //
-// Detail holds identifiers and values only, never content such as titles or
-// reasons, so that an error can be shown or logged without leaking content.
+// Detail holds validated identifiers and values only, never content such as
+// titles or reasons and never raw caller input, so that an error can be shown
+// or logged without leaking content. For a rejected input, Detail names the
+// field and the rule it broke instead of echoing the value.
 type Error struct {
 	Kind   Kind
 	Op     string
@@ -83,9 +85,4 @@ func KindOf(err error) Kind {
 		return e.Kind
 	}
 	return ""
-}
-
-// Is reports whether err's chain carries an *Error of kind k.
-func Is(err error, k Kind) bool {
-	return err != nil && KindOf(err) == k
 }

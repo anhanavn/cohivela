@@ -57,41 +57,50 @@ func lookup(from, to State) (Transition, bool) {
 // a reason that breaks the input limits; and errs.Forbidden when the edge is
 // human-only and the actor is not human. Input shape is checked before
 // authority, in the order of architecture/02-modules.md §2.6.
+//
+// Error details carry only validated values. A rejected input is reported by
+// field and rule (for example field=reason rule=required), never echoed,
+// because a caller may put arbitrary text in any argument.
 func CheckTransition(from, to State, actorKind tenancy.Kind, reason string) error {
 	const op = "task.CheckTransition"
-	detail := map[string]string{"from": string(from), "to": string(to), "actor_kind": string(actorKind)}
+	invalid := func(field, rule string) error {
+		return errs.E(errs.Invalid, op, map[string]string{"field": field, "rule": rule}, nil)
+	}
 
-	if !from.Valid() || !to.Valid() || !actorKind.Valid() {
-		return errs.E(errs.Invalid, op, detail, nil)
+	switch {
+	case !from.Valid():
+		return invalid("from", "unknown_state")
+	case !to.Valid():
+		return invalid("to", "unknown_state")
+	case !actorKind.Valid():
+		return invalid("actor_kind", "unknown_kind")
 	}
 	edge, ok := lookup(from, to)
 	if !ok {
-		return errs.E(errs.Invalid, op, detail, nil)
+		return errs.E(errs.Invalid, op, map[string]string{"from": string(from), "to": string(to), "rule": "no_such_transition"}, nil)
 	}
-	if err := checkReason(reason, edge.ReasonRequired); err != nil {
-		return errs.E(errs.Invalid, op, detail, err)
+	if rule := reasonRule(reason, edge.ReasonRequired); rule != "" {
+		return invalid("reason", rule)
 	}
 	if edge.HumanOnly && actorKind != tenancy.KindHuman {
-		return errs.E(errs.Forbidden, op, detail, nil)
+		return errs.E(errs.Forbidden, op, map[string]string{
+			"from": string(from), "to": string(to), "actor_kind": string(actorKind), "rule": "human_only",
+		}, nil)
 	}
 	return nil
 }
 
-type reasonError string
-
-func (e reasonError) Error() string { return string(e) }
-
-func checkReason(reason string, required bool) error {
-	if required && strings.TrimSpace(reason) == "" {
-		return reasonError("reason is required")
+// reasonRule returns the name of the rule a reason breaks, or "" when it is acceptable.
+func reasonRule(reason string, required bool) string {
+	switch {
+	case required && strings.TrimSpace(reason) == "":
+		return "required"
+	case len(reason) > MaxReasonBytes:
+		return "max_bytes"
+	case !utf8.ValidString(reason) || strings.ContainsRune(reason, 0):
+		return "utf8_without_nul"
 	}
-	if len(reason) > MaxReasonBytes {
-		return reasonError("reason exceeds " + strconv.Itoa(MaxReasonBytes) + " bytes")
-	}
-	if !utf8.ValidString(reason) || strings.ContainsRune(reason, 0) {
-		return reasonError("reason must be valid UTF-8 without NUL")
-	}
-	return nil
+	return ""
 }
 
 // AllowedTargets lists the states an actor of the given kind may move a task to

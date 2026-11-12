@@ -1,6 +1,7 @@
 package task
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -96,15 +97,66 @@ func TestCheckTransitionRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestCheckTransitionErrorCarriesNoReasonText(t *testing.T) {
+// TestCheckTransitionNeverEchoesInput puts a canary in every caller-supplied
+// argument and checks that no error message repeats it (GO-ERR-06).
+func TestCheckTransitionNeverEchoesInput(t *testing.T) {
 	t.Parallel()
-	const canary = "canary-reason-9c41"
-	err := CheckTransition(StateDone, StateBlocked, tenancy.KindHuman, canary)
-	if err == nil {
-		t.Fatal("CheckTransition(done, blocked) = nil, want an error")
+	const canary = "canary-input-9c41"
+	tests := []struct {
+		name   string
+		from   State
+		to     State
+		kind   tenancy.Kind
+		reason string
+	}{
+		{name: "canary as from state", from: canary, to: StateReady, kind: tenancy.KindHuman},
+		{name: "canary as to state", from: StateBacklog, to: canary, kind: tenancy.KindHuman},
+		{name: "canary as actor kind", from: StateBacklog, to: StateReady, kind: canary},
+		{name: "canary as reason on an illegal edge", from: StateDone, to: StateBlocked, kind: tenancy.KindHuman, reason: canary},
+		{name: "canary as reason with a forbidden move", from: StateInReview, to: StateDone, kind: tenancy.KindAgent, reason: canary},
 	}
-	if strings.Contains(err.Error(), canary) {
-		t.Errorf("error %q contains the reason text; errors must carry identifiers only", err.Error())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckTransition(tt.from, tt.to, tt.kind, tt.reason)
+			if err == nil {
+				t.Fatal("CheckTransition() = nil, want an error")
+			}
+			if strings.Contains(err.Error(), canary) {
+				t.Errorf("error %q repeats caller input; details must name the field and rule instead", err.Error())
+			}
+		})
+	}
+}
+
+func TestCheckTransitionNamesFieldAndRule(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		err    error
+		detail map[string]string
+	}{
+		{name: "missing reason names the reason field", err: CheckTransition(StateReady, StateBlocked, tenancy.KindAgent, ""), detail: map[string]string{"field": "reason", "rule": "required"}},
+		{name: "unknown target names the to field", err: CheckTransition(StateReady, "nope", tenancy.KindAgent, ""), detail: map[string]string{"field": "to", "rule": "unknown_state"}},
+		{name: "illegal edge names both states", err: CheckTransition(StateDone, StateBlocked, tenancy.KindHuman, "x"), detail: map[string]string{"from": "done", "to": "blocked", "rule": "no_such_transition"}},
+		{name: "forbidden move names the rule", err: CheckTransition(StateInReview, StateDone, tenancy.KindAgent, ""), detail: map[string]string{"from": "in_review", "to": "done", "actor_kind": "agent", "rule": "human_only"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var e *errs.Error
+			if !errors.As(tt.err, &e) {
+				t.Fatalf("error %v is not an *errs.Error", tt.err)
+			}
+			for k, want := range tt.detail {
+				if got := e.Detail[k]; got != want {
+					t.Errorf("Detail[%q] = %q, want %q", k, got, want)
+				}
+			}
+			if len(e.Detail) != len(tt.detail) {
+				t.Errorf("Detail = %v, want exactly %v", e.Detail, tt.detail)
+			}
+		})
 	}
 }
 
@@ -158,9 +210,12 @@ func TestCheckExpectedRevision(t *testing.T) {
 
 func TestRevisionConflictReportsCurrentRevision(t *testing.T) {
 	t.Parallel()
-	err := CheckExpectedRevision(4, 3)
-	if got := err.Error(); !strings.Contains(got, "current_revision=4") {
-		t.Errorf("error %q does not report current_revision=4; the caller needs it to re-read", got)
+	var e *errs.Error
+	if !errors.As(CheckExpectedRevision(4, 3), &e) {
+		t.Fatal("CheckExpectedRevision(4, 3) is not an *errs.Error")
+	}
+	if got := e.Detail["current_revision"]; got != "4" {
+		t.Errorf("Detail[current_revision] = %q, want %q: the caller needs it to re-read", got, "4")
 	}
 }
 

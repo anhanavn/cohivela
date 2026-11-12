@@ -58,9 +58,6 @@ func TestKindOf(t *testing.T) {
 			if got := KindOf(tt.err); got != tt.want {
 				t.Errorf("KindOf() = %q, want %q", got, tt.want)
 			}
-			if tt.want != "" && !Is(tt.err, tt.want) {
-				t.Errorf("Is(err, %q) = false, want true", tt.want)
-			}
 		})
 	}
 }
@@ -71,8 +68,5 @@ func TestCauseStaysReachable(t *testing.T) {
 	err := E(Unavailable, "decision.Decide", nil, cause)
 	if !errors.Is(err, cause) {
 		t.Errorf("errors.Is(err, cause) = false, want true: retry detection needs the cause")
-	}
-	if Is(nil, Invalid) {
-		t.Errorf("Is(nil, invalid) = true, want false")
 	}
 }

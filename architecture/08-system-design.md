@@ -373,7 +373,7 @@ classDiagram
     +ID uuid
     +Title string
     +Objective string
-    +Kind string
+    +Kind Kind
     +State State
     +OwnerID uuid
     +AssigneeID *uuid
