@@ -20,6 +20,9 @@ type Violation struct {
 	Constraint string // expected PgError.ConstraintName
 	Code       string // expected SQLSTATE, e.g. "23514"
 	Setup      func(ctx context.Context, t testing.TB) (sql string, args []any)
+	// Prelude runs first in the same transaction, e.g. SET CONSTRAINTS … IMMEDIATE
+	// so a deferred key fails at the statement instead of at the rolled-back commit.
+	Prelude string
 }
 
 // Allowed is one statement that must succeed: a boundary value a constraint accepts.
@@ -59,6 +62,11 @@ func RunViolations(t *testing.T, pool *pgxpool.Pool, cases []Violation) {
 			t.Parallel()
 			sql, args := c.Setup(context.Background(), t)
 			InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				if c.Prelude != "" {
+					if _, err := tx.Exec(ctx, c.Prelude); err != nil {
+						t.Fatalf("prelude: %v", err)
+					}
+				}
 				_, err := tx.Exec(ctx, sql, args...)
 				RequirePgError(t, err, c.Code, c.Constraint)
 			})

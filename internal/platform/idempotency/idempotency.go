@@ -108,7 +108,9 @@ func DoID(ctx context.Context, tx postgres.DBTX, s Scope, requestHash [32]byte, 
 		return uuid.Nil, false, err
 	}
 	if id, err = uuid.Parse(ref); err != nil {
-		return uuid.Nil, false, fmt.Errorf("idempotency: stored result of %s is not an ID: %w", s.Operation, err)
+		// Unreachable unless the stored row was corrupted.
+		return uuid.Nil, false, errs.E(errs.Unavailable, "idempotency.DoID",
+			map[string]string{"operation": s.Operation, "rule": "corrupt_result"}, fmt.Errorf("parse stored result: %w", err))
 	}
 	return id, replayed, nil
 }

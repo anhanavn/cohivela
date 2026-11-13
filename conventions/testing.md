@@ -22,7 +22,8 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create` and `task subject add` take keys |
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |
 | `tenancy` and `task` services, with their tables | Exist |
-| Domain modules `decision`, `validity`, `brief`; all services | Planned |
+| `decision` service (`Propose`, `Show`; `Decide` planned) with its tables | Exists |
+| Domain modules `validity`, `brief` | Planned |
 | CLI commands other than `doctor` and `migrate`; `--json` output | Planned |
 | `internal/archtest` | Planned |
 | Continuous integration workflow | Planned; no workflow exists in `.github/` yet |
