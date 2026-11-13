@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Derived validity and the revalidation scan: validity is derived on read for the accepted revision (never stored); `Scan` opens one item per change fingerprint for the record owner and closes items by the ordered rules (new accepted revision, validated, fingerprint gone); it is idempotent and safe to run concurrently; items can be listed by state.
 - Declared dependencies, recorded dependency versions and human validations: a human declares that a decision depends on a dependency key; a human or service principal records versions with gap-free sequence numbers (recorded, never detected); a human validates the accepted revision against exactly the declared dependencies at their latest versions, bound to the revision's content hash and each version's hash. All three take idempotency keys.
 - Human decisions: a human accepts or rejects the latest revision of a record, bound to its exact content hash, with a reason required for a reject; one decision per revision, concurrent deciders get `revision_conflict`, agent and service principals get `forbidden`, and the decision takes an idempotency key.
 - Decision records: proposing immutable revisions with a chosen option, rejected alternatives and http(s) references, normalized option keys, the revision content hash, re-proposal matching, linear history with an expected latest revision, and showing a record with derived revision statuses.
