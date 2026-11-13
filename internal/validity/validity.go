@@ -74,3 +74,81 @@ type Validation struct {
 	ValidatedAt time.Time
 	Checks      []Check // in dependency-key order
 }
+
+// State is the derived validity of a record's accepted revision; it is never
+// stored (architecture/03-domain-model.md §3.4).
+type State string
+
+// The validity states, in the order of the derivation table.
+const (
+	StateNotApplicable     State = "not_applicable"
+	StateNotTracked        State = "not_tracked"
+	StateUnknown           State = "unknown"
+	StateInvalidated       State = "invalidated"
+	StateUncertain         State = "uncertain"
+	StateCurrent           State = "current"
+	StateNeedsRevalidation State = "needs_revalidation"
+)
+
+// LatestVersion is a declared dependency with its latest recorded version.
+// Seq is 0 and ContentHash zero when no version is recorded.
+type LatestVersion struct {
+	DependencyKey string
+	Seq           int
+	ContentHash   [32]byte
+}
+
+// Fingerprint identifies one change that makes a record need revalidation:
+// what the latest validation checked against what is recorded now. A nil
+// sequence means "not checked" or "no version".
+type Fingerprint struct {
+	DependencyKey string
+	ValidatedSeq  *int
+	LatestSeq     *int
+	Hash          [32]byte
+}
+
+// Assessment is the derived validity of a record with what it was derived
+// from. Fingerprints is set only for needs_revalidation.
+type Assessment struct {
+	State          State
+	LastValidation *Validation // the latest validation of the accepted revision, if any
+	Latest         []LatestVersion
+	Fingerprints   []Fingerprint
+}
+
+// ItemState is the stored state of a revalidation item.
+type ItemState string
+
+// The states of a revalidation item.
+const (
+	ItemOpen     ItemState = "open"
+	ItemResolved ItemState = "resolved"
+	ItemObsolete ItemState = "obsolete"
+)
+
+// CloseRule names the ordered rule that closed an item.
+type CloseRule string
+
+// The closing rules of §3.4, in the order they are applied.
+const (
+	RuleNewAcceptedRevision CloseRule = "new_accepted_revision" // 1 → obsolete
+	RuleValidated           CloseRule = "validated"             // 2 → resolved
+	RuleFingerprintGone     CloseRule = "fingerprint_gone"      // 3 → obsolete
+)
+
+// Item routes one change to the record's owner.
+type Item struct {
+	ID                 uuid.UUID
+	DecisionID         uuid.UUID
+	DependencyKey      string
+	AcceptedRevisionNo int
+	Fingerprint        [32]byte
+	ValidatedSeq       *int
+	LatestSeq          *int
+	OwnerID            uuid.UUID
+	State              ItemState
+	OpenedAt           time.Time
+	ClosedAt           *time.Time
+	CloseRule          CloseRule // "" while open
+}

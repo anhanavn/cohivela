@@ -173,3 +173,113 @@ func validationByID(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.
 	}
 	return v, nil
 }
+
+// latestVersions lists a record's declared dependencies, by key, with their
+// latest recorded version (Seq 0 and a zero hash when none).
+func latestVersions(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID) ([]LatestVersion, error) {
+	rows, err := tx.Query(ctx, `SELECT d.dependency_key, d.latest_seq, v.content_hash
+		FROM decision_dependencies dd
+		JOIN dependencies d ON d.workspace_id = dd.workspace_id AND d.dependency_key = dd.dependency_key
+		LEFT JOIN dependency_versions v ON v.workspace_id = d.workspace_id AND v.dependency_key = d.dependency_key AND v.seq = d.latest_seq
+		WHERE dd.workspace_id = $1 AND dd.decision_id = $2
+		ORDER BY d.dependency_key`, workspaceID, decisionID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (LatestVersion, error) {
+		var l LatestVersion
+		var hash []byte
+		if err := row.Scan(&l.DependencyKey, &l.Seq, &hash); err != nil {
+			return l, err
+		}
+		if hash != nil {
+			l.ContentHash = [32]byte(hash)
+		}
+		return l, nil
+	})
+}
+
+// latestValidation reads the validation of a revision with the greatest
+// validated_at, ties broken by the greater id (§3.4), or nil.
+func latestValidation(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID, revisionNo int) (*Validation, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM validation_observations
+		WHERE workspace_id = $1 AND decision_id = $2 AND revision_no = $3
+		ORDER BY validated_at DESC, id DESC LIMIT 1`, workspaceID, decisionID, revisionNo).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v, err := validationByID(ctx, tx, workspaceID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+const itemColumns = `id, decision_id, dependency_key, accepted_revision_no, fingerprint, validated_seq, latest_seq,
+	owner_id, state, opened_at, closed_at, coalesce(close_rule, '')`
+
+func scanItems(rows pgx.Rows) ([]Item, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Item, error) {
+		var it Item
+		var fp []byte
+		if err := row.Scan(&it.ID, &it.DecisionID, &it.DependencyKey, &it.AcceptedRevisionNo, &fp, &it.ValidatedSeq, &it.LatestSeq,
+			&it.OwnerID, &it.State, &it.OpenedAt, &it.ClosedAt, &it.CloseRule); err != nil {
+			return it, err
+		}
+		it.Fingerprint = [32]byte(fp) // 32 bytes by revalidation_items_fingerprint_check
+		return it, nil
+	})
+}
+
+func openItems(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID) ([]Item, error) {
+	rows, err := tx.Query(ctx, `SELECT `+itemColumns+` FROM revalidation_items
+		WHERE workspace_id = $1 AND decision_id = $2 AND state = 'open' ORDER BY opened_at, id`, workspaceID, decisionID)
+	if err != nil {
+		return nil, err
+	}
+	return scanItems(rows)
+}
+
+func listItems(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, state ItemState) ([]Item, error) {
+	rows, err := tx.Query(ctx, `SELECT `+itemColumns+` FROM revalidation_items
+		WHERE workspace_id = $1 AND ($2 = '' OR state = $2) ORDER BY opened_at, id`, workspaceID, string(state))
+	if err != nil {
+		return nil, err
+	}
+	return scanItems(rows)
+}
+
+// insertItem opens an item unless an open item with its fingerprint exists
+// (the partial unique index of §4.5); created reports which.
+func insertItem(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, it Item) (created bool, err error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO revalidation_items (workspace_id, id, decision_id, dependency_key, accepted_revision_no,
+		fingerprint, validated_seq, latest_seq, owner_id, opened_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (workspace_id, decision_id, fingerprint) WHERE state = 'open' DO NOTHING`,
+		workspaceID, it.ID, it.DecisionID, it.DependencyKey, it.AcceptedRevisionNo, it.Fingerprint[:], it.ValidatedSeq, it.LatestSeq, it.OwnerID, it.OpenedAt)
+	return tag.RowsAffected() == 1, err
+}
+
+var errItemNotOpen = errors.New("revalidation item is not open")
+
+// closeItem is the conditional close of §4.5.
+func closeItem(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.UUID, to ItemState, rule CloseRule, now time.Time) error {
+	tag, err := tx.Exec(ctx, `UPDATE revalidation_items SET state = $3, closed_at = $4, close_rule = $5
+		WHERE workspace_id = $1 AND id = $2 AND state = 'open'`, workspaceID, id, to, now, rule)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errItemNotOpen
+	}
+	return nil
+}
+
+func insertTransition(ctx context.Context, tx postgres.DBTX, workspaceID, itemID uuid.UUID, to, from ItemState, rule CloseRule, actorID uuid.UUID, at time.Time) error {
+	_, err := tx.Exec(ctx, `INSERT INTO revalidation_item_transitions (workspace_id, item_id, to_state, from_state, close_rule, actor_id, at)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7)`, workspaceID, itemID, to, from, rule, actorID, at)
+	return err
+}

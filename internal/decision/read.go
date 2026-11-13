@@ -102,6 +102,28 @@ func RecordForShare(ctx context.Context, tx postgres.DBTX, workspaceID, decision
 	return r, nil
 }
 
+// RecordRef names a record and its accepted revision.
+type RecordRef struct {
+	DecisionID         uuid.UUID
+	AcceptedRevisionNo int
+}
+
+// AcceptedRevisions lists the workspace's records that have an accepted
+// revision, in ID order, inside the caller's transaction.
+func AcceptedRevisions(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID) ([]RecordRef, error) {
+	const op = "decision.AcceptedRevisions"
+	rows, err := tx.Query(ctx, `SELECT id, accepted_revision_no FROM decision_records
+		WHERE workspace_id = $1 AND accepted_revision_no IS NOT NULL ORDER BY id`, workspaceID)
+	if err != nil {
+		return nil, postgres.Classify(op, err)
+	}
+	refs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[RecordRef])
+	if err != nil {
+		return nil, postgres.Classify(op, err)
+	}
+	return refs, nil
+}
+
 func recordBySubject(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, subjectKey string) (Record, error) {
 	var r Record
 	err := tx.QueryRow(ctx, `SELECT workspace_id, id, subject_key, owner_id, latest_revision_no, accepted_revision_no, created_by, created_at
