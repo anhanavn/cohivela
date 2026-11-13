@@ -2,6 +2,7 @@ package decision
 
 import (
 	"encoding/hex"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -288,4 +289,77 @@ func pick(at bool, limit int) int {
 		return limit
 	}
 	return limit + 1
+}
+
+func validDecision() DecideInput {
+	return DecideInput{SubjectKey: "storage:session", RevisionNo: 1, ContentHash: [32]byte{1},
+		Outcome: OutcomeReject, Reason: "Too slow", IdempotencyKey: "k"}
+}
+
+func TestCheckDecideRejectsBadInput(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		change func(*DecideInput)
+		detail string
+	}{
+		{"malformed subject", func(in *DecideInput) { in.SubjectKey = "Bad Subject" }, "field=subject_key"},
+		{"revision 0", func(in *DecideInput) { in.RevisionNo = 0 }, "rule=min_1"},
+		{"revision beyond int4", func(in *DecideInput) { in.RevisionNo = 1 << 31 }, "rule=max_int32"},
+		{"zero content hash", func(in *DecideInput) { in.ContentHash = [32]byte{} }, "field=content_hash"},
+		{"unknown outcome", func(in *DecideInput) { in.Outcome = "approve" }, "rule=accept_or_reject"},
+		{"reject without a reason", func(in *DecideInput) { in.Reason = "" }, "rule=required_for_reject"},
+		{"reason with a NUL byte", func(in *DecideInput) { in.Reason = "a\x00b" }, "rule=utf8_without_nul"},
+		{"accept reason not UTF-8", func(in *DecideInput) { in.Outcome, in.Reason = OutcomeAccept, "\xff" }, "field=reason"},
+		{"missing idempotency key", func(in *DecideInput) { in.IdempotencyKey = "" }, "field=idempotency_key"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			in := validDecision()
+			tt.change(&in)
+			if err := checkDecide("op", in); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), tt.detail) {
+				t.Errorf("error = %v, want invalid with %s", err, tt.detail)
+			}
+		})
+	}
+}
+
+// TestDecideLimitsAtTheBoundary checks the limits of a decision at the limit
+// and one past it (TEST-UNIT-07). An accept needs no reason.
+func TestDecideLimitsAtTheBoundary(t *testing.T) {
+	t.Parallel()
+	accept := validDecision()
+	accept.Outcome, accept.Reason = OutcomeAccept, ""
+	tests := []struct {
+		name   string
+		in     func(at bool) DecideInput
+		detail string
+	}{
+		{"reason", func(at bool) DecideInput {
+			in := validDecision()
+			n := pick(at, MaxLongTextBytes)
+			in.Reason = strings.Repeat("é", n/2) + strings.Repeat("a", n%2)
+			return in
+		}, "field=reason"},
+		{"revision number", func(at bool) DecideInput {
+			in := accept
+			in.RevisionNo = pick(at, math.MaxInt32)
+			return in
+		}, "field=revision_no"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if err := checkDecide("op", tt.in(true)); err != nil {
+				t.Errorf("at the limit: %v, want nil", err)
+			}
+			if err := checkDecide("op", tt.in(false)); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), tt.detail) {
+				t.Errorf("past the limit: %v, want invalid with %s", err, tt.detail)
+			}
+		})
+	}
+	if err := checkDecide("op", accept); err != nil {
+		t.Errorf("accept without a reason: %v, want nil", err)
+	}
 }

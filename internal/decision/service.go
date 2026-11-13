@@ -2,10 +2,12 @@ package decision
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -20,7 +22,8 @@ import (
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
-// Service proposes revisions and shows decision records.
+// Service proposes revisions, records human decisions on them and shows
+// decision records.
 type Service struct {
 	pool  *pgxpool.Pool
 	clock clock.Clock
@@ -59,10 +62,30 @@ type ProposeResult struct {
 	Reproposal  *ReproposalMatch
 }
 
-// Idempotent operation of this module and its request-hash tag (§7.4).
+// DecideInput accepts or rejects one exact revision. ContentHash is the hash
+// of the content the human reviewed (Show returns it). Reason is required for
+// a reject and optional for an accept.
+type DecideInput struct {
+	SubjectKey     string
+	RevisionNo     int
+	ContentHash    [32]byte
+	Outcome        Outcome
+	Reason         string
+	IdempotencyKey string
+}
+
+// DecideResult is the recorded human decision and the record it belongs to.
+type DecideResult struct {
+	DecisionID uuid.UUID
+	Decision   HumanDecision
+}
+
+// Idempotent operations of this module and their request-hash tags (§7.4).
 const (
 	opPropose  = "decision.propose"
 	tagPropose = "cohivela.request.decision.propose.v1"
+	opDecide   = "decision.decide"
+	tagDecide  = "cohivela.request.decision.decide.v1"
 )
 
 // proposeRequest is what a retry must repeat exactly: the normalized input.
@@ -71,6 +94,15 @@ type proposeRequest struct {
 	ExpectedLatestRevision int             `json:"expected_latest_revision"`
 	OwnerID                *uuid.UUID      `json:"owner_id"`
 	Content                revisionContent `json:"content"`
+}
+
+// decideRequest is what a retry of a decision must repeat exactly.
+type decideRequest struct {
+	SubjectKey  string  `json:"subject_key"`
+	RevisionNo  int     `json:"revision_no"`
+	ContentHash string  `json:"content_hash"` // lowercase hex
+	Outcome     Outcome `json:"outcome"`
+	Reason      string  `json:"reason"`
 }
 
 // Propose writes a new revision in one transaction: it claims the key, creates
@@ -196,6 +228,93 @@ func replayedResult(ctx context.Context, tx pgx.Tx, ws uuid.UUID, ref string) (P
 		return ProposeResult{}, postgres.Classify("decision.Propose", err)
 	}
 	return ProposeResult{DecisionID: id, RevisionNo: no, ContentHash: hash, Reproposal: match}, nil
+}
+
+// Decide records a human accept or reject of one exact revision in one
+// transaction: it claims the key, takes the record's row lock with a
+// conditional update that also requires the revision to be the latest (and,
+// for an accept, moves the accepted pointer), then inserts the decision. The
+// database binds the decision to the revision's content hash, so a decision
+// can never name content other than what the human reviewed (invariant 4).
+// Only humans decide (§3.7).
+//
+// Errors: Invalid (input, actor not a human principal of the workspace),
+// Forbidden (actor not human), NotFound (no record for the subject, or no such
+// revision), RevisionConflict (the revision is no longer the latest, is
+// already decided, or its content hash differs), IdempotencyConflict,
+// Unavailable.
+func (s *Service) Decide(ctx context.Context, actor tenancy.Actor, in DecideInput) (DecideResult, error) {
+	const op = "decision.Decide"
+	if err := checkDecide(op, in); err != nil {
+		return DecideResult{}, err
+	}
+	if err := tenancy.RequireKind(op, actor, tenancy.KindHuman); err != nil {
+		return DecideResult{}, err
+	}
+
+	now := s.clock.Now()
+	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opDecide, Key: in.IdempotencyKey}
+	hash := hashing.Sum(tagDecide, decideRequest{SubjectKey: in.SubjectKey, RevisionNo: in.RevisionNo,
+		ContentHash: hex.EncodeToString(in.ContentHash[:]), Outcome: in.Outcome, Reason: in.Reason})
+
+	var res DecideResult
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		res = DecideResult{} // reset on every attempt (SQL-TX-04)
+		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
+			r, err := s.decide(ctx, tx, op, actor, in, now)
+			res = r
+			return r.Decision.ID, err
+		})
+		if err != nil || !replayed {
+			return err
+		}
+		if res, err = decisionByID(ctx, tx, actor.WorkspaceID, id); err != nil {
+			return postgres.Classify(op, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return DecideResult{}, err
+	}
+	return res, nil
+}
+
+// decide is the effect inside the claimed transaction.
+func (s *Service) decide(ctx context.Context, tx pgx.Tx, op string, actor tenancy.Actor, in DecideInput, now time.Time) (DecideResult, error) {
+	ws := actor.WorkspaceID
+	decisionID, err := lockLatest(ctx, tx, ws, in.SubjectKey, in.RevisionNo, in.Outcome == OutcomeAccept)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DecideResult{}, classifyUndecidable(ctx, tx, op, ws, in)
+	}
+	if err != nil {
+		return DecideResult{}, mapWriteError(op, err)
+	}
+	d := HumanDecision{ID: s.ids.New(), RevisionNo: in.RevisionNo, ContentHash: in.ContentHash, Outcome: in.Outcome,
+		Reason: in.Reason, DecidedBy: actor.PrincipalID, DecidedAt: now}
+	if err := insertHumanDecision(ctx, tx, ws, decisionID, d); err != nil {
+		return DecideResult{}, mapWriteError(op, err)
+	}
+	return DecideResult{DecisionID: decisionID, Decision: d}, nil
+}
+
+// classifyUndecidable re-reads a record whose conditional update for a
+// decision matched no row (SQL-LOCK-02).
+func classifyUndecidable(ctx context.Context, tx pgx.Tx, op string, ws uuid.UUID, in DecideInput) error {
+	rec, err := recordBySubject(ctx, tx, ws, in.SubjectKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.E(errs.NotFound, op, map[string]string{"rule": "no_record_for_subject"}, err)
+	}
+	if err != nil {
+		return postgres.Classify(op, err)
+	}
+	if in.RevisionNo > rec.LatestRevisionNo {
+		return errs.E(errs.NotFound, op, map[string]string{"revision_no": strconv.Itoa(in.RevisionNo), "rule": "no_such_revision"}, nil)
+	}
+	return errs.E(errs.RevisionConflict, op, map[string]string{
+		"revision_no":     strconv.Itoa(in.RevisionNo),
+		"latest_revision": strconv.Itoa(rec.LatestRevisionNo),
+		"rule":            "not_latest",
+	}, nil)
 }
 
 // Show returns a record of the actor's workspace with its whole history, read

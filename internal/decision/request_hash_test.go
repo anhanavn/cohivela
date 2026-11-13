@@ -21,3 +21,15 @@ func TestProposeRequestHashGoldenVector(t *testing.T) {
 		t.Errorf("request hash = %x, want %s", got, want)
 	}
 }
+
+// TestDecideRequestHashGoldenVector fixes the request hash of decision.decide
+// (TEST-UNIT-04), computed with `shasum -a 256` over the tag, a newline and
+// the literal JSON: the content hash as lowercase hex, the reason as UTF-8.
+func TestDecideRequestHashGoldenVector(t *testing.T) {
+	t.Parallel()
+	got := hashing.Sum(tagDecide, decideRequest{SubjectKey: "s", RevisionNo: 1,
+		ContentHash: hex.EncodeToString([]byte{31: 1}), Outcome: OutcomeReject, Reason: "No \u00e9"})
+	if want := "a5838173d2d269816430e3bd698f02c062ef02e6d617dc7b9086c5eb36128619"; hex.EncodeToString(got[:]) != want {
+		t.Errorf("request hash = %x, want %s", got, want)
+	}
+}
