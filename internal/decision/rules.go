@@ -1,9 +1,11 @@
 package decision
 
 import (
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -152,10 +154,10 @@ func RejectedOptions(decided []DecidedRevision) map[OptionKey]Rejection {
 		case OutcomeAccept:
 			set(d.Chosen, verdict{rejected: false, at: Rejection{RevisionNo: d.RevisionNo}})
 			for _, a := range d.Alternatives {
-				set(a, verdict{rejected: true, at: Rejection{RevisionNo: d.RevisionNo, Source: SourceAlternative}})
+				set(a, verdict{rejected: true, at: Rejection{RevisionNo: d.RevisionNo, Source: MatchedSourceAlternative}})
 			}
 		case OutcomeReject:
-			set(d.Chosen, verdict{rejected: true, at: Rejection{RevisionNo: d.RevisionNo, Source: SourceRejectedRevision}})
+			set(d.Chosen, verdict{rejected: true, at: Rejection{RevisionNo: d.RevisionNo, Source: MatchedSourceRejectedRevision}})
 		}
 	}
 	out := map[OptionKey]Rejection{}
@@ -206,7 +208,7 @@ func checkURL(op, field, raw string) error {
 	// lower-cases the scheme and the database check does not.
 	u, err := url.Parse(raw)
 	if err != nil || !(strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://")) || u.Host == "" ||
-		strings.ContainsAny(raw, " \t\r\n") {
+		strings.ContainsFunc(raw, unicode.IsSpace) {
 		return errs.InvalidField(op, field, "http_or_https_url")
 	}
 	return nil
@@ -221,6 +223,8 @@ func normalizePropose(op string, in ProposeInput) (ProposeInput, error) {
 		return in, errs.InvalidField(op, "subject_key", "format")
 	case in.ExpectedLatestRevision < 0:
 		return in, errs.InvalidField(op, "expected_latest_revision", "min_0")
+	case in.ExpectedLatestRevision > math.MaxInt32: // the column is integer (§4.1)
+		return in, errs.InvalidField(op, "expected_latest_revision", "max_int32")
 	case in.ExpectedLatestRevision == 0 && in.OwnerID == nil:
 		return in, errs.InvalidField(op, "owner_id", "required_for_first_proposal")
 	case in.ExpectedLatestRevision > 0 && in.OwnerID != nil:

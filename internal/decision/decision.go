@@ -49,8 +49,8 @@ type MatchedSource string
 
 // The sources of a rejection.
 const (
-	SourceAlternative      MatchedSource = "alternative"       // an alternative of an accepted revision
-	SourceRejectedRevision MatchedSource = "rejected_revision" // the chosen option of a rejected revision
+	MatchedSourceAlternative      MatchedSource = "alternative"       // an alternative of an accepted revision
+	MatchedSourceRejectedRevision MatchedSource = "rejected_revision" // the chosen option of a rejected revision
 )
 
 // Record is one decision record.

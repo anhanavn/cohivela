@@ -124,6 +124,7 @@ CREATE TABLE human_decisions (
   CONSTRAINT human_decisions_reason_check       CHECK (octet_length(reason) BETWEEN 1 AND 8192),
   CONSTRAINT human_decisions_reject_reason_check CHECK (outcome = 'accept' OR reason IS NOT NULL),
   CONSTRAINT human_decisions_decider_kind_check CHECK (decider_kind = 'human'),
+  CONSTRAINT human_decisions_content_hash_check CHECK (octet_length(content_hash) = 32),
   -- The exact-content binding: the decision names the hash the human reviewed (invariant 4).
   CONSTRAINT human_decisions_revision_fk        FOREIGN KEY (workspace_id, decision_id, revision_no, content_hash)
     REFERENCES decision_revisions (workspace_id, decision_id, revision_no, content_hash),

@@ -187,7 +187,9 @@ func replayedResult(ctx context.Context, tx pgx.Tx, ws uuid.UUID, ref string) (P
 	id, idErr := uuid.Parse(idText)
 	no, noErr := strconv.Atoi(noText)
 	if !ok || idErr != nil || noErr != nil {
-		return ProposeResult{}, fmt.Errorf("idempotency: stored result %q is not decision_id:revision_no", ref)
+		// Unreachable unless the stored row was corrupted; the reference is an ID, not content.
+		return ProposeResult{}, errs.E(errs.Unavailable, "decision.Propose", map[string]string{"rule": "corrupt_idempotency_result"},
+			fmt.Errorf("stored result %q is not decision_id:revision_no", ref))
 	}
 	hash, match, err := proposedAt(ctx, tx, ws, id, no)
 	if err != nil {

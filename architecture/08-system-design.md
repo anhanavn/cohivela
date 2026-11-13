@@ -482,8 +482,8 @@ classDiagram
     +NormalizeOptionKey(s) OptionKey
     +ContentHash(subject, rev) bytes32
     +StatusOf(revNo, latest, decisions) Status
-    +RejectedOptions(revisions, decisions) VerdictMap
-    +MatchReproposal(chosen, rejected, reconsiders) ReproposalMatch
+    +RejectedOptions(decided) map~OptionKey, Rejection~
+    +MatchReproposal(op, chosen, reconsiders, rejected) ReproposalMatch
   }
   class Service {
     +Propose(ctx, actor, ProposeInput) ProposeResult

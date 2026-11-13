@@ -2,6 +2,7 @@ package decision
 
 import (
 	"encoding/hex"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -42,10 +43,13 @@ func TestNormalizeOptionKeyV1(t *testing.T) {
 
 func sampleRevision() Revision {
 	return Revision{
-		Title: "Session store", Context: "Need <shared> sessions",
-		Chosen:       Option{Key: "redis", Summary: "Use Redis", Rationale: "Fast & simple"},
-		Alternatives: []Alternative{{Key: "postgres", Summary: "Use PostgreSQL", RejectionReason: "Load"}},
-		References:   []Reference{{Label: "Bench", URL: "https://example.com/b?x=1&y=2"}},
+		Title: "Session store ✓", Context: "Need <shared> sessions\u2028across nodes",
+		Chosen: Option{Key: "redis", Summary: "Use Redis", Rationale: "Fast & simple"},
+		Alternatives: []Alternative{
+			{Key: "postgres", Summary: "Use PostgreSQL", RejectionReason: "Load"},
+			{Key: "memcached", Summary: "Dùng Memcached", RejectionReason: "Không bền vững"},
+		},
+		References: []Reference{{Label: "Bench", URL: "https://example.com/b?x=1&y=2"}},
 		// Not hashed: author, time, revision number, how it was proposed.
 		RevisionNo: 7, AuthorID: uuid.MustParse("01890000-0000-7000-8000-000000000001"), ProposedVia: ProposedViaAgent,
 	}
@@ -53,10 +57,12 @@ func sampleRevision() Revision {
 
 // TestContentHashGoldenVector fixes the revision content hash, computed with
 // `shasum -a 256` over the tag, a newline and the literal JSON (TEST-UNIT-04).
+// The input has HTML characters, non-ASCII text, U+2028 (escaped by
+// encoding/json) and a two-element list.
 func TestContentHashGoldenVector(t *testing.T) {
 	t.Parallel()
 	got := ContentHash("storage:session-store", sampleRevision())
-	if want := "972ce130d13527dad206e979361a7c02abf2b31fbff1f57f38967a8ac9a8487c"; hex.EncodeToString(got[:]) != want {
+	if want := "cb37519122fa5590d7326c633fdc6327b9ab8696028f062fe51147cf74d13755"; hex.EncodeToString(got[:]) != want {
 		t.Errorf("ContentHash = %x, want %s", got, want)
 	}
 }
@@ -70,14 +76,11 @@ func TestContentHashCoversContentOnly(t *testing.T) {
 		t.Error("author, revision number or proposed_via changed the hash")
 	}
 	changes := map[string]func(*Revision){
-		"title":       func(r *Revision) { r.Title += "!" },
-		"alternative": func(r *Revision) { r.Alternatives[0].RejectionReason += "!" },
-		"alternative order": func(r *Revision) {
-			r.Alternatives = append(r.Alternatives, Alternative{Key: "memcached", Summary: "M", RejectionReason: "R"})
-			r.Alternatives[0], r.Alternatives[1] = r.Alternatives[1], r.Alternatives[0]
-		},
-		"reference":   func(r *Revision) { r.References = nil },
-		"reconsiders": func(r *Revision) { r.Reconsiders, r.WhatChanged = true, "x" },
+		"title":             func(r *Revision) { r.Title += "!" },
+		"alternative":       func(r *Revision) { r.Alternatives[0].RejectionReason += "!" },
+		"alternative order": func(r *Revision) { r.Alternatives[0], r.Alternatives[1] = r.Alternatives[1], r.Alternatives[0] },
+		"reference":         func(r *Revision) { r.References = nil },
+		"reconsiders":       func(r *Revision) { r.Reconsiders, r.WhatChanged = true, "x" },
 	}
 	for name, change := range changes {
 		r := sampleRevision()
@@ -119,9 +122,9 @@ func TestRejectedOptionsUseTheMostRecentVerdict(t *testing.T) {
 		{RevisionNo: 4, Chosen: "redis", Alternatives: []OptionKey{"sqlite"}, Outcome: OutcomeReject},
 	})
 	want := map[OptionKey]Rejection{
-		"memcached": {RevisionNo: 1, Source: SourceAlternative},
-		"dynamo":    {RevisionNo: 3, Source: SourceRejectedRevision},
-		"redis":     {RevisionNo: 4, Source: SourceRejectedRevision},
+		"memcached": {RevisionNo: 1, Source: MatchedSourceAlternative},
+		"dynamo":    {RevisionNo: 3, Source: MatchedSourceRejectedRevision},
+		"redis":     {RevisionNo: 4, Source: MatchedSourceRejectedRevision},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("RejectedOptions = %v, want %v", got, want)
@@ -135,7 +138,7 @@ func TestRejectedOptionsUseTheMostRecentVerdict(t *testing.T) {
 
 func TestMatchReproposal(t *testing.T) {
 	t.Parallel()
-	rejected := map[OptionKey]Rejection{"memcached": {RevisionNo: 1, Source: SourceAlternative}}
+	rejected := map[OptionKey]Rejection{"memcached": {RevisionNo: 1, Source: MatchedSourceAlternative}}
 	tests := []struct {
 		name        string
 		chosen      OptionKey
@@ -144,8 +147,8 @@ func TestMatchReproposal(t *testing.T) {
 		kind        errs.Kind
 	}{
 		{"new option", "redis", false, nil, ""},
-		{"rejected option, not acknowledged", "memcached", false, &ReproposalMatch{OptionKey: "memcached", MatchedRevisionNo: 1, MatchedSource: SourceAlternative}, ""},
-		{"rejected option, reconsidered", "memcached", true, &ReproposalMatch{OptionKey: "memcached", Acknowledged: true, MatchedRevisionNo: 1, MatchedSource: SourceAlternative}, ""},
+		{"rejected option, not acknowledged", "memcached", false, &ReproposalMatch{OptionKey: "memcached", MatchedRevisionNo: 1, MatchedSource: MatchedSourceAlternative}, ""},
+		{"rejected option, reconsidered", "memcached", true, &ReproposalMatch{OptionKey: "memcached", Acknowledged: true, MatchedRevisionNo: 1, MatchedSource: MatchedSourceAlternative}, ""},
 		{"reconsidering an option never rejected", "redis", true, nil, errs.Invalid},
 	}
 	for _, tt := range tests {
@@ -185,6 +188,8 @@ func TestNormalizeProposeRejectsBadInput(t *testing.T) {
 	}{
 		{"malformed subject", func(in *ProposeInput) { in.SubjectKey = "Bad Subject" }, "field=subject_key"},
 		{"negative expected revision", func(in *ProposeInput) { in.ExpectedLatestRevision = -1 }, "field=expected_latest_revision"},
+		{"expected revision beyond int4", func(in *ProposeInput) { in.OwnerID, in.ExpectedLatestRevision = nil, 1<<31 }, "rule=max_int32"},
+		{"URL with a Unicode space", func(in *ProposeInput) { in.References[0].URL = "https://example.com/a\u2003b" }, "field=references.url"},
 		{"first proposal without owner", func(in *ProposeInput) { in.OwnerID = nil }, "rule=required_for_first_proposal"},
 		{"owner on a later proposal", func(in *ProposeInput) { in.ExpectedLatestRevision = 2 }, "rule=only_for_first_proposal"},
 		{"nil owner", func(in *ProposeInput) { in.OwnerID = &nilID }, "rule=nil_uuid"},
@@ -213,4 +218,74 @@ func TestNormalizeProposeRejectsBadInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestProposeLimitsAtTheBoundary checks every §7.9 limit of a proposal at the
+// limit and one past it, with multi-byte text (TEST-UNIT-07).
+func TestProposeLimitsAtTheBoundary(t *testing.T) {
+	t.Parallel()
+	chars := func(n int) string { return strings.Repeat("é", n) }
+	bytes := func(n int) string { return strings.Repeat("é", n/2) + strings.Repeat("a", n%2) }
+	alternatives := func(n int) []Alternative {
+		out := make([]Alternative, n)
+		for i := range out {
+			out[i] = Alternative{Key: OptionKey("alt-" + strconv.Itoa(i)), Summary: "S", RejectionReason: "R"}
+		}
+		return out
+	}
+	references := func(n int) []Reference {
+		out := make([]Reference, n)
+		for i := range out {
+			out[i] = Reference{Label: "L", URL: "https://example.com/" + strconv.Itoa(i)}
+		}
+		return out
+	}
+	url := func(n int) string { return "https://e.com/" + strings.Repeat("p", n-len("https://e.com/")) }
+	tests := []struct {
+		field  string
+		set    func(in *ProposeInput, at bool)
+		detail string
+	}{
+		{"title", func(in *ProposeInput, at bool) { in.Title = chars(pick(at, 200)) }, "field=title"},
+		{"context", func(in *ProposeInput, at bool) { in.Context = bytes(pick(at, 8192)) }, "field=context"},
+		{"chosen summary", func(in *ProposeInput, at bool) { in.Chosen.Summary = chars(pick(at, 500)) }, "field=chosen.summary"},
+		{"rationale", func(in *ProposeInput, at bool) { in.Chosen.Rationale = bytes(pick(at, 8192)) }, "field=chosen.rationale"},
+		{"alternative summary", func(in *ProposeInput, at bool) { in.Alternatives[0].Summary = chars(pick(at, 500)) }, "field=alternatives.summary"},
+		{"rejection reason", func(in *ProposeInput, at bool) { in.Alternatives[0].RejectionReason = bytes(pick(at, 8192)) }, "field=alternatives.rejection_reason"},
+		{"what changed", func(in *ProposeInput, at bool) { in.Reconsiders, in.WhatChanged = true, bytes(pick(at, 8192)) }, "field=what_changed"},
+		{"reference label", func(in *ProposeInput, at bool) { in.References[0].Label = chars(pick(at, 200)) }, "field=references.label"},
+		{"URL", func(in *ProposeInput, at bool) { in.References[0].URL = url(pick(at, 2048)) }, "field=references.url"},
+		{"alternatives", func(in *ProposeInput, at bool) { in.Alternatives = alternatives(pick(at, 20)) }, "field=alternatives"},
+		{"references", func(in *ProposeInput, at bool) { in.References = references(pick(at, 20)) }, "field=references"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			t.Parallel()
+			at := validProposal()
+			tt.set(&at, true)
+			if _, err := normalizePropose("op", at); err != nil {
+				t.Errorf("at the limit: %v, want nil", err)
+			}
+			past := validProposal()
+			tt.set(&past, false)
+			if _, err := normalizePropose("op", past); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), tt.detail) {
+				t.Errorf("past the limit: %v, want invalid with %s", err, tt.detail)
+			}
+		})
+	}
+	for _, bad := range []string{"bad \xff byte", "nul \x00 byte"} {
+		in := validProposal()
+		in.Chosen.Summary = bad
+		if _, err := normalizePropose("op", in); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "rule=utf8_without_nul") {
+			t.Errorf("summary %q: %v, want invalid utf8_without_nul", bad, err)
+		}
+	}
+}
+
+// pick returns limit at the limit and limit+1 past it.
+func pick(at bool, limit int) int {
+	if at {
+		return limit
+	}
+	return limit + 1
 }

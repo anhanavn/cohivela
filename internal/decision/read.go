@@ -87,10 +87,12 @@ func revisionsOf(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID 
 	revs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Revision, error) {
 		var r Revision
 		var hash []byte
-		err := row.Scan(&r.RevisionNo, &r.Title, &r.Context, &r.Chosen.Key, &r.Chosen.Summary, &r.Chosen.Rationale,
-			&r.Reconsiders, &r.WhatChanged, &r.ProposedVia, &r.AuthorID, &r.CreatedAt, &hash)
-		r.ContentHash = [32]byte(hash)
-		return r, err
+		if err := row.Scan(&r.RevisionNo, &r.Title, &r.Context, &r.Chosen.Key, &r.Chosen.Summary, &r.Chosen.Rationale,
+			&r.Reconsiders, &r.WhatChanged, &r.ProposedVia, &r.AuthorID, &r.CreatedAt, &hash); err != nil {
+			return r, err
+		}
+		r.ContentHash = [32]byte(hash) // 32 bytes by decision_revisions_content_hash_check
+		return r, nil
 	})
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package decision_test
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -33,23 +34,25 @@ func newFixture(t testing.TB) fixture {
 		agent: env.Principal(t, human, tenancy.KindAgent), service: env.Principal(t, human, tenancy.KindService), otherHuman: other}
 }
 
-// subject returns a fresh subject key for one test.
-func (f fixture) subject() string { return "storage:" + f.env.IDs.New().String() }
+// subject returns a fresh subject key for one test; it carries the canary,
+// because subject keys count as content (GO-ERR-06).
+func (f fixture) subject() string { return "storage:" + canary + "-" + f.env.IDs.New().String() }
 
 // first is a valid first proposal for subject, owned by the fixture's human.
 func (f fixture) first(subject string) decision.ProposeInput {
 	owner := f.human.PrincipalID
-	return decision.ProposeInput{SubjectKey: subject, OwnerID: &owner, Title: "Session store", Context: "Shared sessions",
-		Chosen:         decision.Option{Key: "Redis", Summary: "Use Redis", Rationale: "Fast"},
-		Alternatives:   []decision.Alternative{{Key: "postgres", Summary: "Use PostgreSQL", RejectionReason: "Load"}},
-		References:     []decision.Reference{{Label: "Bench", URL: "https://example.com/bench"}},
+	// Every content field carries the canary, so every failure path checks for leaks (TEST-NEG-08).
+	return decision.ProposeInput{SubjectKey: subject, OwnerID: &owner, Title: "Session store " + canary, Context: "Shared sessions " + canary,
+		Chosen:         decision.Option{Key: "Redis", Summary: "Use Redis " + canary, Rationale: "Fast " + canary},
+		Alternatives:   []decision.Alternative{{Key: "postgres", Summary: "Use PostgreSQL " + canary, RejectionReason: "Load " + canary}},
+		References:     []decision.Reference{{Label: "Bench " + canary, URL: "https://example.com/" + canary}},
 		IdempotencyKey: tenancytest.NewKey()}
 }
 
 // next is a valid proposal on top of revision expected.
 func (f fixture) next(subject string, expected int) decision.ProposeInput {
 	in := f.first(subject)
-	in.OwnerID, in.ExpectedLatestRevision, in.Title = nil, expected, "Session store, revised"
+	in.OwnerID, in.ExpectedLatestRevision, in.Title = nil, expected, "Session store, revised "+canary
 	return in
 }
 
@@ -115,7 +118,7 @@ func TestIntegrationProposeCreatesAndAdvancesARecord(t *testing.T) {
 	if r1.ProposedVia != decision.ProposedViaAgent || r2.ProposedVia != decision.ProposedViaHuman || r1.AuthorID != f.agent.PrincipalID {
 		t.Errorf("proposed via = %s, %s by %s, want agent then human", r1.ProposedVia, r2.ProposedVia, r1.AuthorID)
 	}
-	if r1.Chosen.Key != "redis" || len(r1.Alternatives) != 1 || r1.Alternatives[0].RejectionReason != "Load" || r1.References[0].URL != "https://example.com/bench" {
+	if r1.Chosen.Key != "redis" || len(r1.Alternatives) != 1 || r1.Alternatives[0].RejectionReason != "Load "+canary || r1.References[0].URL != "https://example.com/"+canary {
 		t.Errorf("revision 1 content = %+v, want the normalized proposal as stored", r1.Revision)
 	}
 	if r1.ContentHash != first.ContentHash || decision.ContentHash(subject, r1.Revision) != first.ContentHash {
@@ -173,8 +176,12 @@ func TestIntegrationDecisionRecordsAreScopedToTheWorkspace(t *testing.T) {
 
 	_, err := f.decisions.Show(postgrestest.Context(t), f.otherHuman, subject)
 	requireKind(t, err, errs.NotFound, "")
+	mineBefore, theirsBefore := fmtRows(f.rows(t, f.human.WorkspaceID)), fmtRows(f.rows(t, f.otherHuman.WorkspaceID))
 	_, err = f.decisions.Propose(postgrestest.Context(t), f.otherHuman, f.next(subject, 1))
 	requireKind(t, err, errs.NotFound, "")
+	if mine, theirs := fmtRows(f.rows(t, f.human.WorkspaceID)), fmtRows(f.rows(t, f.otherHuman.WorkspaceID)); mine != mineBefore || theirs != theirsBefore {
+		t.Errorf("rows after a cross-workspace proposal = %s / %s, want %s / %s", mine, theirs, mineBefore, theirsBefore)
+	}
 
 	// The same subject in another workspace is another record.
 	in := f.first(subject)
@@ -262,5 +269,20 @@ func TestIntegrationProposeIsIdempotent(t *testing.T) {
 	other.IdempotencyKey = in.IdempotencyKey
 	if res, err := f.decisions.Propose(postgrestest.Context(t), f.service, other); err != nil || res.RevisionNo != 2 {
 		t.Errorf("same key by another principal = (%+v, %v), want revision 2", res, err)
+	}
+}
+
+func fmtRows(records, revisions, claims int) string { return fmt.Sprint(records, revisions, claims) }
+
+func TestIntegrationProposeRefusesAnUnknownActorKind(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	robot := f.agent
+	robot.Kind = "robot"
+	before := fmtRows(f.rows(t, f.human.WorkspaceID))
+	_, err := f.decisions.Propose(postgrestest.Context(t), robot, f.first(f.subject()))
+	requireKind(t, err, errs.Forbidden, "")
+	if after := fmtRows(f.rows(t, f.human.WorkspaceID)); after != before {
+		t.Errorf("rows = %s, want %s", after, before)
 	}
 }

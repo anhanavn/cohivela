@@ -183,6 +183,7 @@ func decisionViolations(f fixture) []pt.Violation {
 		{Name: "empty reason", Constraint: "human_decisions_reason_check", Code: ck, Setup: hd(set("reason", ""))},
 		{Name: "reject without a reason", Constraint: "human_decisions_reject_reason_check", Code: ck, Setup: hd(set("reason", nil))},
 		{Name: "agent decider kind", Constraint: "human_decisions_decider_kind_check", Code: ck, Setup: hd(set("decider_kind", "agent"))},
+		{Name: "31-byte hash", Constraint: "human_decisions_content_hash_check", Code: ck, Setup: hd(set("content_hash", make([]byte, 31)))},
 		{Name: "hash other than the revision's", Constraint: "human_decisions_revision_fk", Code: fk, Setup: hd(set("content_hash", make([]byte, 32)))},
 		{Name: "agent decides", Constraint: "human_decisions_decider_kind_fk", Code: fk, Setup: hd(func(s seeded, r map[string]any) { r["decided_by"] = s.agent })},
 
