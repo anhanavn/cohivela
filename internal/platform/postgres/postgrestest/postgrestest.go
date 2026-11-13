@@ -64,7 +64,7 @@ func Pool(t testing.TB, dbURL string) *pgxpool.Pool {
 	// The same constructor as production, so tests see the same session settings.
 	pool, err := postgres.Open(ctx, dbURL)
 	if err != nil {
-		t.Fatalf("open test pool: %v", err) // postgres.Open never puts the URL in an error
+		t.Fatalf("open test pool: %T", err) // the error text can name the user, database and host
 	}
 	t.Cleanup(pool.Close)
 	return pool

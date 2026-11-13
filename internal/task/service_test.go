@@ -437,3 +437,22 @@ func TestIntegrationTransitionBlockedOnTheRowLockLosesCleanly(t *testing.T) {
 		t.Errorf("transition rows = %d, want 2 (creation and the holder's)", log)
 	}
 }
+
+// TestIntegrationDisabledPrincipalMayOwnAndBeAssigned pins architecture §3.5:
+// disabling stops a principal from acting, not from being accountable.
+func TestIntegrationDisabledPrincipalMayOwnAndBeAssigned(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	owner := f.env.Principal(t, f.human, tenancy.KindHuman)
+	// No tenancy operation disables a principal yet; TEST-DB-08 allows this UPDATE.
+	if _, err := f.env.Pool.Exec(postgrestest.Context(t), `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id IN ($2, $4)`,
+		f.human.WorkspaceID, owner.PrincipalID, f.env.Clock.Now(), f.agent.PrincipalID); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	assignee := f.agent.PrincipalID
+	tk, err := f.tasks.Create(postgrestest.Context(t), f.human, task.CreateInput{IdempotencyKey: tenancytest.NewKey(), Title: "T", Objective: "O",
+		Kind: task.KindOther, OwnerID: owner.PrincipalID, AssigneeID: &assignee})
+	if err != nil || tk.OwnerID != owner.PrincipalID || *tk.AssigneeID != assignee {
+		t.Errorf("Create with a disabled owner and assignee = (%+v, %v), want success", tk, err)
+	}
+}

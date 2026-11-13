@@ -11,7 +11,7 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `make check` (`gofmt` check, `go vet ./...`, `go test ./...`) | Exists |
 | `make test-db` (`cohivela migrate up` on the test database with the owner URL, then `COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...`) | Exists |
 | `postgrestest.URL` (application role), `postgrestest.OwnerURL` (owner role, migration tests only), `postgrestest.Pool`, `postgrestest.RequirePgError`, `postgrestest.ClosedAddr`, `postgrestest.SilentAddr` | Exist in `internal/platform/postgres/postgrestest` |
-| Schema test helpers `postgrestest.RunViolations`, `RunAllowed`, `InRollbackTx`, `RequireConstraintsCovered`, `RequireAppGrants` | Exist; used by each module's `schema_test.go` |
+| Schema test helpers `postgrestest.RunViolations`, `RunAllowed`, `InRollbackTx`, `RequireConstraintsCovered`, `RequireAppGrants`; `postgrestest.Context` (test deadline) and `postgrestest.Race` (start barrier) | Exist; used by each module's `schema_test.go` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL`, `COHIVELA_REQUIRE_DB` | Read by `postgrestest.URL` and `postgrestest.OwnerURL` |
 | Test database `cohivela_test`, roles `cohivela_owner` and `cohivela_app` | Created by `deploy/dev/initdb/01-roles-and-databases.sql` |
 | `postgres.Open`, `postgres.ServerVersion` | Exist in `internal/platform/postgres` |

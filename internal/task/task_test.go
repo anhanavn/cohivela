@@ -235,3 +235,14 @@ func TestStateAndKindValidity(t *testing.T) {
 		t.Errorf("an undefined state or kind reported Valid() = true")
 	}
 }
+
+// TestReasonEncodingIsCheckedBeforeLength pins the rule order every text field
+// shares (platform/text): a reason both too long and badly encoded reports the
+// encoding rule.
+func TestReasonEncodingIsCheckedBeforeLength(t *testing.T) {
+	t.Parallel()
+	err := CheckTransition(StateReady, StateBlocked, tenancy.KindHuman, strings.Repeat("a", MaxReasonBytes)+"\x00")
+	if errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "rule=utf8_without_nul") {
+		t.Errorf("error = %v, want invalid with rule=utf8_without_nul", err)
+	}
+}
