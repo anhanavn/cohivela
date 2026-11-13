@@ -110,8 +110,9 @@ sequenceDiagram
   participant Dec as decision (read functions)
   participant DB as PostgreSQL
 
-  Human->>Val: RecordVersion(dependency_key, label, hash, observed_at)
-  Val->>DB: BEGIN, UPSERT dependencies, UPDATE latest_seq + 1 RETURNING seq
+  Human->>Val: RecordVersion(dependency_key, label, hash, observed_at, idempotency_key)
+  Val->>DB: BEGIN, idempotency claim
+  Val->>DB: INSERT dependencies … ON CONFLICT DO UPDATE<br/>SET latest_seq = latest_seq + 1 RETURNING seq
   Val->>DB: INSERT dependency_versions (seq), COMMIT
   Note over Val: Nothing else happens yet. Recording is not detecting.
 
@@ -138,7 +139,8 @@ sequenceDiagram
 
 1. The human reads the decision and the latest versions of its declared dependencies (`cohivela decision show`).
 2. They submit `result`, `rationale`, the accepted revision number and content hash, the sequence they checked for each declared dependency, and an idempotency key.
-3. In one transaction, the service claims the idempotency key, then reads the record and the `dependencies` rows **`FOR SHARE`**, so no decision or new version can commit in between. It checks that the revision is still the accepted one, that the submitted dependencies are exactly the declared set, that each has a recorded version, and that each submitted sequence is the latest. A stale revision or sequence returns `revision_conflict`; a missing or extra dependency, or one without any version, returns `invalid`. Nothing is written on error.
+3. In one transaction, the service claims the idempotency key, then reads the record and the `dependencies` rows **`FOR SHARE`**, so no decision or new version can commit in between. It checks that the revision is still the accepted one, that the submitted dependencies are exactly the declared set, that each has a recorded version, and that each submitted sequence is the latest. A stale revision or sequence returns `revision_conflict`; a missing or extra dependency, or one without any version, returns `invalid` (shape errors are reported before stale sequences). Nothing is written on error.
+   A dependency declared while the validation runs is not locked by it (a declaration inserts a new row and changes no locked one). The validation then does not cover it, as for any dependency declared after a validation; the derived state follows the [validity rules](03-domain-model.md#validity-state-derived).
 4. It inserts the observation and one check row per dependency (each check's foreign key includes the version's hash).
 5. The next scan resolves open items that this validation answers.
 

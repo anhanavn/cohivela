@@ -19,11 +19,12 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | Fresh-workspace helper ([02 §2.8](../architecture/02-modules.md#28-repository-layout) lists it under `tenancy/tenancytest`) | Exists as `tenancytest.NewEnv` and `Env.Workspace` / `Env.Principal` in `internal/tenancy/tenancytest`; it creates rows through `tenancy`'s service (TEST-DB-05) |
 | Agent-role test URL helper in `postgrestest`, `cohivela_agent` role | Planned (M2) |
 | `platform/errs` (kinds, `errs.KindOf`) | Exists |
-| `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create`, `task subject add`, `decision propose` and `decision accept` / `reject` take keys |
+| `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record` and `validation record` take keys |
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |
 | `tenancy` and `task` services, with their tables | Exist |
 | `decision` service (`Propose`, `Decide`, `Show`) with its tables | Exists |
-| Domain modules `validity`, `brief` | Planned |
+| `validity` service (`Declare`, `RecordVersion`, `Validate`) with its tables | Exists; derived validity, the scan and revalidation items are planned |
+| Domain module `brief` | Planned |
 | CLI commands other than `doctor` and `migrate`; `--json` output | Planned |
 | `internal/archtest` | Planned |
 | Continuous integration workflow | Planned; no workflow exists in `.github/` yet |

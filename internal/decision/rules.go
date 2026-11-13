@@ -36,6 +36,10 @@ var (
 	optionKeyRuns    = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
+// ValidSubjectKey reports whether s has the subject-key format: 1 to 128
+// characters of a-z 0-9 . _ : / -. Dependency keys use the same format (§3.4).
+func ValidSubjectKey(s string) bool { return subjectKeyFormat.MatchString(s) }
+
 // NormalizeOptionKey implements option-key.v1: lowercase, every run of
 // characters outside a-z and 0-9 becomes "-", leading and trailing "-" are
 // removed. The result must be 1 to 64 characters; ok is false otherwise.
