@@ -69,6 +69,39 @@ func ViewBySubject(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID,
 	return v, nil
 }
 
+// RecordBySubject reads a record of the workspace by subject key inside the
+// caller's transaction. A subject without a record is errs.NotFound.
+func RecordBySubject(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, subjectKey string) (Record, error) {
+	const op = "decision.RecordBySubject"
+	rec, err := recordBySubject(ctx, tx, workspaceID, subjectKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Record{}, errs.E(errs.NotFound, op, map[string]string{"rule": "no_record_for_subject"}, err)
+	}
+	if err != nil {
+		return Record{}, postgres.Classify(op, err)
+	}
+	return rec, nil
+}
+
+// RecordForShare re-reads a record and locks it FOR SHARE until the caller's
+// transaction ends, so no proposal or human decision on it can commit in
+// between (architecture/05-flows.md §5.5). Callers that write based on the
+// accepted revision use it. A missing record is errs.NotFound.
+func RecordForShare(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID) (Record, error) {
+	const op = "decision.RecordForShare"
+	var r Record
+	err := tx.QueryRow(ctx, `SELECT workspace_id, id, subject_key, owner_id, latest_revision_no, accepted_revision_no, created_by, created_at
+		FROM decision_records WHERE workspace_id = $1 AND id = $2 FOR SHARE`, workspaceID, decisionID).
+		Scan(&r.WorkspaceID, &r.ID, &r.SubjectKey, &r.OwnerID, &r.LatestRevisionNo, &r.AcceptedRevisionNo, &r.CreatedBy, &r.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Record{}, errs.E(errs.NotFound, op, map[string]string{"rule": "no_record"}, err)
+	}
+	if err != nil {
+		return Record{}, postgres.Classify(op, err)
+	}
+	return r, nil
+}
+
 func recordBySubject(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, subjectKey string) (Record, error) {
 	var r Record
 	err := tx.QueryRow(ctx, `SELECT workspace_id, id, subject_key, owner_id, latest_revision_no, accepted_revision_no, created_by, created_at
