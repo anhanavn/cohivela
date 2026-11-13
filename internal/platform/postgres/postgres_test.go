@@ -1,4 +1,4 @@
-package postgres
+package postgres_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 )
 
@@ -31,13 +32,13 @@ func TestOpenRejectsMalformedURLWithoutLeakingIt(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 
-			pool, err := Open(ctx, tt.url)
+			pool, err := postgres.Open(ctx, tt.url)
 			if pool != nil {
 				pool.Close()
-				t.Fatal("Open returned a pool for a malformed URL")
+				t.Fatal("postgres.Open returned a pool for a malformed URL")
 			}
-			if !errors.Is(err, ErrInvalidConfig) {
-				t.Fatalf("error = %v, want ErrInvalidConfig", err)
+			if !errors.Is(err, postgres.ErrInvalidConfig) {
+				t.Fatalf("error = %v, want postgres.ErrInvalidConfig", err)
 			}
 			assertNoCanary(t, err)
 		})
@@ -48,11 +49,11 @@ func TestOpenUnreachableHostIsNotAConfigError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	_, err := Open(ctx, "postgres://u:"+canaryPassword+"@"+postgrestest.ClosedAddr(t)+"/x?sslmode=disable")
+	_, err := postgres.Open(ctx, "postgres://u:"+canaryPassword+"@"+postgrestest.ClosedAddr(t)+"/x?sslmode=disable")
 	if err == nil {
-		t.Fatal("Open succeeded against a closed port")
+		t.Fatal("postgres.Open succeeded against a closed port")
 	}
-	if errors.Is(err, ErrInvalidConfig) {
+	if errors.Is(err, postgres.ErrInvalidConfig) {
 		t.Fatalf("unreachable host reported as configuration error: %v", err)
 	}
 	assertNoCanary(t, err)
@@ -66,29 +67,29 @@ func TestOpenHonorsContextDeadline(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := Open(ctx, "postgres://u:"+canaryPassword+"@"+postgrestest.SilentAddr(t)+"/x?sslmode=disable")
+	_, err := postgres.Open(ctx, "postgres://u:"+canaryPassword+"@"+postgrestest.SilentAddr(t)+"/x?sslmode=disable")
 	elapsed := time.Since(start)
 
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", err)
 	}
 	if elapsed > time.Second {
-		t.Fatalf("Open took %v, want it to stop near the %v deadline", elapsed, deadline)
+		t.Fatalf("postgres.Open took %v, want it to stop near the %v deadline", elapsed, deadline)
 	}
 	assertNoCanary(t, err)
 }
 
 func TestOpenClosesPoolWhenPingFails(t *testing.T) {
-	// pgxpool starts background goroutines per pool. If Open leaked the pool on a
+	// pgxpool starts background goroutines per pool. If postgres.Open leaked the pool on a
 	// failed ping, the goroutine count would stay above the baseline.
 	addr := postgrestest.ClosedAddr(t)
 	baseline := runtime.NumGoroutine()
 
 	for range 20 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		if _, err := Open(ctx, "postgres://u:x@"+addr+"/x?sslmode=disable"); err == nil {
+		if _, err := postgres.Open(ctx, "postgres://u:x@"+addr+"/x?sslmode=disable"); err == nil {
 			cancel()
-			t.Fatal("Open succeeded against a closed port")
+			t.Fatal("postgres.Open succeeded against a closed port")
 		}
 		cancel()
 	}
@@ -107,15 +108,15 @@ func TestIntegrationOpenAndServerVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	pool, err := Open(ctx, dbURL)
+	pool, err := postgres.Open(ctx, dbURL)
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("postgres.Open: %v", err)
 	}
 	defer pool.Close()
 
-	version, err := ServerVersion(ctx, pool)
+	version, err := postgres.ServerVersion(ctx, pool)
 	if err != nil {
-		t.Fatalf("ServerVersion: %v", err)
+		t.Fatalf("postgres.ServerVersion: %v", err)
 	}
 	if !strings.HasPrefix(version, "18") {
 		t.Fatalf("server_version = %q, want PostgreSQL 18 (architecture/01-overview.md §1.8)", version)
@@ -134,11 +135,11 @@ func TestIntegrationWrongPasswordDoesNotLeakIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err = Open(ctx, u.String())
+	_, err = postgres.Open(ctx, u.String())
 	if err == nil {
-		t.Fatal("Open succeeded with a wrong password")
+		t.Fatal("postgres.Open succeeded with a wrong password")
 	}
-	if errors.Is(err, ErrInvalidConfig) {
+	if errors.Is(err, postgres.ErrInvalidConfig) {
 		t.Fatalf("wrong password reported as configuration error: %v", err)
 	}
 	assertNoCanary(t, err)

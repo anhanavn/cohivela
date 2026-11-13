@@ -180,7 +180,7 @@ Every item transition is appended to a transition log with the rule that closed 
 
 ## 3.5 Tasks
 
-A **task** is the unit of work an agent or person picks up. Cohivela tasks are deliberately small: title, objective, kind (`engineering`, `research`, `operations`, `other`), an accountable human owner, an optional assignee (any principal), a state and a revision counter.
+A **task** is the unit of work an agent or person picks up. Cohivela tasks are deliberately small: title, objective, kind (`engineering`, `research`, `operations`, `other`), an accountable human owner, an optional assignee (any principal), a state and a revision counter. A disabled principal may still be named owner or assignee: disabling stops a principal from acting, not from being accountable for existing work.
 
 A task declares the **subjects** it depends on. The brief for a task contains the decision records with those subject keys. Relevance is explicit: nothing is inferred from text.
 

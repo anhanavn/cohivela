@@ -7,11 +7,14 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
 )
 
 // Environment variables that control database tests (see Makefile target test-db).
@@ -52,20 +55,18 @@ func lookup(t testing.TB, name string) string {
 	return ""
 }
 
-// Pool opens a connection pool to dbURL, closed when the test ends. The URL is
-// never printed: a failure reports the error kind only.
+// Pool opens a connection pool to dbURL with postgres.Open, closed when the
+// test ends. The URL is never printed.
 func Pool(t testing.TB, dbURL string) *pgxpool.Pool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dbURL)
+	// The same constructor as production, so tests see the same session settings.
+	pool, err := postgres.Open(ctx, dbURL)
 	if err != nil {
-		t.Fatalf("open test pool: invalid configuration")
+		t.Fatalf("open test pool: %T", err) // the error text can name the user, database and host
 	}
 	t.Cleanup(pool.Close)
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatalf("ping test database: %T", err)
-	}
 	return pool
 }
 
@@ -108,4 +109,27 @@ func SilentAddr(t testing.TB) string {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	return ln.Addr().String()
+}
+
+// Context returns a context that ends after ten seconds or with the test,
+// whichever comes first (TEST-GEN-09).
+func Context(t testing.TB) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// Race runs a and b in separate goroutines released by one start barrier, so
+// two service calls on separate connections reach the database together
+// (TEST-CONC-04). It returns both errors.
+func Race(a, b func() error) (errA, errB error) {
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(2)
+	go func() { defer wg.Done(); <-start; errA = a() }()
+	go func() { defer wg.Done(); <-start; errB = b() }()
+	close(start)
+	wg.Wait()
+	return errA, errB
 }

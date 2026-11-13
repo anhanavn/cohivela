@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 	"github.com/anhanavn/cohivela/internal/task"
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
 )
@@ -16,12 +17,12 @@ func TestIntegrationTaskLimitsAtTheBoundary(t *testing.T) {
 	f := newFixture(t)
 	tk := f.create(t, f.human)
 	create := func(title, objective string) error {
-		_, err := f.tasks.Create(testCtx(t), f.agent, task.CreateInput{Title: title, Objective: objective, Kind: task.KindOther,
+		_, err := f.tasks.Create(postgrestest.Context(t), f.agent, task.CreateInput{Title: title, Objective: objective, Kind: task.KindOther,
 			OwnerID: f.human.PrincipalID, IdempotencyKey: tenancytest.NewKey()})
 		return err
 	}
 	subject := func(key string) error {
-		return f.tasks.AddSubject(testCtx(t), f.agent, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: key, IdempotencyKey: tenancytest.NewKey()})
+		return f.tasks.AddSubject(postgrestest.Context(t), f.agent, task.AddSubjectInput{TaskID: tk.ID, SubjectKey: key, IdempotencyKey: tenancytest.NewKey()})
 	}
 	tests := []struct {
 		name  string

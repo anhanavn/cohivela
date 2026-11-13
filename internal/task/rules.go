@@ -4,11 +4,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/idempotency"
+	"github.com/anhanavn/cohivela/internal/platform/text"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
@@ -53,17 +54,10 @@ func lookup(from, to State) (Transition, bool) {
 }
 
 // CheckTransition reports whether an actor of the given kind may move a task
-// from one state to another with the given reason.
-//
-// It returns errs.Invalid for an unknown state or kind, a move to the same
-// state, an edge the state machine does not have, a missing required reason or
-// a reason that breaks the input limits; and errs.Forbidden when the edge is
-// human-only and the actor is not human. Input shape is checked before
-// authority, in the order of architecture/02-modules.md §2.6.
-//
-// Error details carry only validated values. A rejected input is reported by
-// field and rule (for example field=reason rule=required), never echoed,
-// because a caller may put arbitrary text in any argument.
+// from one state to another with the given reason. It returns errs.Invalid
+// for an unknown state or kind, a missing edge or a bad reason, then
+// errs.Forbidden for a human-only edge (shape before authority, §2.6).
+// Details name the field and rule, never the caller's text.
 func CheckTransition(from, to State, actorKind tenancy.Kind, reason string) error {
 	const op = "task.CheckTransition"
 	invalid := func(field, rule string) error {
@@ -93,17 +87,19 @@ func CheckTransition(from, to State, actorKind tenancy.Kind, reason string) erro
 	return nil
 }
 
-// reasonRule returns the name of the rule a reason breaks, or "" when it is acceptable.
+// reasonRule returns the name of the rule a reason breaks, or "" when it is
+// acceptable. A required reason must contain more than white space; an
+// optional one may be empty.
 func reasonRule(reason string, required bool) string {
-	switch {
-	case required && strings.TrimSpace(reason) == "":
-		return "required"
-	case len(reason) > MaxReasonBytes:
-		return "max_bytes"
-	case !utf8.ValidString(reason) || strings.ContainsRune(reason, 0):
-		return "utf8_without_nul"
+	if strings.TrimSpace(reason) == "" {
+		if required {
+			return text.RuleRequired
+		}
+		if reason == "" {
+			return ""
+		}
 	}
-	return ""
+	return text.Bytes(reason, MaxReasonBytes)
 }
 
 // AllowedTargets lists the states an actor of the given kind may move a task to
@@ -148,37 +144,50 @@ const (
 // subjectKeyFormat is the subject-key format of architecture/03-domain-model.md §3.4.
 var subjectKeyFormat = regexp.MustCompile(`^[a-z0-9._:/-]{1,128}$`)
 
+// checkCreate validates the shape of a create request, without the database.
 func checkCreate(op string, in CreateInput) error {
-	invalid := func(field, rule string) error {
-		return errs.E(errs.Invalid, op, map[string]string{"field": field, "rule": rule}, nil)
+	if rule := text.Chars(in.Title, MaxTitleChars); rule != "" {
+		return errs.InvalidField(op, "title", rule)
 	}
-	if rule := textRule(in.Title, utf8.RuneCountInString(in.Title) > MaxTitleChars); rule != "" {
-		return invalid("title", rule)
-	}
-	if rule := textRule(in.Objective, len(in.Objective) > MaxObjectiveBytes); rule != "" {
-		return invalid("objective", rule)
+	if rule := text.Bytes(in.Objective, MaxObjectiveBytes); rule != "" {
+		return errs.InvalidField(op, "objective", rule)
 	}
 	switch {
 	case !in.Kind.Valid():
-		return invalid("kind", "unknown_kind")
+		return errs.InvalidField(op, "kind", "unknown_kind")
 	case in.OwnerID == uuid.Nil:
-		return invalid("owner_id", "required")
+		return errs.InvalidField(op, "owner_id", text.RuleRequired)
 	case in.AssigneeID != nil && *in.AssigneeID == uuid.Nil:
-		return invalid("assignee_id", "nil_uuid")
+		return errs.InvalidField(op, "assignee_id", "nil_uuid")
+	}
+	return idempotency.CheckKey(op, in.IdempotencyKey)
+}
+
+// checkTransitionInput validates the shape of a transition request, without
+// the database. Whether the edge exists, needs a reason or is human-only
+// depends on the current state and is decided by CheckTransition.
+func checkTransitionInput(op string, in TransitionInput) error {
+	switch {
+	case in.TaskID == uuid.Nil:
+		return errs.InvalidField(op, "task_id", text.RuleRequired)
+	case !in.To.Valid():
+		return errs.InvalidField(op, "to", "unknown_state")
+	case in.ExpectedRevision < 1:
+		return errs.InvalidField(op, "expected_revision", "min_1")
+	}
+	if rule := reasonRule(in.Reason, false); rule != "" {
+		return errs.InvalidField(op, "reason", rule)
 	}
 	return nil
 }
 
-// textRule returns the rule a required text field breaks, or "": valid UTF-8
-// without NUL, not empty, and not too long.
-func textRule(s string, tooLong bool) string {
+// checkAddSubject validates the shape of an add-subject request.
+func checkAddSubject(op string, in AddSubjectInput) error {
 	switch {
-	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
-		return "utf8_without_nul"
-	case s == "":
-		return "required"
-	case tooLong:
-		return "max_length"
+	case in.TaskID == uuid.Nil:
+		return errs.InvalidField(op, "task_id", text.RuleRequired)
+	case !subjectKeyFormat.MatchString(in.SubjectKey):
+		return errs.InvalidField(op, "subject_key", "format")
 	}
-	return ""
+	return idempotency.CheckKey(op, in.IdempotencyKey)
 }

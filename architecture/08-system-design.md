@@ -242,6 +242,7 @@ flowchart TB
   hashing["internal/platform/hashing"]
   config["internal/platform/config"]
   migr["internal/platform/migrations"]
+  text["internal/platform/text"]
 
   cmd --> cli & mcp & config
   cli & mcp --> app & errs & config
@@ -252,7 +253,7 @@ flowchart TB
   validity --> decision & tenancy
   decision & task --> tenancy
   tenancy & task & decision & validity & brief --> pg & errs & ids & clock
-  tenancy & task & decision & validity --> idem & hashing
+  tenancy & task & decision & validity --> idem & hashing & text
   idem --> pg & errs
   pg --> errs
 ```
@@ -294,11 +295,15 @@ type Kind string // invalid, not_found, forbidden, revision_conflict, idempotenc
 type Error struct { Kind Kind; Op string; Detail map[string]string; Err error } // Err keeps the cause, e.g. *pgconn.PgError; Unwrap returns it
 func E(kind Kind, op string, detail map[string]string, err error) error
 func KindOf(err error) Kind
+func InvalidField(op, field, rule string) error // errs.Invalid naming the field and rule, never the value
+func (e *Error) Message() string                  // "op (key=value ...)", printed by the edge after the kind
 
 // platform/idempotency
 type Scope struct { WorkspaceID, PrincipalID uuid.UUID; Operation, Key string }
 func Do(ctx context.Context, tx DBTX, s Scope, requestHash [32]byte, now time.Time,
         effect func() (resultRef string, err error)) (resultRef string, replayed bool, err error)
+func DoID(ctx context.Context, tx DBTX, s Scope, requestHash [32]byte, now time.Time,
+          effect func() (uuid.UUID, error)) (id uuid.UUID, replayed bool, err error) // Do for an effect that creates one row
 // now comes from the caller's injected clock, so this package needs no clock of its own.
 
 // platform/clock and platform/ids

@@ -8,7 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -26,9 +29,16 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: cannot parse database URL", ErrInvalidConfig)
 	}
-	// Times are UTC everywhere (architecture/07-cross-cutting.md §7.6). This also
-	// makes goose's now() in goose_db_version record UTC.
+	// Times are UTC everywhere (architecture/07-cross-cutting.md §7.6): the session
+	// time zone makes goose's now() in goose_db_version record UTC, and the codec
+	// returns scanned timestamptz values in UTC instead of time.Local, so no store
+	// has to convert them.
 	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
+	cfg.AfterConnect = func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID,
+			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}})
+		return nil
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
