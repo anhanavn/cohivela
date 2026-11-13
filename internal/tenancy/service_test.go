@@ -1,7 +1,6 @@
 package tenancy_test
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -10,19 +9,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
 )
 
 // canary marks content; it must never appear in an error (TEST-NEG-08).
 const canary = "canary-tenancy-content-5"
-
-func testCtx(t testing.TB) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(cancel)
-	return ctx
-}
 
 // requireKind fails unless err has the kind and, when field is not "", that field in Detail.
 func requireKind(t testing.TB, err error, kind errs.Kind, field string) {
@@ -42,7 +35,7 @@ func requireKind(t testing.TB, err error, kind errs.Kind, field string) {
 func workspaceCount(t testing.TB, env tenancytest.Env, slug string) int {
 	t.Helper()
 	var n int
-	if err := env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM workspaces WHERE slug = $1`, slug).Scan(&n); err != nil {
+	if err := env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM workspaces WHERE slug = $1`, slug).Scan(&n); err != nil {
 		t.Fatalf("count workspaces: %v", err)
 	}
 	return n
@@ -53,7 +46,7 @@ func workspaceCount(t testing.TB, env tenancytest.Env, slug string) int {
 func claimCount(t testing.TB, env tenancytest.Env, actor tenancy.Actor) int {
 	t.Helper()
 	var n int
-	if err := env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, actor.WorkspaceID).Scan(&n); err != nil {
+	if err := env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, actor.WorkspaceID).Scan(&n); err != nil {
 		t.Fatalf("count claims: %v", err)
 	}
 	return n
@@ -62,7 +55,7 @@ func claimCount(t testing.TB, env tenancytest.Env, actor tenancy.Actor) int {
 func TestIntegrationCreateWorkspaceCreatesTheFirstHuman(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	slug := env.IDs.New().String()
 
 	res, err := env.Tenancy.CreateWorkspace(ctx, tenancy.CreateWorkspaceInput{Slug: slug, Name: "Payments", FirstHumanHandle: "lead"})
@@ -113,7 +106,7 @@ func TestIntegrationCreateWorkspaceRejectsBadInputAndWritesNothing(t *testing.T)
 				tt.in.Slug = env.IDs.New().String()
 			}
 			before := workspaceCount(t, env, tt.in.Slug)
-			_, err := env.Tenancy.CreateWorkspace(testCtx(t), tt.in)
+			_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tt.in)
 			requireKind(t, err, tt.kind, tt.field)
 			if after := workspaceCount(t, env, tt.in.Slug); after != before {
 				t.Errorf("workspaces with the slug = %d, want %d (nothing written)", after, before)
@@ -129,7 +122,7 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 	_, otherHuman := env.Workspace(t)
 	agent := env.Principal(t, human, tenancy.KindAgent)
 	service := env.Principal(t, human, tenancy.KindService)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 
 	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "claude.code-1", DisplayName: "Claude", Kind: tenancy.KindAgent})
 	if err != nil || p.WorkspaceID != human.WorkspaceID || p.Kind != tenancy.KindAgent || p.DisplayName != "Claude" {
@@ -155,14 +148,14 @@ func TestIntegrationAddPrincipal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			before, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+			before, err := env.Tenancy.ListPrincipals(postgrestest.Context(t), human)
 			if err != nil {
 				t.Fatalf("list before: %v", err)
 			}
 			beforeClaims := claimCount(t, env, human)
-			_, err = env.Tenancy.AddPrincipal(testCtx(t), tt.actor, tt.in)
+			_, err = env.Tenancy.AddPrincipal(postgrestest.Context(t), tt.actor, tt.in)
 			requireKind(t, err, tt.kind, tt.field)
-			after, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+			after, err := env.Tenancy.ListPrincipals(postgrestest.Context(t), human)
 			if err != nil {
 				t.Fatalf("list after: %v", err)
 			}
@@ -181,7 +174,7 @@ func TestIntegrationPrincipalsAreScopedToTheActorsWorkspace(t *testing.T) {
 	env := tenancytest.NewEnv(t)
 	ws, human := env.Workspace(t)
 	other, otherHuman := env.Workspace(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	if _, err := env.Tenancy.AddPrincipal(ctx, otherHuman, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "only-there", Kind: tenancy.KindAgent}); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
@@ -219,7 +212,7 @@ func TestIntegrationResolveActorRefusesUnknownAndDisabledPrincipals(t *testing.T
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
 	ws, human := env.Workspace(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	p, err := env.Tenancy.AddPrincipal(ctx, human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "retired", Kind: tenancy.KindAgent})
 	if err != nil {
 		t.Fatalf("setup: %v", err)
@@ -243,7 +236,7 @@ func TestIntegrationResolveActorRefusesUnknownAndDisabledPrincipals(t *testing.T
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			a, err := env.Tenancy.ResolveActor(testCtx(t), tt.slug, tt.handle)
+			a, err := env.Tenancy.ResolveActor(postgrestest.Context(t), tt.slug, tt.handle)
 			requireKind(t, err, tt.kind, "")
 			if a != (tenancy.Actor{}) {
 				t.Errorf("actor = %+v, want none", a)
@@ -267,18 +260,6 @@ func TestRequireKind(t *testing.T) {
 	if err := tenancy.RequireKind("op", agent, tenancy.KindHuman); errs.KindOf(err) != errs.Forbidden {
 		t.Errorf("RequireKind(agent; human) = %v, want forbidden", err)
 	}
-}
-
-// race runs a and b on separate connections from a common start barrier (TEST-CONC-04).
-func race(a, b func() error) (errA, errB error) {
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	wg.Add(2)
-	go func() { defer wg.Done(); <-start; errA = a() }()
-	go func() { defer wg.Done(); <-start; errB = b() }()
-	close(start)
-	wg.Wait()
-	return errA, errB
 }
 
 // oneWinner fails unless exactly one of the errors is nil and the other has kind.
@@ -305,11 +286,11 @@ func TestIntegrationConcurrentGuardsHaveOneWinner(t *testing.T) {
 		slug := env.IDs.New().String()
 		create := func(handle string) func() error {
 			return func() error {
-				_, err := env.Tenancy.CreateWorkspace(testCtx(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: handle})
+				_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: handle})
 				return err
 			}
 		}
-		errA, errB := race(create("first"), create("second"))
+		errA, errB := postgrestest.Race(create("first"), create("second"))
 		oneWinner(t, errA, errB, errs.Conflict, "field=slug")
 		if n := workspaceCount(t, env, slug); n != 1 {
 			t.Errorf("workspaces with the slug = %d, want 1", n)
@@ -321,13 +302,13 @@ func TestIntegrationConcurrentGuardsHaveOneWinner(t *testing.T) {
 		_, human := env.Workspace(t)
 		add := func(kind tenancy.Kind) func() error {
 			return func() error {
-				_, err := env.Tenancy.AddPrincipal(testCtx(t), human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "reviewer", Kind: kind})
+				_, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), human, tenancy.AddPrincipalInput{IdempotencyKey: tenancytest.NewKey(), Handle: "reviewer", Kind: kind})
 				return err
 			}
 		}
-		errA, errB := race(add(tenancy.KindAgent), add(tenancy.KindHuman))
+		errA, errB := postgrestest.Race(add(tenancy.KindAgent), add(tenancy.KindHuman))
 		oneWinner(t, errA, errB, errs.Conflict, "field=handle")
-		if list, err := env.Tenancy.ListPrincipals(testCtx(t), human); err != nil || len(list) != 2 {
+		if list, err := env.Tenancy.ListPrincipals(postgrestest.Context(t), human); err != nil || len(list) != 2 {
 			t.Errorf("principals = (%d, %v), want 2 (first human and one reviewer)", len(list), err)
 		}
 	})
@@ -342,13 +323,13 @@ func TestIntegrationAddPrincipalIsIdempotent(t *testing.T) {
 	var mu sync.Mutex
 	var got []tenancy.Principal
 	add := func() error {
-		p, err := env.Tenancy.AddPrincipal(testCtx(t), human, in)
+		p, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), human, in)
 		mu.Lock()
 		got = append(got, p)
 		mu.Unlock()
 		return err
 	}
-	if errA, errB := race(add, add); errA != nil || errB != nil {
+	if errA, errB := postgrestest.Race(add, add); errA != nil || errB != nil {
 		t.Fatalf("errors = (%v, %v), want both nil", errA, errB)
 	}
 	if got[0].ID != got[1].ID || !got[0].CreatedAt.Equal(got[1].CreatedAt) {
@@ -357,16 +338,16 @@ func TestIntegrationAddPrincipalIsIdempotent(t *testing.T) {
 
 	changed := in
 	changed.Kind = tenancy.KindAgent
-	_, err := env.Tenancy.AddPrincipal(testCtx(t), human, changed)
+	_, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), human, changed)
 	requireKind(t, err, errs.IdempotencyConflict, "")
 
 	second := env.Principal(t, human, tenancy.KindHuman) // same key, another principal: a separate effect
 	other := in
 	other.Handle = "ci-bot-2"
-	if p, err := env.Tenancy.AddPrincipal(testCtx(t), second, other); err != nil || p.ID == got[0].ID {
+	if p, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), second, other); err != nil || p.ID == got[0].ID {
 		t.Errorf("same key by another principal = (%+v, %v), want a new principal", p, err)
 	}
-	list, err := env.Tenancy.ListPrincipals(testCtx(t), human)
+	list, err := env.Tenancy.ListPrincipals(postgrestest.Context(t), human)
 	if err != nil || len(list) != 4 {
 		t.Errorf("principals = (%d, %v), want 4: first human, ci-bot, second human, ci-bot-2", len(list), err)
 	}

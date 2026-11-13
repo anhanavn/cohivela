@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
 )
@@ -21,11 +22,11 @@ func TestIntegrationTenancyLimitsAtTheBoundary(t *testing.T) {
 		if slug == "" {
 			slug = env.IDs.New().String()
 		}
-		_, err := env.Tenancy.CreateWorkspace(testCtx(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: name, FirstHumanHandle: "lead"})
+		_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: name, FirstHumanHandle: "lead"})
 		return err
 	}
 	principal := func(handle, displayName string) error {
-		_, err := env.Tenancy.AddPrincipal(testCtx(t), human, tenancy.AddPrincipalInput{Handle: handle, DisplayName: displayName,
+		_, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), human, tenancy.AddPrincipalInput{Handle: handle, DisplayName: displayName,
 			Kind: tenancy.KindAgent, IdempotencyKey: tenancytest.NewKey()})
 		return err
 	}

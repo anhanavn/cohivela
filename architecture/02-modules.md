@@ -86,6 +86,7 @@ Later modules (`job`, `outbox`, `schedule`, `artifact`, `identity` with OIDC) ar
 | `platform/idempotency` | The `idempotency_keys` table and `Do(ctx, tx, scope, requestHash, now, effect)` ([cross-cutting](07-cross-cutting.md#74-idempotency)) |
 | `platform/migrations` | Embedded SQL migrations and the goose runner |
 | `platform/config` | Reading and validating environment configuration; never logs values |
+| `platform/text` | Free-text rules of [§7.9](07-cross-cutting.md#79-limits): UTF-8 without NUL, character and byte limits, shared rule names |
 
 `platform/idempotency` owns a table even though it is a platform package. It has no business meaning (it stores hashes and result references only), and every module needs it inside its own transaction.
 
@@ -203,7 +204,7 @@ internal/
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/
   platform/
-    postgres/ errs/ ids/ clock/ hashing/ idempotency/ migrations/ config/
+    postgres/ errs/ ids/ clock/ hashing/ idempotency/ migrations/ config/ text/
     postgres/postgrestest/ test helpers: database URLs, pools, schema and grant checks
     clock/clocktest/       stepping clock for tests
   tenancy/tenancytest/     test helper: fresh workspace and principals through the service

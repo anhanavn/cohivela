@@ -6,7 +6,8 @@ package errs
 
 import (
 	"errors"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -44,34 +45,37 @@ func E(kind Kind, op string, detail map[string]string, cause error) error {
 	return &Error{Kind: kind, Op: op, Detail: detail, Err: cause}
 }
 
+// InvalidField reports a rejected input by field and rule, never echoing the
+// value, which may be arbitrary caller text (GO-ERR-06).
+func InvalidField(op, field, rule string) error {
+	return E(Invalid, op, map[string]string{"field": field, "rule": rule}, nil)
+}
+
 // Error returns "op: kind (key=value ...)" with keys in sorted order.
 //
 // The cause is deliberately left out: a database error can carry SQL text or
 // values, and the edge prints this string. The cause stays reachable through
 // errors.Unwrap for retry detection and debugging.
 func (e *Error) Error() string {
-	var b strings.Builder
-	b.WriteString(e.Op)
-	b.WriteString(": ")
-	b.WriteString(string(e.Kind))
-	if len(e.Detail) > 0 {
-		keys := make([]string, 0, len(e.Detail))
-		for k := range e.Detail {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		b.WriteString(" (")
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteByte(' ')
-			}
-			b.WriteString(k)
-			b.WriteByte('=')
-			b.WriteString(e.Detail[k])
-		}
-		b.WriteByte(')')
+	return e.Op + ": " + string(e.Kind) + e.details()
+}
+
+// Message returns "op (key=value ...)", what the edge prints after the kind
+// (architecture/06-interfaces.md §6.1).
+func (e *Error) Message() string {
+	return e.Op + e.details()
+}
+
+// details renders " (key=value ...)" with keys in sorted order, or "".
+func (e *Error) details() string {
+	if len(e.Detail) == 0 {
+		return ""
 	}
-	return b.String()
+	pairs := make([]string, 0, len(e.Detail))
+	for _, k := range slices.Sorted(maps.Keys(e.Detail)) {
+		pairs = append(pairs, k+"="+e.Detail[k])
+	}
+	return " (" + strings.Join(pairs, " ") + ")"
 }
 
 // Unwrap returns the cause, so errors.Is and errors.As see through an *Error.

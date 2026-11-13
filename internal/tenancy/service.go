@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -101,23 +102,18 @@ const (
 	tagAddPrincipal = "cohivela.request.tenancy.add_principal.v1"
 )
 
-// AddPrincipal adds a principal to the actor's workspace. Only humans may add
-// principals (architecture/03-domain-model.md §3.7).
+// AddPrincipal adds a principal to the actor's workspace; only humans may
+// (§3.7). A retry with the same key and request returns the same principal.
 //
-// A retry with the same IdempotencyKey and request returns the principal the
-// first call created.
-//
-// Errors: errs.Invalid for an unknown kind, a malformed handle, display name
-// or idempotency key; errs.Forbidden for an agent or service actor;
-// errs.Conflict for a taken handle; errs.IdempotencyConflict for a key reused
-// with a different request; errs.Unavailable when the database cannot be reached.
+// Errors: Invalid, Forbidden (agent or service actor), Conflict (handle
+// taken), IdempotencyConflict, Unavailable.
 func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipalInput) (Principal, error) {
 	const op = "tenancy.AddPrincipal"
 	if in.DisplayName == "" {
 		in.DisplayName = in.Handle
 	}
 	if !in.Kind.Valid() {
-		return Principal{}, invalidField(op, "kind", "unknown_kind")
+		return Principal{}, errs.InvalidField(op, "kind", "unknown_kind")
 	}
 	if err := firstErr(checkHandle(op, in.Handle), checkName(op, "display_name", in.DisplayName),
 		idempotency.CheckKey(op, in.IdempotencyKey)); err != nil {
@@ -134,8 +130,8 @@ func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipal
 	hash := hashing.Sum(tagAddPrincipal, addPrincipalRequest{Handle: in.Handle, DisplayName: in.DisplayName, Kind: in.Kind})
 	var out Principal
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
-			return p.ID.String(), mapWriteError(op, insertPrincipal(ctx, tx, actor.WorkspaceID, p))
+		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
+			return p.ID, mapWriteError(op, insertPrincipal(ctx, tx, actor.WorkspaceID, p))
 		})
 		if err != nil {
 			return err
@@ -144,7 +140,7 @@ func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipal
 			out = p
 			return nil
 		}
-		out, err = principalByID(ctx, tx, actor.WorkspaceID, ref)
+		out, err = principalByID(ctx, tx, actor.WorkspaceID, id)
 		return postgres.Classify(op, err)
 	})
 	if err != nil {
@@ -214,15 +210,4 @@ func (s *Service) PrincipalByHandle(ctx context.Context, actor Actor, handle str
 		return Principal{}, err
 	}
 	return p, nil
-}
-
-// firstErr returns the first non-nil error, so input checks report one field
-// in the order they are listed.
-func firstErr(list ...error) error {
-	for _, err := range list {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }

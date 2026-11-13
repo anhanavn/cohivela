@@ -60,8 +60,6 @@ func scanTask(row pgx.Row) (Task, error) {
 	var t Task
 	err := row.Scan(&t.WorkspaceID, &t.ID, &t.Title, &t.Objective, &t.Kind, &t.State, &t.OwnerID, &t.AssigneeID,
 		&t.Revision, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
-	// pgx returns timestamptz in time.Local; the domain uses UTC (§7.6).
-	t.CreatedAt, t.UpdatedAt = t.CreatedAt.UTC(), t.UpdatedAt.UTC()
 	return t, err
 }
 

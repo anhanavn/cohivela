@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"time"
 
@@ -92,4 +93,22 @@ func Do(ctx context.Context, tx postgres.DBTX, s Scope, requestHash [32]byte, no
 		return "", false, errors.New("idempotency: committed claim without result_ref")
 	}
 	return *ref, true, nil
+}
+
+// DoID is Do for the common case of an effect that creates one row: the
+// stored reference is the row's ID, and a replay returns that ID for the
+// caller to read back.
+func DoID(ctx context.Context, tx postgres.DBTX, s Scope, requestHash [32]byte, now time.Time,
+	effect func() (uuid.UUID, error)) (id uuid.UUID, replayed bool, err error) {
+	ref, replayed, err := Do(ctx, tx, s, requestHash, now, func() (string, error) {
+		id, err := effect()
+		return id.String(), err
+	})
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	if id, err = uuid.Parse(ref); err != nil {
+		return uuid.Nil, false, fmt.Errorf("idempotency: stored result of %s is not an ID: %w", s.Operation, err)
+	}
+	return id, replayed, nil
 }

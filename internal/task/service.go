@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -65,23 +64,15 @@ const (
 	tagAddSubject = "cohivela.request.task.add_subject.v1"
 )
 
-// Create creates a task in state backlog at revision 1 and writes its creation
-// row to the transition log in the same transaction. Every principal kind may
-// create tasks (architecture/03-domain-model.md §3.7).
+// Create creates a task in backlog at revision 1, with its creation log row,
+// in one transaction. Any principal kind may create (§3.7). A retry with the
+// same key and request returns the task as it is now.
 //
-// A retry with the same IdempotencyKey and request returns the task the first
-// call created, as it is now.
-//
-// Errors: errs.Invalid for bad input, an owner that is not a human principal
-// of the workspace or an assignee outside it; errs.Forbidden for an actor of
-// an unknown kind; errs.IdempotencyConflict for a key reused with a different
-// request; errs.Unavailable when the database cannot be reached.
+// Errors: Invalid (input, non-human owner, owner or assignee outside the
+// workspace), Forbidden (unknown actor kind), IdempotencyConflict, Unavailable.
 func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInput) (Task, error) {
 	const op = "task.Create"
 	if err := checkCreate(op, in); err != nil {
-		return Task{}, err
-	}
-	if err := idempotency.CheckKey(op, in.IdempotencyKey); err != nil {
 		return Task{}, err
 	}
 	if err := tenancy.RequireKind(op, actor, tenancy.KindHuman, tenancy.KindAgent, tenancy.KindService); err != nil {
@@ -97,11 +88,11 @@ func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInpu
 		OwnerID: in.OwnerID, AssigneeID: in.AssigneeID})
 	var out Task
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
+		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			if err := insertTask(ctx, tx, actor.WorkspaceID, t); err != nil {
-				return "", mapWriteError(op, err)
+				return uuid.Nil, mapWriteError(op, err)
 			}
-			return t.ID.String(), mapWriteError(op, insertTransition(ctx, tx, actor.WorkspaceID, transitionRow{
+			return t.ID, mapWriteError(op, insertTransition(ctx, tx, actor.WorkspaceID, transitionRow{
 				TaskID: t.ID, Revision: 1, To: StateBacklog, ActorID: actor.PrincipalID, At: now}))
 		})
 		if err != nil {
@@ -111,11 +102,7 @@ func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInpu
 			out = t
 			return nil
 		}
-		id, err := uuid.Parse(ref)
-		if err != nil {
-			return fmt.Errorf("idempotency result is not a task ID: %w", err)
-		}
-		out, err = GetTx(ctx, tx, actor.WorkspaceID, id)
+		out, err = GetTx(ctx, tx, actor.WorkspaceID, id) // the task as it is now
 		return err
 	})
 	if err != nil {
@@ -159,16 +146,8 @@ type TransitionInput struct {
 func (s *Service) Transition(ctx context.Context, actor tenancy.Actor, in TransitionInput) (Task, error) {
 	const op = "task.Transition"
 	// Shape first, without the database (architecture/02-modules.md §2.6).
-	switch {
-	case in.TaskID == uuid.Nil:
-		return Task{}, errs.E(errs.Invalid, op, map[string]string{"field": "task_id", "rule": "required"}, nil)
-	case !in.To.Valid():
-		return Task{}, errs.E(errs.Invalid, op, map[string]string{"field": "to", "rule": "unknown_state"}, nil)
-	case in.ExpectedRevision < 1:
-		return Task{}, errs.E(errs.Invalid, op, map[string]string{"field": "expected_revision", "rule": "min_1"}, nil)
-	}
-	if rule := reasonRule(in.Reason, false); rule != "" {
-		return Task{}, errs.E(errs.Invalid, op, map[string]string{"field": "reason", "rule": rule}, nil)
+	if err := checkTransitionInput(op, in); err != nil {
+		return Task{}, err
 	}
 	// Moves into done and cancelled are human-only from every state; reopening
 	// depends on the current state and is checked after the read.
@@ -231,27 +210,14 @@ type AddSubjectInput struct {
 	IdempotencyKey string
 }
 
-// AddSubject records that a task of the actor's workspace depends on a
-// subject. The subject need not have a decision record yet.
+// AddSubject records that a task depends on a subject, which need not have a
+// decision record yet. A retry with the same key and request adds nothing.
 //
-// A retry with the same IdempotencyKey and request succeeds without adding
-// anything.
-//
-// Errors: errs.Invalid for a missing task ID, a malformed subject key or
-// idempotency key; errs.Forbidden for an actor of an unknown kind;
-// errs.NotFound for a task outside the workspace; errs.Conflict when the
-// subject was already added under another key; errs.IdempotencyConflict for a
-// key reused with a different request; errs.Unavailable when the database
-// cannot be reached.
+// Errors: Invalid, Forbidden (unknown actor kind), NotFound (task outside the
+// workspace), Conflict (already added), IdempotencyConflict, Unavailable.
 func (s *Service) AddSubject(ctx context.Context, actor tenancy.Actor, in AddSubjectInput) error {
 	const op = "task.AddSubject"
-	switch {
-	case in.TaskID == uuid.Nil:
-		return errs.E(errs.Invalid, op, map[string]string{"field": "task_id", "rule": "required"}, nil)
-	case !subjectKeyFormat.MatchString(in.SubjectKey):
-		return errs.E(errs.Invalid, op, map[string]string{"field": "subject_key", "rule": "format"}, nil)
-	}
-	if err := idempotency.CheckKey(op, in.IdempotencyKey); err != nil {
+	if err := checkAddSubject(op, in); err != nil {
 		return err
 	}
 	if err := tenancy.RequireKind(op, actor, tenancy.KindHuman, tenancy.KindAgent, tenancy.KindService); err != nil {

@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/app"
@@ -136,25 +134,8 @@ func report(stderr io.Writer, err error) int {
 		fmt.Fprintln(stderr, "cohivela: internal: unexpected error")
 		return ExitFailure
 	}
-	fmt.Fprintf(stderr, "cohivela: %s: %s\n", e.Kind, message(e))
+	fmt.Fprintf(stderr, "cohivela: %s: %s\n", e.Kind, e.Message())
 	return exitCode(e.Kind)
-}
-
-// message renders "op (key=value ...)" with keys in sorted order.
-func message(e *errs.Error) string {
-	if len(e.Detail) == 0 {
-		return e.Op
-	}
-	keys := make([]string, 0, len(e.Detail))
-	for k := range e.Detail {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	pairs := make([]string, len(keys))
-	for i, k := range keys {
-		pairs[i] = k + "=" + e.Detail[k]
-	}
-	return e.Op + " (" + strings.Join(pairs, " ") + ")"
 }
 
 // exitCode is the single mapping from error kind to exit code (GO-CLI-02).

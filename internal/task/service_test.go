@@ -1,7 +1,6 @@
 package task_test
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 	"github.com/anhanavn/cohivela/internal/task"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
@@ -17,13 +17,6 @@ import (
 
 // canary marks content; it must never appear in an error (TEST-NEG-08).
 const canary = "canary-task-content-9"
-
-func testCtx(t testing.TB) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(cancel)
-	return ctx
-}
 
 // fixture is one workspace with a human, an agent and a service, and a second
 // workspace with its own human.
@@ -48,7 +41,7 @@ func newFixture(t testing.TB) fixture {
 
 func (f fixture) create(t testing.TB, actor tenancy.Actor) task.Task {
 	t.Helper()
-	tk, err := f.tasks.Create(testCtx(t), actor, task.CreateInput{IdempotencyKey: tenancytest.NewKey(),
+	tk, err := f.tasks.Create(postgrestest.Context(t), actor, task.CreateInput{IdempotencyKey: tenancytest.NewKey(),
 		Title: "Reserve IPs", Objective: "Reserve addresses for the new cluster", Kind: task.KindEngineering, OwnerID: f.human.PrincipalID,
 	})
 	if err != nil {
@@ -60,7 +53,7 @@ func (f fixture) create(t testing.TB, actor tenancy.Actor) task.Task {
 // counts returns the tasks and transition rows of a workspace: assertion-only SELECTs (TEST-DB-08).
 func (f fixture) counts(t testing.TB, workspaceID uuid.UUID) (tasks, transitions int) {
 	t.Helper()
-	err := f.env.Pool.QueryRow(testCtx(t), `SELECT
+	err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM tasks WHERE workspace_id = $1),
 		(SELECT count(*) FROM task_transitions WHERE workspace_id = $1)`, workspaceID).Scan(&tasks, &transitions)
 	if err != nil {
@@ -73,7 +66,7 @@ func (f fixture) counts(t testing.TB, workspaceID uuid.UUID) (tasks, transitions
 func (f fixture) claims(t testing.TB, workspaceID uuid.UUID) int {
 	t.Helper()
 	var n int
-	if err := f.env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, workspaceID).Scan(&n); err != nil {
+	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, workspaceID).Scan(&n); err != nil {
 		t.Fatalf("count claims: %v", err)
 	}
 	return n
@@ -95,7 +88,7 @@ func requireKind(t testing.TB, err error, kind errs.Kind, detail string) {
 func TestIntegrationCreateStartsInBacklogWithItsCreationRow(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	for _, actor := range []tenancy.Actor{f.human, f.agent, f.service} {
 		assignee := f.agent.PrincipalID
 		tk, err := f.tasks.Create(ctx, actor, task.CreateInput{IdempotencyKey: tenancytest.NewKey(), Title: "Title", Objective: "Objective", Kind: task.KindResearch,
@@ -151,7 +144,7 @@ func TestIntegrationCreateRejectsBadInputAndWritesNothing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			beforeTasks, beforeLog := f.counts(t, f.human.WorkspaceID)
 			beforeClaims := f.claims(t, f.human.WorkspaceID)
-			_, err := f.tasks.Create(testCtx(t), f.agent, tt.in)
+			_, err := f.tasks.Create(postgrestest.Context(t), f.agent, tt.in)
 			requireKind(t, err, tt.kind, tt.detail)
 			if tasks, log := f.counts(t, f.human.WorkspaceID); tasks != beforeTasks || log != beforeLog {
 				t.Errorf("rows = (%d, %d), want (%d, %d): nothing written", tasks, log, beforeTasks, beforeLog)
@@ -167,16 +160,16 @@ func TestIntegrationGetIsScopedToTheActorsWorkspace(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	tk := f.create(t, f.human)
-	_, err := f.tasks.Get(testCtx(t), f.otherHuman, tk.ID)
+	_, err := f.tasks.Get(postgrestest.Context(t), f.otherHuman, tk.ID)
 	requireKind(t, err, errs.NotFound, "task_id="+tk.ID.String())
-	_, err = f.tasks.Get(testCtx(t), f.human, f.env.IDs.New())
+	_, err = f.tasks.Get(postgrestest.Context(t), f.human, f.env.IDs.New())
 	requireKind(t, err, errs.NotFound, "")
 }
 
 func TestIntegrationTransitionMovesTheTaskAndLogsEachMove(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	tk := f.create(t, f.agent)
 	steps := []struct {
 		actor  tenancy.Actor
@@ -219,7 +212,7 @@ func TestIntegrationTransitionMovesTheTaskAndLogsEachMove(t *testing.T) {
 func TestIntegrationTransitionRefusesAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	tk := f.create(t, f.human) // backlog, revision 1
 	ready, err := f.tasks.Transition(ctx, f.human, task.TransitionInput{TaskID: tk.ID, To: task.StateReady, ExpectedRevision: 1})
 	if err != nil {
@@ -262,10 +255,10 @@ func TestIntegrationTransitionRefusesAndChangesNothing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, beforeLog := f.counts(t, f.human.WorkspaceID)
 			tt.in.TaskID = tt.target.ID
-			_, err := f.tasks.Transition(testCtx(t), tt.actor, tt.in)
+			_, err := f.tasks.Transition(postgrestest.Context(t), tt.actor, tt.in)
 			requireKind(t, err, tt.kind, tt.detail)
 			if tt.target.WorkspaceID != uuid.Nil {
-				if now, err := f.tasks.Get(testCtx(t), f.human, tt.target.ID); err != nil || now.Revision != tt.target.Revision || now.State != tt.target.State {
+				if now, err := f.tasks.Get(postgrestest.Context(t), f.human, tt.target.ID); err != nil || now.Revision != tt.target.Revision || now.State != tt.target.State {
 					t.Errorf("task after refusal = (%+v, %v), want unchanged at %s revision %d", now, err, tt.target.State, tt.target.Revision)
 				}
 			}
@@ -274,18 +267,6 @@ func TestIntegrationTransitionRefusesAndChangesNothing(t *testing.T) {
 			}
 		})
 	}
-}
-
-// race runs a and b on separate connections from a common start barrier (TEST-CONC-04).
-func race(a, b func() error) (errA, errB error) {
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	wg.Add(2)
-	go func() { defer wg.Done(); <-start; errA = a() }()
-	go func() { defer wg.Done(); <-start; errB = b() }()
-	close(start)
-	wg.Wait()
-	return errA, errB
 }
 
 func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing.T) {
@@ -297,7 +278,7 @@ func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing
 		var mu sync.Mutex
 		move := func(actor tenancy.Actor, to task.State) func() error {
 			return func() error {
-				out, err := f.tasks.Transition(testCtx(t), actor, task.TransitionInput{TaskID: tk.ID, To: to, ExpectedRevision: 1, Reason: "Concurrent move"})
+				out, err := f.tasks.Transition(postgrestest.Context(t), actor, task.TransitionInput{TaskID: tk.ID, To: to, ExpectedRevision: 1, Reason: "Concurrent move"})
 				if err == nil {
 					mu.Lock()
 					winner = out
@@ -306,7 +287,7 @@ func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing
 				return err
 			}
 		}
-		errA, errB := race(move(f.agent, task.StateReady), move(f.human, task.StateBlocked))
+		errA, errB := postgrestest.Race(move(f.agent, task.StateReady), move(f.human, task.StateBlocked))
 		if (errA == nil) == (errB == nil) {
 			t.Fatalf("round %d: errors = (%v, %v), want exactly one winner", i, errA, errB)
 		}
@@ -315,12 +296,12 @@ func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing
 			loser = errB
 		}
 		requireKind(t, loser, errs.RevisionConflict, "current_revision=2")
-		got, err := f.tasks.Get(testCtx(t), f.human, tk.ID)
+		got, err := f.tasks.Get(postgrestest.Context(t), f.human, tk.ID)
 		if err != nil || got.Revision != 2 || got.State != winner.State {
 			t.Errorf("round %d: task = (%+v, %v), want the winner's state at revision 2", i, got, err)
 		}
 		var rows int
-		if err := f.env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM task_transitions WHERE workspace_id = $1 AND task_id = $2`,
+		if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_transitions WHERE workspace_id = $1 AND task_id = $2`,
 			tk.WorkspaceID, tk.ID).Scan(&rows); err != nil || rows != 2 {
 			t.Errorf("round %d: transition rows = (%d, %v), want 2", i, rows, err)
 		}
@@ -330,7 +311,7 @@ func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing
 func TestIntegrationAddSubject(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	tk := f.create(t, f.human)
 	for _, key := range []string{"network:ip-plan", "contract:reserve-ip", "billing"} {
 		if err := f.tasks.AddSubject(ctx, f.agent, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: key}); err != nil {
@@ -353,7 +334,7 @@ func TestIntegrationAddSubject(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			before := f.claims(t, tt.actor.WorkspaceID)
-			requireKind(t, f.tasks.AddSubject(testCtx(t), tt.actor, tt.in), tt.kind, tt.detail)
+			requireKind(t, f.tasks.AddSubject(postgrestest.Context(t), tt.actor, tt.in), tt.kind, tt.detail)
 			if after := f.claims(t, tt.actor.WorkspaceID); after != before {
 				t.Errorf("idempotency claims = %d, want %d: the key stays unclaimed", after, before)
 			}
@@ -383,10 +364,10 @@ func TestIntegrationConcurrentAddSubjectHasOneWinner(t *testing.T) {
 	tk := f.create(t, f.human)
 	add := func(actor tenancy.Actor) func() error {
 		return func() error {
-			return f.tasks.AddSubject(testCtx(t), actor, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "contract:reserve-ip"})
+			return f.tasks.AddSubject(postgrestest.Context(t), actor, task.AddSubjectInput{IdempotencyKey: tenancytest.NewKey(), TaskID: tk.ID, SubjectKey: "contract:reserve-ip"})
 		}
 	}
-	errA, errB := race(add(f.agent), add(f.human))
+	errA, errB := postgrestest.Race(add(f.agent), add(f.human))
 	if (errA == nil) == (errB == nil) {
 		t.Fatalf("errors = (%v, %v), want exactly one winner", errA, errB)
 	}
@@ -395,7 +376,7 @@ func TestIntegrationConcurrentAddSubjectHasOneWinner(t *testing.T) {
 	}
 	requireKind(t, errA, errs.Conflict, "rule=already_added")
 	var rows int
-	if err := f.env.Pool.QueryRow(testCtx(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
+	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
 		tk.WorkspaceID, tk.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Errorf("subject rows = (%d, %v), want 1", rows, err)
 	}
@@ -409,7 +390,7 @@ func TestIntegrationConcurrentAddSubjectHasOneWinner(t *testing.T) {
 func TestIntegrationTransitionBlockedOnTheRowLockLosesCleanly(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	ctx := testCtx(t)
+	ctx := postgrestest.Context(t)
 	tk := f.create(t, f.human)
 
 	holder, err := f.env.Pool.Begin(ctx)

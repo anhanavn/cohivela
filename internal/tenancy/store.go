@@ -3,7 +3,6 @@ package tenancy
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -54,12 +53,6 @@ const principalColumns = `workspace_id, id, kind, handle, display_name, disabled
 func scanPrincipal(row pgx.Row) (Principal, error) {
 	var p Principal
 	err := row.Scan(&p.WorkspaceID, &p.ID, &p.Kind, &p.Handle, &p.DisplayName, &p.DisabledAt, &p.CreatedAt)
-	// pgx returns timestamptz in time.Local; the domain uses UTC (§7.6).
-	p.CreatedAt = p.CreatedAt.UTC()
-	if p.DisabledAt != nil {
-		at := p.DisabledAt.UTC()
-		p.DisabledAt = &at
-	}
 	return p, err
 }
 
@@ -77,13 +70,9 @@ func principalByHandle(ctx context.Context, tx postgres.DBTX, workspaceID uuid.U
 		WHERE workspace_id = $1 AND handle = $2`, workspaceID, handle))
 }
 
-// principalByID reads the principal a replayed AddPrincipal created; ref is
-// the ID stored as the claim's result.
-func principalByID(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, ref string) (Principal, error) {
-	id, err := uuid.Parse(ref)
-	if err != nil {
-		return Principal{}, fmt.Errorf("idempotency result is not a principal ID: %w", err)
-	}
+// principalByID reads a principal of the workspace by ID, e.g. the one a
+// replayed AddPrincipal created.
+func principalByID(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.UUID) (Principal, error) {
 	return scanPrincipal(tx.QueryRow(ctx, `SELECT `+principalColumns+` FROM principals
 		WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
 }
