@@ -587,7 +587,7 @@ classDiagram
     +CloseRule(item, assessment, validationsSince) string
   }
   class Service {
-    +Declare(ctx, actor, DeclareInput) error
+    +Declare(ctx, actor, DeclareInput) Declaration
     +RecordVersion(ctx, actor, RecordInput) Version
     +Validate(ctx, actor, ValidateInput) Validation
     +Scan(ctx, actor) ScanResult
@@ -606,6 +606,8 @@ classDiagram
   Assessment --> State
   Service ..> rules : uses
 ```
+
+`DeclareInput` carries `SubjectKey`, `DependencyKey` and `IdempotencyKey`. `RecordInput` carries `DependencyKey`, `Label`, `ContentHash`, an optional `ObservedAt` (default: the clock), `Source` (default `manual`) and `IdempotencyKey`. `ValidateInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Result`, `Rationale`, the `Checked` sequence per dependency key and `IdempotencyKey`. `decision` exports `RecordBySubject` and `RecordForShare` for them, so `validity` never reads `decision`'s tables.
 
 ### `brief`
 

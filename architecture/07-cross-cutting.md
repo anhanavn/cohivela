@@ -42,7 +42,7 @@ Public documentation repeats this table. The project never claims more than the 
 ## 7.4 Idempotency
 
 - **Scope:** `(workspace_id, principal_id, operation, key)`. The same key from two principals is two keys.
-- **Request hash:** SHA-256 over the canonical request (same rules as §7.5) with tag `cohivela.request.<operation>.v1`. It includes every input that affects the outcome, including expected revisions and sequences, with defaults already resolved (for example the `observed_at` actually used).
+- **Request hash:** SHA-256 over the canonical request (same rules as §7.5) with tag `cohivela.request.<operation>.v1`. It includes every input that affects the outcome, including expected revisions and sequences, with defaults already resolved (for example the `source` actually used). A default taken from the clock is the exception: an omitted `observed_at` is hashed as omitted, because "now" differs on every retry and a retry must match. Lists whose order carries no meaning (the checked versions of a validation) are sorted first.
 - **Operations that take a key (M1):** `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`. Task transitions are protected by their expected revision instead; the scan is naturally idempotent; `workspace create` has no workspace or principal to scope a key yet, so the unique slug is its guard and a retry returns `conflict`.
 - **Algorithm**, inside the effect's transaction:
   1. `INSERT … ON CONFLICT DO NOTHING` the claim with `request_hash`.
@@ -104,7 +104,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Subject key | 128 characters |
 | Option key | 64 characters |
 | Option summary (chosen or alternative) | 1–500 characters |
-| Reference label | 1–200 characters |
+| Reference label, dependency version label | 1–200 characters |
 | Title | 200 characters |
 | Context, rationale, reason, what changed, task objective | 8,192 bytes each (UTF-8) |
 | Alternatives per revision | 20 |
