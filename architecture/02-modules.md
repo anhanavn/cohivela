@@ -103,13 +103,13 @@ A module may call another module's exported functions. It may **never** run SQL 
 When an operation must be atomic across modules, the calling service opens the transaction and passes it to the other module's exported function, which takes a `postgres.DBTX` as a parameter:
 
 ```go
-// decision module, inside Accept: one transaction for the human decision,
+// decision module, inside Decide: one transaction for the human decision,
 // the record update and the idempotency row.
 err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-    ref, replayed, err := idempotency.Do(ctx, tx, scope, reqHash, s.clock.Now(), func() (string, error) {
-        // ... decision's own SQL on its own tables; returns the result reference ...
+    id, replayed, err := idempotency.DoID(ctx, tx, scope, reqHash, now, func() (uuid.UUID, error) {
+        // ... decision's own SQL on its own tables; returns the new decision's ID ...
     })
-    // ... use ref / replayed / err ...
+    // ... use id / replayed / err ...
 })
 ```
 
@@ -166,7 +166,7 @@ internal/decision/
 Every state-changing service method follows the same shape, so every adapter can treat them alike:
 
 ```go
-func (s *Service) Accept(ctx context.Context, actor tenancy.Actor, in AcceptInput) (AcceptResult, error)
+func (s *Service) Decide(ctx context.Context, actor tenancy.Actor, in DecideInput) (DecideResult, error)
 ```
 
 - **`ctx` first.** Cancellation and deadlines flow from the adapter.

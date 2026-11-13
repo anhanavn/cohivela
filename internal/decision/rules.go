@@ -293,3 +293,28 @@ func normalizePropose(op string, in ProposeInput) (ProposeInput, error) {
 	}
 	return in, idempotency.CheckKey(op, in.IdempotencyKey)
 }
+
+// checkDecide validates the shape of a decision without the database. Checks
+// run in field order, so the first broken field is reported.
+func checkDecide(op string, in DecideInput) error {
+	switch {
+	case !subjectKeyFormat.MatchString(in.SubjectKey):
+		return errs.InvalidField(op, "subject_key", "format")
+	case in.RevisionNo < 1:
+		return errs.InvalidField(op, "revision_no", "min_1")
+	case in.RevisionNo > math.MaxInt32: // the column is integer (§4.1)
+		return errs.InvalidField(op, "revision_no", "max_int32")
+	case in.ContentHash == [32]byte{}:
+		return errs.InvalidField(op, "content_hash", "required")
+	case in.Outcome != OutcomeAccept && in.Outcome != OutcomeReject:
+		return errs.InvalidField(op, "outcome", "accept_or_reject")
+	case in.Outcome == OutcomeReject && in.Reason == "":
+		return errs.InvalidField(op, "reason", "required_for_reject")
+	}
+	if in.Reason != "" {
+		if err := checkLong(op, "reason", in.Reason); err != nil {
+			return err
+		}
+	}
+	return idempotency.CheckKey(op, in.IdempotencyKey)
+}

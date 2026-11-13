@@ -14,12 +14,16 @@ import (
 
 // Constraint names from migration 00004 that a write can reach once the
 // service has validated its input (SQL-ERR-01). The checks mirror service
-// validation; human_decisions and the accepted pointer are written by Decide.
+// validation.
 const (
-	conRecordsSubjectKey = "decision_records_subject_key"
-	conRecordsOwnerKind  = "decision_records_owner_kind_fk"
-	conRecordsCreatedBy  = "decision_records_created_by_fk"
-	conRevisionsAuthor   = "decision_revisions_author_fk"
+	conRecordsSubjectKey  = "decision_records_subject_key"
+	conRecordsOwnerKind   = "decision_records_owner_kind_fk"
+	conRecordsCreatedBy   = "decision_records_created_by_fk"
+	conRevisionsAuthor    = "decision_revisions_author_fk"
+	conDecisionsRevision  = "human_decisions_revision"
+	conDecisionsOutcome   = "human_decisions_revision_outcome"
+	conDecisionsContent   = "human_decisions_revision_fk"
+	conDecisionsDeciderFK = "human_decisions_decider_kind_fk"
 )
 
 func mapWriteError(op string, err error) error {
@@ -35,6 +39,15 @@ func mapWriteError(op string, err error) error {
 		return errs.E(errs.Invalid, op, map[string]string{"field": "owner_id", "rule": "human_principal_in_workspace"}, err)
 	case conRecordsCreatedBy, conRevisionsAuthor:
 		return errs.E(errs.Invalid, op, map[string]string{"field": "actor", "rule": "principal_in_workspace"}, err)
+	case conDecisionsRevision, conDecisionsOutcome:
+		// A second decision with the same outcome violates both unique keys;
+		// PostgreSQL reports either. A decision is final; changing one's mind is a new revision.
+		return errs.E(errs.RevisionConflict, op, map[string]string{"rule": "already_decided"}, err)
+	case conDecisionsContent:
+		// The hash names content other than the revision's: the human reviewed something else.
+		return errs.E(errs.RevisionConflict, op, map[string]string{"field": "content_hash", "rule": "content_changed"}, err)
+	case conDecisionsDeciderFK:
+		return errs.E(errs.Invalid, op, map[string]string{"field": "actor", "rule": "human_principal_in_workspace"}, err)
 	}
 	return postgres.Classify(op, err)
 }
@@ -53,6 +66,43 @@ func advanceLatest(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID,
 		WHERE workspace_id = $1 AND subject_key = $2 AND latest_revision_no = $3
 		RETURNING id, latest_revision_no`, workspaceID, subjectKey, expected).Scan(&id, &latest)
 	return id, latest, err
+}
+
+// lockLatest is the conditional write of a decision (SQL-LOCK-01): it takes
+// the record's row lock only if revisionNo is still the latest and, for an
+// accept, points accepted_revision_no at it. The pointer's foreign key to the
+// accept decision is deferred to commit, because the decision is inserted
+// after this update. A reject rewrites the pointer unchanged, so that
+// concurrent deciders serialize on the same row lock. pgx.ErrNoRows means no
+// record for the subject or another latest revision.
+func lockLatest(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, subjectKey string, revisionNo int, accept bool) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `UPDATE decision_records
+		SET accepted_revision_no = CASE WHEN $4 THEN $3 ELSE accepted_revision_no END
+		WHERE workspace_id = $1 AND subject_key = $2 AND latest_revision_no = $3
+		RETURNING id`, workspaceID, subjectKey, revisionNo, accept).Scan(&id)
+	return id, err
+}
+
+func insertHumanDecision(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID, d HumanDecision) error {
+	_, err := tx.Exec(ctx, `INSERT INTO human_decisions (workspace_id, id, decision_id, revision_no, content_hash, outcome, reason, decided_by, decided_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, $9)`,
+		workspaceID, d.ID, decisionID, d.RevisionNo, d.ContentHash[:], d.Outcome, d.Reason, d.DecidedBy, d.DecidedAt)
+	return err
+}
+
+// decisionByID reads back a decision for a replayed Decide.
+func decisionByID(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.UUID) (DecideResult, error) {
+	var r DecideResult
+	var hash []byte
+	err := tx.QueryRow(ctx, `SELECT decision_id, id, revision_no, content_hash, outcome, coalesce(reason, ''), decided_by, decided_at
+		FROM human_decisions WHERE workspace_id = $1 AND id = $2`, workspaceID, id).
+		Scan(&r.DecisionID, &r.Decision.ID, &r.Decision.RevisionNo, &hash, &r.Decision.Outcome, &r.Decision.Reason, &r.Decision.DecidedBy, &r.Decision.DecidedAt)
+	if err != nil {
+		return DecideResult{}, err
+	}
+	r.Decision.ContentHash = [32]byte(hash) // 32 bytes by human_decisions_content_hash_check
+	return r, nil
 }
 
 func insertRevision(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID, r Revision) error {

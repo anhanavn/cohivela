@@ -65,30 +65,40 @@ sequenceDiagram
   participant Human
   participant Adapter
   participant Dec as decision.Service
+  participant Idem as platform/idempotency
   participant DB as PostgreSQL
 
-  Human->>Adapter: accept(subject, revision_no, content_hash, reason?)
+  Human->>Adapter: accept(subject, revision_no, content_hash, reason?, idempotency_key)
   Adapter->>Dec: Decide(ctx, actor, input)
-  Dec->>Dec: actor.kind == human? else forbidden
+  Dec->>Dec: validate shape, then actor.kind == human? else forbidden
   Dec->>DB: BEGIN
-  Dec->>DB: UPDATE decision_records<br/>SET accepted_revision_no = r (accept only)<br/>WHERE id AND latest_revision_no = r
-  alt 0 rows
-    Dec->>DB: re-read the record in the same transaction to classify
-    Dec-->>Adapter: not_found, or revision_conflict (latest is r')
-  else 1 row
-    Dec->>DB: INSERT human_decisions (revision_no = r, content_hash = h)
-    alt unique violation (already decided)
-      Dec-->>Adapter: revision_conflict
-    else FK violation (hash does not match revision r)
-      Dec-->>Adapter: revision_conflict (content changed)
+  Dec->>Idem: Do(scope = ws, actor, "decision.decide", key, request_hash)
+  alt key claimed before
+    Idem-->>Dec: original decision (same hash) or idempotency_conflict
+  else claim inserted (new key)
+    Dec->>DB: UPDATE decision_records<br/>SET accepted_revision_no = r (accept only)<br/>WHERE subject AND latest_revision_no = r
+    alt 0 rows
+      Dec->>DB: re-read the record in the same transaction to classify
+      Dec-->>Adapter: not_found (no record, or r is beyond the latest),<br/>or revision_conflict (latest is r')
+    else 1 row
+      Dec->>DB: INSERT human_decisions (revision_no = r, content_hash = h)
+      alt unique violation (already decided)
+        Dec-->>Adapter: revision_conflict
+      else FK violation (hash does not match revision r)
+        Dec-->>Adapter: revision_conflict (content changed)
+      end
+      Idem->>DB: UPDATE idempotency_keys SET result_ref = human decision id
     end
   end
-  Dec->>DB: COMMIT
+  Dec->>DB: COMMIT (the deferred accepted-pointer FK is checked here)
+  Dec-->>Adapter: {decision_id, human decision}
 ```
 
 - The human supplies the **content hash** of what they reviewed (the CLI shows it and passes it on). A mismatch means they reviewed something else, so nothing is recorded.
 - For `reject`, the `UPDATE` still runs (setting no new accepted revision, but touching the row) so that concurrent deciders serialize on the same row lock.
-- Two humans accepting the same revision: the first commits; the second's `INSERT` hits the unique key and gets `revision_conflict`. Exactly one decision exists.
+- Two humans deciding the same revision: the first commits; the second's `UPDATE` waits for the row lock, still matches (a decision does not change the latest revision), and its `INSERT` hits the unique key and gets `revision_conflict`. Exactly one decision exists.
+- A decision racing a newer proposal: if the proposal commits first, the decision's `UPDATE` matches no row and returns `revision_conflict` with the new latest revision; if the decision commits first, the proposal is stored on top of the decided revision.
+- A retry with the same idempotency key and request returns the original decision, even after newer revisions; the same key with a different request returns `idempotency_conflict`.
 
 ## 5.4 Record a dependency version, then scan
 
@@ -173,6 +183,7 @@ The snapshot guarantees that the brief never shows, for example, an accepted rev
 | Proposal based on a stale latest revision | `revision_conflict` with the current latest | None |
 | Decision on a revision that is no longer latest | `revision_conflict` | None |
 | Decision with a content hash that does not match | `revision_conflict` | None |
+| Decision on a revision that is already decided | `revision_conflict` | None |
 | Same idempotency key, same request | Original result | None (no second effect) |
 | Same idempotency key, different request | `idempotency_conflict` | None |
 | Validation against a version that is no longer latest | `revision_conflict` | None |

@@ -506,7 +506,7 @@ classDiagram
   Service ..> rules : uses
 ```
 
-`ProposeInput` carries `SubjectKey`, `ExpectedLatestRevision`, `OwnerID` (first proposal only; the adapter resolves the handle through `tenancy`), the revision content and `IdempotencyKey`. `DecideInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Outcome`, `Reason` and `IdempotencyKey`. `ProposeResult` carries `DecisionID`, `RevisionNo`, `ContentHash` and the `Reproposal` match, if any. `View` is the record with every revision, its derived `Status`, its human decision and its match; the adapter selects a revision for `--revision`.
+`ProposeInput` carries `SubjectKey`, `ExpectedLatestRevision`, `OwnerID` (first proposal only; the adapter resolves the handle through `tenancy`), the revision content and `IdempotencyKey`. `DecideInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Outcome`, `Reason` and `IdempotencyKey`. `ProposeResult` carries `DecisionID`, `RevisionNo`, `ContentHash` and the `Reproposal` match, if any. `DecideResult` carries `DecisionID` and the recorded `HumanDecision`. `View` is the record with every revision, its derived `Status`, its human decision and its match; the adapter selects a revision for `--revision`.
 
 ### `validity`
 
