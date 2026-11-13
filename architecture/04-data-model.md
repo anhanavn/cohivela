@@ -100,16 +100,17 @@ The foreign key is checked at commit, because the record row is updated (to take
 | Column | Notes |
 |---|---|
 | `workspace_id`, `decision_id`, `revision_no` | PK; FK `(workspace_id, decision_id)` → `decision_records` |
-| `title`, `context` | Length checks |
-| `chosen_option_key`, `chosen_summary`, `chosen_rationale` | Key format check |
+| `revision_no` | ≥ 1 |
+| `title`, `context` | Length checks (context 1–8,192 bytes) |
+| `chosen_option_key`, `chosen_summary`, `chosen_rationale` | Normalized key format (`option-key.v1`, ≤ 64), summary 1–500 characters, rationale 1–8,192 bytes |
 | `reconsiders` (bool), `what_changed` | `CHECK (reconsiders = (what_changed IS NOT NULL))` and non-empty when present |
 | `proposed_via` | `agent` \| `human` \| `import` |
 | `author_id`, `created_at` | FK to principals |
 | `content_hash` | 32 bytes; `UNIQUE (workspace_id, decision_id, revision_no, content_hash)` as the target for binding |
 
-**`decision_alternatives`** — immutable. PK `(workspace_id, decision_id, revision_no, ordinal)`; `option_key` (`UNIQUE` per revision), `summary`, `rejection_reason` (non-empty). FK to `decision_revisions`.
+**`decision_alternatives`** — immutable. PK `(workspace_id, decision_id, revision_no, ordinal)` with `ordinal` 1–20; `option_key` (`UNIQUE` per revision), `summary`, `rejection_reason` (non-empty). FK to `decision_revisions`. That the chosen key differs from every alternative is checked by the service.
 
-**`revision_references`** — immutable. PK `(workspace_id, decision_id, revision_no, ordinal)`; `label`, `url`. Stored as text, never fetched.
+**`revision_references`** — immutable. PK `(workspace_id, decision_id, revision_no, ordinal)` with `ordinal` 1–20; `label`, `url` (`^https?://`, no white space, ≤ 2,048 characters). Stored as text, never fetched.
 
 **`human_decisions`** — immutable.
 
@@ -124,7 +125,7 @@ The foreign key is checked at commit, because the record row is updated (to take
 
 `UNIQUE (workspace_id, decision_id, revision_no)`: at most one decision per revision. Combined with the conditional update on `decision_records`, two concurrent deciders produce exactly one row. `UNIQUE (workspace_id, decision_id, revision_no, outcome)` is the target of the accepted-pointer binding above.
 
-**`reproposal_matches`** — immutable, at most one per revision. PK `(workspace_id, decision_id, revision_no)`; `option_key`, `acknowledged` (bool), `matched_revision_no`, `matched_source` (`alternative` \| `rejected_revision`). It stores a *reference* to the earlier rejection, not a copy of its reason, so later permission rules apply to the reason at its source.
+**`reproposal_matches`** — immutable, at most one per revision. PK `(workspace_id, decision_id, revision_no)`; `option_key`, `acknowledged` (bool), `matched_revision_no` (an earlier revision of the same record, by foreign key), `matched_source` (`alternative` \| `rejected_revision`). It stores a *reference* to the earlier rejection, not a copy of its reason, so later permission rules apply to the reason at its source.
 
 ## 4.5 `validity` module
 

@@ -47,12 +47,12 @@ A **revision** is one proposed answer. Revisions are numbered 1, 2, 3… per rec
 | Field | Rule |
 |---|---|
 | Title | 1–200 characters |
-| Context | The question and constraints, up to 8 KB of text |
+| Context | The question and constraints, 1 byte to 8 KB of text |
 | Chosen option | `option_key`, summary and rationale |
 | Alternatives | Zero or more `option_key`, summary and **rejection reason** (required, non-empty) |
 | Reconsiders | Optional: a declaration that the chosen option was rejected before and is deliberately brought back, with **what changed** (required when present) |
-| References | Optional labeled links supplied by the author. They are stored as text and **never fetched**; a link is not evidence that its content supports the decision |
-| Proposed via | `agent`, `human` or `import` (M2) |
+| References | Optional labeled links supplied by the author: absolute `http` or `https` URLs only, so no client is ever handed a `javascript:` or `data:` link. They are stored as text and **never fetched**; a link is not evidence that its content supports the decision |
+| Proposed via | From the author's kind: `human`, `agent`, or `import` for a service (M2 import) |
 | Author, created at | The actor and the server clock |
 | Content hash | SHA-256 over the canonical content fields above ([cross-cutting](07-cross-cutting.md#75-content-hashing)) |
 

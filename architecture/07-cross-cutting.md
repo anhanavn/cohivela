@@ -103,10 +103,12 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Principal handle | 1–64 characters of `a-z 0-9 . _ -`, starting with a letter or digit |
 | Subject key | 128 characters |
 | Option key | 64 characters |
+| Option summary (chosen or alternative) | 1–500 characters |
+| Reference label | 1–200 characters |
 | Title | 200 characters |
 | Context, rationale, reason, what changed, task objective | 8,192 bytes each (UTF-8) |
 | Alternatives per revision | 20 |
-| References per revision | 20; URL 2,048 characters |
+| References per revision | 20; URL 2,048 characters, absolute `http`/`https` only |
 | Idempotency key | 1–128 printable ASCII characters (space to `~`) |
 | Search results (M2) | 20 |
 
