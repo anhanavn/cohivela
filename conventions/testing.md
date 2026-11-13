@@ -23,7 +23,7 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |
 | `tenancy` and `task` services, with their tables | Exist |
 | `decision` service (`Propose`, `Decide`, `Show`) with its tables | Exists |
-| `validity` service (`Declare`, `RecordVersion`, `Validate`) with its tables | Exists; derived validity, the scan and revalidation items are planned |
+| `validity` service (`Declare`, `RecordVersion`, `Validate`, `Scan`, `ListItems`; `Assess`, `OpenItems`) with its tables | Exists |
 | Domain module `brief` | Planned |
 | CLI commands other than `doctor` and `migrate`; `--json` output | Planned |
 | `internal/archtest` | Planned |

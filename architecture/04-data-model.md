@@ -64,7 +64,7 @@ FOREIGN KEY (workspace_id, decided_by, decider_kind)
   REFERENCES principals (workspace_id, id, kind)
 ```
 
-The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id` and `decision_records.owner_id`.
+The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id`, `decision_records.owner_id` and `revalidation_items.owner_id`.
 
 A principal's kind never changes after creation, so the constraint cannot be bypassed by changing the principal later. This is enforced by the service and by grants: the application role has **column-level** `UPDATE (display_name, disabled_at)` on `principals` and no table-level `UPDATE`. (Revoking `UPDATE (kind)` alone would have no effect while a table-level grant exists.)
 
@@ -146,17 +146,19 @@ Recording a version runs one upsert, `INSERT INTO dependencies … latest_seq = 
 | Column | Notes |
 |---|---|
 | `workspace_id`, `id` | PK `(id)`, `UNIQUE (workspace_id, id)` (the target of `revalidation_item_transitions`) |
-| `decision_id`, `dependency_key` | — |
-| `accepted_revision_no` | The accepted revision the item was computed for (closing rule 1) |
+| `decision_id`, `dependency_key` | FK `(workspace_id, decision_id, dependency_key)` → `decision_dependencies`: an item is always about a declared dependency |
+| `accepted_revision_no` | The accepted revision the item was computed for (closing rule 1); FK to `decision_revisions` |
 | `fingerprint` | 32 bytes. Partial unique index `UNIQUE (workspace_id, decision_id, fingerprint) WHERE state = 'open'` — deduplicates open items only, so a change that returns after its item closed opens a new one |
-| `validated_seq` (nullable), `latest_seq` (nullable) | What was compared; NULL means "not checked" or "no version" |
-| `owner_id` | Routed to the record owner at creation |
+| `validated_seq` (nullable), `latest_seq` (nullable) | What was compared; NULL means "not checked" or "no version". Each is a FK to `dependency_versions` when set |
+| `owner_id`, `owner_kind` | Routed to the record owner at creation; humans only, structural (§4.3) |
 | `state` | `open` \| `resolved` \| `obsolete` |
-| `opened_at`, `closed_at`, `close_rule` | `close_rule` ∈ `new_accepted_revision`, `validated`, `fingerprint_gone` |
+| `opened_at`, `closed_at`, `close_rule` | `close_rule` ∈ `new_accepted_revision`, `validated`, `fingerprint_gone`. Checks: an open item has neither `closed_at` nor `close_rule`, a closed one has both; `resolved` only by `validated`, `obsolete` only by the other two rules |
 
-Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan runs at `REPEATABLE READ`, so if another scan closed the item concurrently, PostgreSQL raises a serialization failure (`40001`) rather than returning zero rows, and the record is retried from a fresh snapshot.
+An index on `validation_observations (workspace_id, decision_id, revision_no, validated_at DESC, id DESC)` serves the "latest validation" read of the scan and the brief.
 
-**`revalidation_item_transitions`** — immutable log. PK `(workspace_id, item_id, to_state)`; `from_state`, `close_rule`, `actor_id`, `at`. An item has at most two rows: opened and closed.
+The scan reads a record's open items `FOR UPDATE`, and closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan runs at `REPEATABLE READ`, so if another scan closed an item after this scan's snapshot began, PostgreSQL raises a serialization failure (`40001`) rather than returning zero rows, and the record is retried from a fresh snapshot. The lock on read matters: without it, a scan whose snapshot predates a validation and the close of the item it answered would see the item open, find the open-item index free, and open a second item for a change already resolved.
+
+**`revalidation_item_transitions`** — immutable log. PK `(workspace_id, item_id, to_state)`; `from_state`, `close_rule`, `actor_id`, `at`. An item has at most two rows: opened (`from_state` and `close_rule` NULL) and closed (from `open`, with the rule that matches the target state, checked).
 
 ## 4.6 `task` module
 

@@ -569,8 +569,19 @@ classDiagram
   class Assessment {
     +State State
     +LastValidation *Validation
-    +Latest List~Version~
+    +Latest List~LatestVersion~
     +Fingerprints List~Fingerprint~
+  }
+  class LatestVersion {
+    +DependencyKey string
+    +Seq int
+    +ContentHash bytes32
+  }
+  class Fingerprint {
+    +DependencyKey string
+    +ValidatedSeq *int
+    +LatestSeq *int
+    +Hash bytes32
   }
   class Item {
     +ID uuid
@@ -585,16 +596,16 @@ classDiagram
   }
   class rules {
     <<pure functions>>
-    +Derive(acceptedRev, declared, latestValidation, latestVersions) Assessment
-    +Fingerprint(key, validatedHash, latestHash) bytes32
-    +CloseRule(item, assessment, validationsSince) string
+    +Derive(accepted, latestVersions, lastValidation) Assessment
+    +FingerprintOf(key, validatedHash, latestHash) bytes32
+    +CloseRuleFor(item, accepted, lastValidation, currentFingerprints) CloseRule
   }
   class Service {
     +Declare(ctx, actor, DeclareInput) Declaration
     +RecordVersion(ctx, actor, RecordInput) Version
     +Validate(ctx, actor, ValidateInput) Validation
     +Scan(ctx, actor) ScanResult
-    +ListItems(ctx, actor, filter) List~Item~
+    +ListItems(ctx, actor, ItemFilter) List~Item~
   }
   class read {
     <<exported, takes DBTX>>
@@ -610,7 +621,7 @@ classDiagram
   Service ..> rules : uses
 ```
 
-`DeclareInput` carries `SubjectKey`, `DependencyKey` and `IdempotencyKey`. `RecordInput` carries `DependencyKey`, `Label`, `ContentHash`, an optional `ObservedAt` (default: the clock), `Source` (default `manual`) and `IdempotencyKey`. `ValidateInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Result`, `Rationale`, the `Checked` sequence per dependency key and `IdempotencyKey`. `decision` exports `RecordBySubject`, `RecordForShare` and `ValidSubjectKey` (dependency keys share the subject-key format) for them, so `validity` never reads `decision`'s tables.
+`DeclareInput` carries `SubjectKey`, `DependencyKey` and `IdempotencyKey`. `RecordInput` carries `DependencyKey`, `Label`, `ContentHash`, an optional `ObservedAt` (default: the clock), `Source` (default `manual`) and `IdempotencyKey`. `ValidateInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Result`, `Rationale`, the `Checked` sequence per dependency key and `IdempotencyKey`. `ScanResult` counts the records scanned and the items created, resolved and made obsolete; `ItemFilter` selects a state or all. `decision` exports `AcceptedRevisions`, `RecordBySubject`, `RecordForShare` and `ValidSubjectKey` (dependency keys share the subject-key format) for them, so `validity` never reads `decision`'s tables.
 
 ### `brief`
 
@@ -697,7 +708,7 @@ sequenceDiagram
 | `dependency declare` | READ COMMITTED | — | `dependencies` (upsert), `decision_dependencies` | yes |
 | `dependency record` | READ COMMITTED | row: `dependencies` | `dependencies`, `dependency_versions` | yes |
 | `validation record` | READ COMMITTED | `FOR SHARE`: `decision_records`, `dependencies` | `validation_observations`, `validation_checks` | yes |
-| `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | rows: open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
+| `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | `FOR SHARE`: `decision_records` row; `FOR UPDATE`: the record's open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
 | `brief`, `show`, `list` | REPEATABLE READ, READ ONLY | — | — | no |
 | `migrate up` | One transaction per migration (goose) | session advisory lock (goose's fixed ID) for the whole run | the migrated tables, `goose_db_version` | no (applied versions are skipped) |
 

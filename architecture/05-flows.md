@@ -122,6 +122,7 @@ sequenceDiagram
     Val->>DB: BEGIN REPEATABLE READ (this record only)
     Val->>Dec: RecordForShare(tx) — re-read the accepted revision in this snapshot
     Val->>DB: declared dependencies, latest validation + checks, latest versions
+    Val->>DB: open items of the record FOR UPDATE
     Val->>Val: Assess() — pure derivation of validity and fingerprints
     Val->>DB: close open items by the ordered rules → obsolete / resolved (+ transition rows)
     Val->>DB: INSERT revalidation_items … ON CONFLICT DO NOTHING (open-item index)
@@ -134,6 +135,7 @@ sequenceDiagram
 - Each record is processed in its own short `REPEATABLE READ` transaction: all its reads see one snapshot, so an item is never closed on a mix of old and new state. A serialization failure retries that record only.
 - Items are closed before new ones are inserted, so a fingerprint that returns after its item was closed in the same run opens a fresh item.
 - Closing rules and their order are defined in the [domain model](03-domain-model.md#34-validity-and-revalidation).
+- If the scan stops with an error, the records it already committed keep their changes; running it again completes the rest.
 
 ## 5.5 Validate a decision (human)
 
