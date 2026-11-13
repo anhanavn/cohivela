@@ -21,6 +21,7 @@ const (
 	conRecordsCreatedBy   = "decision_records_created_by_fk"
 	conRevisionsAuthor    = "decision_revisions_author_fk"
 	conDecisionsRevision  = "human_decisions_revision"
+	conDecisionsOutcome   = "human_decisions_revision_outcome"
 	conDecisionsContent   = "human_decisions_revision_fk"
 	conDecisionsDeciderFK = "human_decisions_decider_kind_fk"
 )
@@ -38,8 +39,9 @@ func mapWriteError(op string, err error) error {
 		return errs.E(errs.Invalid, op, map[string]string{"field": "owner_id", "rule": "human_principal_in_workspace"}, err)
 	case conRecordsCreatedBy, conRevisionsAuthor:
 		return errs.E(errs.Invalid, op, map[string]string{"field": "actor", "rule": "principal_in_workspace"}, err)
-	case conDecisionsRevision:
-		// A decision is final; changing one's mind is a new revision.
+	case conDecisionsRevision, conDecisionsOutcome:
+		// A second decision with the same outcome violates both unique keys;
+		// PostgreSQL reports either. A decision is final; changing one's mind is a new revision.
 		return errs.E(errs.RevisionConflict, op, map[string]string{"rule": "already_decided"}, err)
 	case conDecisionsContent:
 		// The hash names content other than the revision's: the human reviewed something else.

@@ -58,6 +58,14 @@ func (f fixture) decisionRows(t testing.TB, ws uuid.UUID) string {
 	return fmt.Sprintf("decisions=%d claims=%d pointers=%s", decisions, claims, pointers)
 }
 
+// acceptedNo returns the record's accepted revision, -1 for none.
+func acceptedNo(v decision.View) int {
+	if v.Record.AcceptedRevisionNo == nil {
+		return -1
+	}
+	return *v.Record.AcceptedRevisionNo
+}
+
 func statuses(v decision.View) []decision.Status {
 	out := make([]decision.Status, len(v.Revisions))
 	for i, r := range v.Revisions {
@@ -84,7 +92,7 @@ func TestIntegrationDecideAcceptsAndRejectsTheLatestRevision(t *testing.T) {
 		t.Fatalf("accept = %+v, want an accept of revision 1 with its hash, by the human, without a reason", accepted)
 	}
 	v := f.show(t, subject)
-	if v.Record.AcceptedRevisionNo == nil || *v.Record.AcceptedRevisionNo != 1 || v.Revisions[0].Status != decision.StatusAccepted ||
+	if acceptedNo(v) != 1 || v.Revisions[0].Status != decision.StatusAccepted ||
 		v.Revisions[0].Decision == nil || !sameDecision(*v.Revisions[0].Decision, d) {
 		t.Fatalf("after accept: record %+v, revision 1 %+v, want revision 1 accepted with the returned decision", v.Record, v.Revisions[0])
 	}
@@ -94,14 +102,14 @@ func TestIntegrationDecideAcceptsAndRejectsTheLatestRevision(t *testing.T) {
 	if rejected.Decision.Outcome != decision.OutcomeReject || rejected.Decision.Reason != "Rejected "+canary {
 		t.Errorf("reject = %+v, want a reject with its reason", rejected.Decision)
 	}
-	if v := f.show(t, subject); *v.Record.AcceptedRevisionNo != 1 || fmt.Sprint(statuses(v)) != "[accepted rejected]" {
-		t.Errorf("after reject: accepted %d, statuses %v, want 1, [accepted rejected]", *v.Record.AcceptedRevisionNo, statuses(v))
+	if v := f.show(t, subject); acceptedNo(v) != 1 || fmt.Sprint(statuses(v)) != "[accepted rejected]" {
+		t.Errorf("after reject: accepted %d, statuses %v, want 1, [accepted rejected]", acceptedNo(v), statuses(v))
 	}
 
 	r3 := f.propose(t, f.agent, f.next(subject, 2))
 	f.decide(t, f.human, decide(subject, 3, r3.ContentHash, decision.OutcomeAccept))
-	if v := f.show(t, subject); *v.Record.AcceptedRevisionNo != 3 || fmt.Sprint(statuses(v)) != "[superseded rejected accepted]" {
-		t.Errorf("after second accept: accepted %d, statuses %v, want 3, [superseded rejected accepted]", *v.Record.AcceptedRevisionNo, statuses(v))
+	if v := f.show(t, subject); acceptedNo(v) != 3 || fmt.Sprint(statuses(v)) != "[superseded rejected accepted]" {
+		t.Errorf("after second accept: accepted %d, statuses %v, want 3, [superseded rejected accepted]", acceptedNo(v), statuses(v))
 	}
 }
 
@@ -227,28 +235,39 @@ func TestIntegrationConcurrentDecisionsHaveOneWinner(t *testing.T) {
 				errA = errB
 			}
 			requireKind(t, errA, errs.RevisionConflict, "rule=already_decided")
+			var n int
+			if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM human_decisions
+				WHERE workspace_id = $1 AND decision_id = $2`, f.human.WorkspaceID, r1.DecisionID).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("human decisions on the record = (%d, %v), want 1", n, err)
+			}
 			v := f.show(t, subject)
 			got := v.Revisions[0].Decision
 			if got == nil || !sameDecision(*got, won.Decision) {
 				t.Fatalf("stored decision = %+v, want the winner's %+v", got, won.Decision)
 			}
-			accepted := v.Record.AcceptedRevisionNo != nil && *v.Record.AcceptedRevisionNo == 1
-			if accepted != (won.Decision.Outcome == decision.OutcomeAccept) {
-				t.Errorf("accepted pointer set = %t, want %t for a winning %s", accepted, !accepted, won.Decision.Outcome)
+			if want := map[decision.Outcome]int{decision.OutcomeAccept: 1, decision.OutcomeReject: -1}[won.Decision.Outcome]; acceptedNo(v) != want {
+				t.Errorf("accepted revision = %d, want %d for a winning %s", acceptedNo(v), want, won.Decision.Outcome)
 			}
 		})
 	}
 
-	t.Run("decision and a newer proposal", func(t *testing.T) {
+	// A reject of revision 1 (chosen redis) races a proposal that chooses redis
+	// again. Serial orders differ visibly: decision first, the proposal is
+	// flagged against it; proposal first, the decision is refused. A decision
+	// that slipped past the proposal's lock would leave revision 2 unflagged
+	// beside a rejection of revision 1, which no serial order produces.
+	t.Run("reject and a newer proposal of the same option", func(t *testing.T) {
 		subject := f.subject()
 		r1 := f.propose(t, f.agent, f.first(subject))
+		var r2 decision.ProposeResult
 		errDecide, errPropose := postgrestest.Race(
 			func() error {
-				_, err := f.decisions.Decide(postgrestest.Context(t), f.human, decide(subject, 1, r1.ContentHash, decision.OutcomeAccept))
+				_, err := f.decisions.Decide(postgrestest.Context(t), f.human, decide(subject, 1, r1.ContentHash, decision.OutcomeReject))
 				return err
 			},
 			func() error {
-				_, err := f.decisions.Propose(postgrestest.Context(t), f.agent, f.next(subject, 1))
+				var err error
+				r2, err = f.decisions.Propose(postgrestest.Context(t), f.agent, f.next(subject, 1))
 				return err
 			})
 		if errPropose != nil {
@@ -256,15 +275,18 @@ func TestIntegrationConcurrentDecisionsHaveOneWinner(t *testing.T) {
 		}
 		v := f.show(t, subject)
 		if errDecide == nil {
-			// The decision came first: revision 1 is accepted, revision 2 proposed on top.
-			if fmt.Sprint(statuses(v)) != "[accepted proposed]" {
-				t.Errorf("statuses = %v, want [accepted proposed]", statuses(v))
+			m := r2.Reproposal
+			if m == nil || m.OptionKey != "redis" || m.Acknowledged || m.MatchedRevisionNo != 1 || m.MatchedSource != decision.MatchedSourceRejectedRevision {
+				t.Errorf("decision first: revision 2 match = %+v, want redis flagged against revision 1's rejection", m)
+			}
+			if fmt.Sprint(statuses(v)) != "[rejected proposed]" {
+				t.Errorf("decision first: statuses = %v, want [rejected proposed]", statuses(v))
 			}
 			return
 		}
 		requireKind(t, errDecide, errs.RevisionConflict, "latest_revision=2")
-		if fmt.Sprint(statuses(v)) != "[bypassed proposed]" || v.Record.AcceptedRevisionNo != nil {
-			t.Errorf("statuses = %v, accepted %v, want [bypassed proposed] and none", statuses(v), v.Record.AcceptedRevisionNo)
+		if r2.Reproposal != nil || fmt.Sprint(statuses(v)) != "[bypassed proposed]" || acceptedNo(v) != -1 {
+			t.Errorf("proposal first: match %+v, statuses %v, accepted %d, want none, [bypassed proposed], -1", r2.Reproposal, statuses(v), acceptedNo(v))
 		}
 	})
 }
@@ -298,6 +320,22 @@ func TestIntegrationDecideIsIdempotent(t *testing.T) {
 	requireKind(t, err, errs.IdempotencyConflict, "operation=decision.decide")
 	if after := f.decisionRows(t, f.human.WorkspaceID); after != before {
 		t.Errorf("rows = %s, want %s", after, before)
+	}
+
+	// The key is scoped to the principal and the operation: another human, or
+	// the same human proposing, with this key is a separate claim.
+	second := f.env.Principal(t, f.human, tenancy.KindHuman)
+	other := f.subject()
+	o1 := f.propose(t, f.agent, f.first(other))
+	theirs := decide(other, 1, o1.ContentHash, decision.OutcomeReject)
+	theirs.IdempotencyKey = in.IdempotencyKey
+	if res, err := f.decisions.Decide(postgrestest.Context(t), second, theirs); err != nil || res.Decision.DecidedBy != second.PrincipalID || res.DecisionID != o1.DecisionID {
+		t.Errorf("same key by another human = (%+v, %v), want that human's own decision", res, err)
+	}
+	proposal := f.next(other, 1)
+	proposal.IdempotencyKey = in.IdempotencyKey
+	if res, err := f.decisions.Propose(postgrestest.Context(t), f.human, proposal); err != nil || res.RevisionNo != 2 {
+		t.Errorf("same key for a proposal = (%+v, %v), want revision 2", res, err)
 	}
 
 	// A replay still returns the original result after newer history.

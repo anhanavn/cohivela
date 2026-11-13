@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Human decisions: a human accepts or rejects the latest revision of a record, bound to its exact content hash, with a reason required for a reject; one decision per revision, concurrent deciders get `revision_conflict`, agents and services get `forbidden`, and the decision takes an idempotency key.
+- Human decisions: a human accepts or rejects the latest revision of a record, bound to its exact content hash, with a reason required for a reject; one decision per revision, concurrent deciders get `revision_conflict`, agent and service principals get `forbidden`, and the decision takes an idempotency key.
 - Decision records: proposing immutable revisions with a chosen option, rejected alternatives and http(s) references, normalized option keys, the revision content hash, re-proposal matching, linear history with an expected latest revision, and showing a record with derived revision statuses.
 - Tenancy and task services: workspaces with their first human, principals, actor resolution (a disabled principal cannot act), task create, get, transition with an expected revision, and task subjects; the transaction helpers with retry of serialization failures and deadlocks.
 - Idempotency keys for adding a principal, creating a task and adding a task subject: a retry with the same key and request returns the original result, and a reused key with a different request returns `idempotency_conflict`.
