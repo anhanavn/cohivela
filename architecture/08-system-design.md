@@ -569,8 +569,19 @@ classDiagram
   class Assessment {
     +State State
     +LastValidation *Validation
-    +Latest List~Version~
+    +Latest List~LatestVersion~
     +Fingerprints List~Fingerprint~
+  }
+  class LatestVersion {
+    +DependencyKey string
+    +Seq int
+    +ContentHash bytes32
+  }
+  class Fingerprint {
+    +DependencyKey string
+    +ValidatedSeq *int
+    +LatestSeq *int
+    +Hash bytes32
   }
   class Item {
     +ID uuid
@@ -697,7 +708,7 @@ sequenceDiagram
 | `dependency declare` | READ COMMITTED | — | `dependencies` (upsert), `decision_dependencies` | yes |
 | `dependency record` | READ COMMITTED | row: `dependencies` | `dependencies`, `dependency_versions` | yes |
 | `validation record` | READ COMMITTED | `FOR SHARE`: `decision_records`, `dependencies` | `validation_observations`, `validation_checks` | yes |
-| `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | rows: open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
+| `revalidation scan` | READ ONLY snapshot to list records, then REPEATABLE READ per record (retried on `40001`) | `FOR SHARE`: `decision_records` row; `FOR UPDATE`: the record's open `revalidation_items` | `revalidation_items`, `revalidation_item_transitions` | no (naturally idempotent) |
 | `brief`, `show`, `list` | REPEATABLE READ, READ ONLY | — | — | no |
 | `migrate up` | One transaction per migration (goose) | session advisory lock (goose's fixed ID) for the whole run | the migrated tables, `goose_db_version` | no (applied versions are skipped) |
 

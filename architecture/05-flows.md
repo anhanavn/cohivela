@@ -122,6 +122,7 @@ sequenceDiagram
     Val->>DB: BEGIN REPEATABLE READ (this record only)
     Val->>Dec: RecordForShare(tx) — re-read the accepted revision in this snapshot
     Val->>DB: declared dependencies, latest validation + checks, latest versions
+    Val->>DB: open items of the record FOR UPDATE
     Val->>Val: Assess() — pure derivation of validity and fingerprints
     Val->>DB: close open items by the ordered rules → obsolete / resolved (+ transition rows)
     Val->>DB: INSERT revalidation_items … ON CONFLICT DO NOTHING (open-item index)

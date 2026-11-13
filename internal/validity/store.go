@@ -244,6 +244,20 @@ func openItems(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uu
 	return scanItems(rows)
 }
 
+// lockOpenItems is openItems for the scan: it locks the open items FOR
+// UPDATE in ID order (SQL-LOCK-05). At REPEATABLE READ, an item another scan
+// closed after this snapshot began raises 40001 here, so the record is
+// retried from a fresh snapshot instead of opening a second item for a
+// fingerprint that was just resolved (§8.9).
+func lockOpenItems(ctx context.Context, tx postgres.DBTX, workspaceID, decisionID uuid.UUID) ([]Item, error) {
+	rows, err := tx.Query(ctx, `SELECT `+itemColumns+` FROM revalidation_items
+		WHERE workspace_id = $1 AND decision_id = $2 AND state = 'open' ORDER BY id FOR UPDATE`, workspaceID, decisionID)
+	if err != nil {
+		return nil, err
+	}
+	return scanItems(rows)
+}
+
 func listItems(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, state ItemState) ([]Item, error) {
 	rows, err := tx.Query(ctx, `SELECT `+itemColumns+` FROM revalidation_items
 		WHERE workspace_id = $1 AND ($2 = '' OR state = $2) ORDER BY opened_at, id`, workspaceID, string(state))

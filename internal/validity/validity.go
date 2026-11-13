@@ -122,9 +122,9 @@ type ItemState string
 
 // The states of a revalidation item.
 const (
-	ItemOpen     ItemState = "open"
-	ItemResolved ItemState = "resolved"
-	ItemObsolete ItemState = "obsolete"
+	ItemStateOpen     ItemState = "open"
+	ItemStateResolved ItemState = "resolved"
+	ItemStateObsolete ItemState = "obsolete"
 )
 
 // CloseRule names the ordered rule that closed an item.
@@ -132,9 +132,9 @@ type CloseRule string
 
 // The closing rules of §3.4, in the order they are applied.
 const (
-	RuleNewAcceptedRevision CloseRule = "new_accepted_revision" // 1 → obsolete
-	RuleValidated           CloseRule = "validated"             // 2 → resolved
-	RuleFingerprintGone     CloseRule = "fingerprint_gone"      // 3 → obsolete
+	CloseRuleNewAcceptedRevision CloseRule = "new_accepted_revision" // 1 → obsolete
+	CloseRuleValidated           CloseRule = "validated"             // 2 → resolved
+	CloseRuleFingerprintGone     CloseRule = "fingerprint_gone"      // 3 → obsolete
 )
 
 // Item routes one change to the record's owner.

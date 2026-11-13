@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -62,7 +61,7 @@ func (f fixture) seed(t testing.TB) seeded {
 	if _, err := f.validity.Scan(pt.Context(t), f.human); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
-	items, err := f.validity.ListItems(pt.Context(t), f.human, validity.ItemFilter{State: validity.ItemOpen})
+	items, err := f.validity.ListItems(pt.Context(t), f.human, validity.ItemFilter{State: validity.ItemStateOpen})
 	if err != nil || len(items) != 1 {
 		t.Fatalf("open items = (%d, %v), want 1", len(items), err)
 	}
@@ -115,8 +114,8 @@ func (f fixture) transRow(s seeded) row {
 		"actor_id": s.human, "at": f.env.Clock.Now()}
 }
 
-func closed(state, rule string) func(seeded, row) {
-	return func(_ seeded, r row) { r["state"], r["close_rule"], r["closed_at"] = state, rule, time.Now().UTC() }
+func (f fixture) closed(state, rule string) func(seeded, row) {
+	return func(_ seeded, r row) { r["state"], r["close_rule"], r["closed_at"] = state, rule, f.env.Clock.Now() }
 }
 
 func (f fixture) newID() string { return f.env.IDs.New().String() }
@@ -201,9 +200,9 @@ func validityViolations(f fixture) []pt.Violation {
 		{Name: "duplicate id", Constraint: "revalidation_items_pkey", Code: uv, Setup: item(func(s seeded, r row) { r["id"] = s.item })},
 		{Name: "31-byte fingerprint", Constraint: "revalidation_items_fingerprint_check", Code: ck, Setup: item(set("fingerprint", make([]byte, 31)))},
 		{Name: "agent owner kind", Constraint: "revalidation_items_owner_kind_check", Code: ck, Setup: item(set("owner_kind", "agent"))},
-		{Name: "unknown state", Constraint: "revalidation_items_state_check", Code: ck, Setup: item(closed("snoozed", "validated"))},
-		{Name: "open item with a close time", Constraint: "revalidation_items_closed_check", Code: ck, Setup: item(set("closed_at", time.Now().UTC()))},
-		{Name: "resolved by a vanished fingerprint", Constraint: "revalidation_items_close_rule_check", Code: ck, Setup: item(closed("resolved", "fingerprint_gone"))},
+		{Name: "unknown state", Constraint: "revalidation_items_state_check", Code: ck, Setup: item(f.closed("snoozed", "validated"))},
+		{Name: "open item with a close time", Constraint: "revalidation_items_closed_check", Code: ck, Setup: item(set("closed_at", f.env.Clock.Now()))},
+		{Name: "resolved by a vanished fingerprint", Constraint: "revalidation_items_close_rule_check", Code: ck, Setup: item(f.closed("resolved", "fingerprint_gone"))},
 		{Name: "undeclared dependency", Constraint: "revalidation_items_declaration_fk", Code: fk,
 			Setup: item(func(s seeded, r row) {
 				r["dependency_key"], r["validated_seq"], r["latest_seq"] = s.undeclared, nil, nil
@@ -236,11 +235,11 @@ func TestIntegrationValidityConstraintsAcceptBoundaryValues(t *testing.T) {
 		{Name: "dependency key of 128 characters", Setup: insert(f, "dependencies", depCols, f.depRow, set("dependency_key", strings.Repeat("k", 128)))},
 		{Name: "rationale of 8192 bytes", Setup: insert(f, "validation_observations", obsCols, f.obsRow, set("rationale", strings.Repeat("é", 4096)))},
 		{Name: "fixture source", Setup: insert(f, "dependency_versions", verCols, f.verRow, set("source", "fixture"))},
-		{Name: "resolved item", Setup: insert(f, "revalidation_items", itemCols, f.itemRow, closed("resolved", "validated"))},
-		{Name: "obsolete item after a new acceptance", Setup: insert(f, "revalidation_items", itemCols, f.itemRow, closed("obsolete", "new_accepted_revision"))},
+		{Name: "resolved item", Setup: insert(f, "revalidation_items", itemCols, f.itemRow, f.closed("resolved", "validated"))},
+		{Name: "obsolete item after a new acceptance", Setup: insert(f, "revalidation_items", itemCols, f.itemRow, f.closed("obsolete", "new_accepted_revision"))},
 		{Name: "item without a version", Setup: insert(f, "revalidation_items", itemCols, f.itemRow, func(_ seeded, r row) { r["validated_seq"], r["latest_seq"] = nil, nil })},
 		{Name: "a second item for a fingerprint once the first closed", Setup: insert(f, "revalidation_items", itemCols, f.itemRow,
-			func(s seeded, r row) { r["fingerprint"] = s.itemFP; closed("obsolete", "fingerprint_gone")(s, r) })},
+			func(s seeded, r row) { r["fingerprint"] = s.itemFP; f.closed("obsolete", "fingerprint_gone")(s, r) })},
 	})
 	// The open-item index is a unique index, not a constraint: it deduplicates open items only (§4.5).
 	pt.RunViolations(t, f.env.Pool, []pt.Violation{{Name: "second open item for a fingerprint", Constraint: "revalidation_items_open_fingerprint",

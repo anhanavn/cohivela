@@ -64,7 +64,7 @@ FOREIGN KEY (workspace_id, decided_by, decider_kind)
   REFERENCES principals (workspace_id, id, kind)
 ```
 
-The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id` and `decision_records.owner_id`.
+The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id`, `decision_records.owner_id` and `revalidation_items.owner_id`.
 
 A principal's kind never changes after creation, so the constraint cannot be bypassed by changing the principal later. This is enforced by the service and by grants: the application role has **column-level** `UPDATE (display_name, disabled_at)` on `principals` and no table-level `UPDATE`. (Revoking `UPDATE (kind)` alone would have no effect while a table-level grant exists.)
 
@@ -156,7 +156,7 @@ Recording a version runs one upsert, `INSERT INTO dependencies … latest_seq = 
 
 An index on `validation_observations (workspace_id, decision_id, revision_no, validated_at DESC, id DESC)` serves the "latest validation" read of the scan and the brief.
 
-Closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan runs at `REPEATABLE READ`, so if another scan closed the item concurrently, PostgreSQL raises a serialization failure (`40001`) rather than returning zero rows, and the record is retried from a fresh snapshot.
+The scan reads a record's open items `FOR UPDATE`, and closing is a conditional `UPDATE … WHERE id = $1 AND state = 'open'`. The scan runs at `REPEATABLE READ`, so if another scan closed an item after this scan's snapshot began, PostgreSQL raises a serialization failure (`40001`) rather than returning zero rows, and the record is retried from a fresh snapshot. The lock on read matters: without it, a scan whose snapshot predates a validation and the close of the item it answered would see the item open, find the open-item index free, and open a second item for a change already resolved.
 
 **`revalidation_item_transitions`** — immutable log. PK `(workspace_id, item_id, to_state)`; `from_state`, `close_rule`, `actor_id`, `at`. An item has at most two rows: opened (`from_state` and `close_rule` NULL) and closed (from `open`, with the rule that matches the target state, checked).
 
