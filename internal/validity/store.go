@@ -22,7 +22,6 @@ const (
 	conObservationsRevision  = "validation_observations_revision_fk"
 	conObservationsAccepted  = "validation_observations_accepted_fk"
 	conObservationsValidator = "validation_observations_validator_kind_fk"
-	conDependenciesWorkspace = "dependencies_workspace_fk"
 	ruleHumanPrincipal       = "human_principal_in_workspace"
 	rulePrincipalInWorkspace = "principal_in_workspace"
 )

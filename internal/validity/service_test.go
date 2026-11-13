@@ -601,3 +601,108 @@ func TestIntegrationValidateRacesNewerFacts(t *testing.T) {
 		}
 	})
 }
+
+// TestIntegrationIdempotencyKeysAreScoped reuses one key with a second
+// allowed principal and for another operation: each is a separate claim with
+// its own effect (TEST-CONC-03).
+func TestIntegrationIdempotencyKeysAreScoped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	second := f.env.Principal(t, f.human, tenancy.KindHuman)
+	key := tenancytest.NewKey()
+	subject, r := f.accepted(t, f.human)
+	dep := f.key("contract")
+
+	d1, err := f.validity.Declare(postgrestest.Context(t), f.human, validity.DeclareInput{SubjectKey: subject, DependencyKey: dep, IdempotencyKey: key})
+	if err != nil || d1.DeclaredBy != f.human.PrincipalID {
+		t.Fatalf("declare = (%+v, %v)", d1, err)
+	}
+	other, _ := f.accepted(t, f.human)
+	if d2, err := f.validity.Declare(postgrestest.Context(t), second, validity.DeclareInput{SubjectKey: other, DependencyKey: dep, IdempotencyKey: key}); err != nil || d2.DeclaredBy != second.PrincipalID {
+		t.Errorf("same key, second human, declare = (%+v, %v), want that human's declaration", d2, err)
+	}
+
+	rec := recordInput(dep, 1)
+	rec.IdempotencyKey = key
+	v1, err := f.validity.RecordVersion(postgrestest.Context(t), f.human, rec) // same human, another operation
+	if err != nil || v1.Seq != 1 {
+		t.Fatalf("same key, record = (%+v, %v), want version 1", v1, err)
+	}
+	if v2, err := f.validity.RecordVersion(postgrestest.Context(t), f.service, rec); err != nil || v2.Seq != 2 || v2.RecordedBy != f.service.PrincipalID {
+		t.Errorf("same key, service, record = (%+v, %v), want version 2", v2, err)
+	}
+
+	in := validateInput(subject, r, validity.CheckedVersion{DependencyKey: dep, Seq: 2})
+	in.IdempotencyKey = key
+	val1, err := f.validity.Validate(postgrestest.Context(t), f.human, in) // same human, a third operation
+	if err != nil {
+		t.Fatalf("same key, validate: %v", err)
+	}
+	if val2, err := f.validity.Validate(postgrestest.Context(t), second, in); err != nil || val2.ID == val1.ID || val2.ValidatedBy != second.PrincipalID {
+		t.Errorf("same key, second human, validate = (%+v, %v), want a separate validation", val2, err)
+	}
+}
+
+// TestIntegrationValidateWaitsForWritersOnItsLocks forces the interleaving
+// that the FOR SHARE locks exist for (TEST-CONC-04): a test-held transaction
+// locks the record or a declared dependency as a writer would, Validate must
+// block on it, and it proceeds once the writer ends.
+func TestIntegrationValidateWaitsForWritersOnItsLocks(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, tt := range []struct {
+		name, lock string
+		byDep      bool
+	}{
+		{"declared dependency", `SELECT 1 FROM dependencies WHERE workspace_id = $1 AND dependency_key = $2 FOR UPDATE`, true},
+		{"decision record", `SELECT 1 FROM decision_records WHERE workspace_id = $1 AND subject_key = $2 FOR UPDATE`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			subject, r := f.accepted(t, f.human)
+			dep := f.key("contract")
+			f.declare(t, f.human, subject, dep)
+			f.record(t, f.human, dep, 1)
+			ctx := postgrestest.Context(t)
+
+			writer, err := f.env.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin: %v", err)
+			}
+			defer func() { _ = writer.Rollback(ctx) }() // the writer only holds a lock
+			var writerPID int
+			if err := writer.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&writerPID); err != nil {
+				t.Fatalf("pid: %v", err)
+			}
+			target := subject
+			if tt.byDep {
+				target = dep
+			}
+			if _, err := writer.Exec(ctx, tt.lock, f.human.WorkspaceID, target); err != nil {
+				t.Fatalf("lock: %v", err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.validity.Validate(ctx, f.human, validateInput(subject, r, validity.CheckedVersion{DependencyKey: dep, Seq: 1}))
+				done <- err
+			}()
+			// Poll the server until a backend waits on the writer; no sleeping (TEST-GEN-07).
+			for blocked := 0; blocked == 0; {
+				select {
+				case err := <-done:
+					t.Fatalf("Validate finished (%v) while the writer held its lock, want it to wait", err)
+				default:
+				}
+				if err := f.env.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))`, writerPID).Scan(&blocked); err != nil {
+					t.Fatalf("poll blocked backends: %v", err)
+				}
+			}
+			if err := writer.Rollback(ctx); err != nil {
+				t.Fatalf("release: %v", err)
+			}
+			if err := <-done; err != nil {
+				t.Errorf("Validate after the writer ended: %v, want success", err)
+			}
+		})
+	}
+}

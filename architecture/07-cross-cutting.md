@@ -29,7 +29,7 @@ Public documentation repeats this table. The project never claims more than the 
 | Task state | `UPDATE tasks … WHERE workspace_id AND id AND revision = $expected`; zero rows → `revision_conflict` |
 | Decision record (propose, decide) | Conditional update on `decision_records.latest_revision_no` |
 | One decision per revision | `UNIQUE (workspace_id, decision_id, revision_no)` on `human_decisions` |
-| Dependency sequence | Row lock on `dependencies` via `UPDATE … RETURNING` |
+| Dependency sequence | Row lock on `dependencies` via `INSERT … ON CONFLICT DO UPDATE … RETURNING` (one upsert) |
 | Revalidation items | `ON CONFLICT DO NOTHING` on the open-item fingerprint index; closing is `UPDATE … WHERE state = 'open'` |
 | Validation versus a concurrent new version | The validation transaction reads the `dependencies` rows and the record with `FOR SHARE`, so a concurrent `RecordVersion` or decision waits until it commits |
 | Revalidation scan | One `REPEATABLE READ` transaction per record, so all its reads see one snapshot; retried on `40001` |
@@ -108,6 +108,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Title | 200 characters |
 | Context, rationale, reason, what changed, task objective | 8,192 bytes each (UTF-8) |
 | Alternatives per revision | 20 |
+| Declared dependencies per record, checked versions per validation | Not limited in M1; a validation must name exactly the declared set |
 | References per revision | 20; URL 2,048 characters, absolute `http`/`https` only |
 | Idempotency key | 1–128 printable ASCII characters (space to `~`) |
 | Search results (M2) | 20 |

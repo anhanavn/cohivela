@@ -135,7 +135,7 @@ Recording a version runs one upsert, `INSERT INTO dependencies … latest_seq = 
 
 **`dependency_versions`** — immutable. PK `(workspace_id, dependency_key, seq)`; `version_label` (1–200 characters), `content_hash`, `observed_at`, `recorded_by`, `recorded_at`, `source` (`manual` \| `fixture`). The same hash may repeat under a new `seq`. `UNIQUE (workspace_id, dependency_key, seq, content_hash)` is the target for validation checks.
 
-**`decision_dependencies`** — immutable in M1. PK `(workspace_id, decision_id, dependency_key)`; `declared_by` (humans only, structural), `declared_at`. FKs to `decision_records` and `dependencies`. Undeclaring is not offered in M1 (see the [domain model](03-domain-model.md#34-validity-and-revalidation)).
+**`decision_dependencies`** — immutable in M1. PK `(workspace_id, decision_id, dependency_key)`; `declared_by` with `declarer_kind` (humans only, structural), `declared_at`. FKs to `decision_records` and `dependencies`. Undeclaring is not offered in M1 (see the [domain model](03-domain-model.md#34-validity-and-revalidation)).
 
 **`validation_observations`** — immutable. `id` PK and `UNIQUE (workspace_id, id)` (the target of `validation_checks`); `workspace_id`, `decision_id`, `revision_no`, `content_hash` (FK to `decision_revisions`, same binding as human decisions), `accepted_outcome` (constant `'accept'`, FK `(workspace_id, decision_id, revision_no, accepted_outcome)` → `human_decisions`, so only a revision a human accepted can be validated), `result` (`supported` \| `uncertain` \| `unsupported`), `rationale`, `validated_by`, `validator_kind` (human only, structural), `validated_at`.
 

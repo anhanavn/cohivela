@@ -143,7 +143,7 @@ flowchart TB
   brief -- "GetTx(tx), SubjectsOf(tx)" --> task
   brief -- "ViewBySubject(tx)" --> decision
   brief -- "Assess(tx), OpenItems(tx)" --> validity
-  validity -- "AcceptedRevisions(tx), RecordForShare(tx), RecordBySubject(tx)" --> decision
+  validity -- "AcceptedRevisions(tx), RecordForShare(tx), RecordBySubject(tx), ValidSubjectKey" --> decision
 
   decision --> idem
   task --> idem
@@ -519,17 +519,20 @@ classDiagram
     +LatestSeq int
   }
   class Version {
-    +Key string
+    +DependencyKey string
     +Seq int
     +Label string
     +ContentHash bytes32
     +ObservedAt time
     +Source string
+    +RecordedBy uuid
+    +RecordedAt time
   }
   class Declaration {
     +DecisionID uuid
     +DependencyKey string
     +DeclaredBy uuid
+    +DeclaredAt time
   }
   class Validation {
     +ID uuid
@@ -607,7 +610,7 @@ classDiagram
   Service ..> rules : uses
 ```
 
-`DeclareInput` carries `SubjectKey`, `DependencyKey` and `IdempotencyKey`. `RecordInput` carries `DependencyKey`, `Label`, `ContentHash`, an optional `ObservedAt` (default: the clock), `Source` (default `manual`) and `IdempotencyKey`. `ValidateInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Result`, `Rationale`, the `Checked` sequence per dependency key and `IdempotencyKey`. `decision` exports `RecordBySubject` and `RecordForShare` for them, so `validity` never reads `decision`'s tables.
+`DeclareInput` carries `SubjectKey`, `DependencyKey` and `IdempotencyKey`. `RecordInput` carries `DependencyKey`, `Label`, `ContentHash`, an optional `ObservedAt` (default: the clock), `Source` (default `manual`) and `IdempotencyKey`. `ValidateInput` carries `SubjectKey`, `RevisionNo`, `ContentHash`, `Result`, `Rationale`, the `Checked` sequence per dependency key and `IdempotencyKey`. `decision` exports `RecordBySubject`, `RecordForShare` and `ValidSubjectKey` (dependency keys share the subject-key format) for them, so `validity` never reads `decision`'s tables.
 
 ### `brief`
 

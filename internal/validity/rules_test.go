@@ -84,8 +84,14 @@ func TestNormalizeValidateRejectsBadInput(t *testing.T) {
 			}
 		})
 	}
+	long := validValidation()
+	long.Checked[0].DependencyKey = strings.Repeat("k", 129)
+	if _, err := normalizeValidate("op", long); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "field=checked.dependency_key") {
+		t.Errorf("checked key of 129 characters: %v, want invalid", err)
+	}
 	at := validValidation()
 	at.Rationale, at.RevisionNo, at.Checked[0].Seq = strings.Repeat("é", 4096), math.MaxInt32, math.MaxInt32
+	at.Checked[0].DependencyKey = strings.Repeat("k", 128)
 	if _, err := normalizeValidate("op", at); err != nil {
 		t.Errorf("at the limits: %v, want nil", err)
 	}
@@ -114,10 +120,32 @@ func TestNormalizeRecord(t *testing.T) {
 	if _, err := normalizeRecord("op", at); err != nil {
 		t.Errorf("label at the limit: %v, want nil", err)
 	}
-	past := valid()
-	past.Label = strings.Repeat("é", MaxLabelChars+1)
-	if _, err := normalizeRecord("op", past); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "field=label") {
-		t.Errorf("label past the limit: %v, want invalid", err)
+	at.DependencyKey = strings.Repeat("k", 128)
+	if _, err := normalizeRecord("op", at); err != nil {
+		t.Errorf("key of 128 characters: %v, want nil", err)
+	}
+	for name, change := range map[string]func(*RecordInput){
+		"label past the limit":   func(in *RecordInput) { in.Label = strings.Repeat("é", MaxLabelChars+1) },
+		"label with NUL":         func(in *RecordInput) { in.Label = "a\x00" },
+		"label not UTF-8":        func(in *RecordInput) { in.Label = "\xff" },
+		"key of 129 characters":  func(in *RecordInput) { in.DependencyKey = strings.Repeat("k", 129) },
+		"declare key of 129 too": nil,
+	} {
+		if change == nil {
+			err := checkDeclare("op", DeclareInput{SubjectKey: "s", DependencyKey: strings.Repeat("k", 129), IdempotencyKey: "k"})
+			if errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "field=dependency_key") {
+				t.Errorf("%s: %v, want invalid", name, err)
+			}
+			if err := checkDeclare("op", DeclareInput{SubjectKey: "s", DependencyKey: strings.Repeat("k", 128), IdempotencyKey: "k"}); err != nil {
+				t.Errorf("declare key of 128 characters: %v, want nil", err)
+			}
+			continue
+		}
+		in := valid()
+		change(&in)
+		if _, err := normalizeRecord("op", in); errs.KindOf(err) != errs.Invalid {
+			t.Errorf("%s: %v, want invalid", name, err)
+		}
 	}
 }
 
