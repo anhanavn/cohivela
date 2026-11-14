@@ -103,6 +103,51 @@ func TestIntegrationInReadTxIsReadOnly(t *testing.T) {
 	postgrestest.RequirePgError(t, err, "25006", "") // read_only_sql_transaction
 }
 
+// TestIntegrationInReadTxSeesOneSnapshot commits a transaction on another
+// connection between two reads of one InReadTx: the transaction snapshot must
+// not move (REPEATABLE READ), which is what a brief relies on (05 §5.6). At
+// READ COMMITTED each statement takes a new snapshot, and the commit moves it.
+func TestIntegrationInReadTxSeesOneSnapshot(t *testing.T) {
+	t.Parallel()
+	pool := postgrestest.Pool(t, postgrestest.URL(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	snapshot := func(tx pgx.Tx) (string, error) {
+		var s string
+		err := tx.QueryRow(ctx, `SELECT pg_current_snapshot()::text`).Scan(&s)
+		return s, err
+	}
+	commitElsewhere := func() error {
+		return postgres.InTx(ctx, pool, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT pg_current_xact_id()`) // assigns an ID, so the commit is visible to snapshots
+			return err
+		})
+	}
+	for name, run := range map[string]func(func(pgx.Tx) error) error{
+		"InReadTx": func(fn func(pgx.Tx) error) error { return postgres.InReadTx(ctx, pool, fn) },
+		"InTx":     func(fn func(pgx.Tx) error) error { return postgres.InTx(ctx, pool, fn) }, // control: the probe can tell
+	} {
+		var before, after string
+		err := run(func(tx pgx.Tx) error {
+			var err error
+			if before, err = snapshot(tx); err != nil {
+				return err
+			}
+			if err := commitElsewhere(); err != nil {
+				return err
+			}
+			after, err = snapshot(tx)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if same := before == after; same != (name == "InReadTx") {
+			t.Errorf("%s: snapshot %s then %s, want unchanged only for InReadTx", name, before, after)
+		}
+	}
+}
+
 func TestClassifyMapsOnlyUnmappedErrors(t *testing.T) {
 	t.Parallel()
 	mapped := errs.E(errs.RevisionConflict, "store", nil, &pgconn.PgError{Code: "23505"})

@@ -338,6 +338,21 @@ func (s *Service) Show(ctx context.Context, actor tenancy.Actor, subjectKey stri
 	return v, nil
 }
 
+// AuthorKind is the inverse of proposedVia: the kind of the principal who
+// wrote a revision proposed via v. ok is false for an unknown value, so a
+// future channel is never labeled silently.
+func AuthorKind(v ProposedVia) (k tenancy.Kind, ok bool) {
+	switch v {
+	case ProposedViaHuman:
+		return tenancy.KindHuman, true
+	case ProposedViaAgent:
+		return tenancy.KindAgent, true
+	case ProposedViaImport:
+		return tenancy.KindService, true
+	}
+	return "", false
+}
+
 // proposedVia records how a revision came in, from the author's kind.
 func proposedVia(k tenancy.Kind) ProposedVia {
 	switch k {
