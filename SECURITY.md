@@ -14,7 +14,7 @@ Cohivela is pre-alpha and has no stable release yet. Security fixes are made on 
 
 **Please do not open a public issue, discussion or pull request for a vulnerability.**
 
-Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. If that option is not available, email **support@cohivela.com** with "Security" in the subject. Include:
+Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. If that option is not available, open an issue that only asks for a private channel, without any detail of the vulnerability. Include in the private report:
 
 - what an attacker can do, and under which assumptions (local user, agent, another workspace's member);
 - steps to reproduce, ideally a failing test or a minimal script;
