@@ -417,7 +417,7 @@ func TestIntegrationReproposalFlagIsWrittenOnce(t *testing.T) {
 	r1 := f.propose(t, f.agent, f.first(subject)) // redis over postgres
 	f.decide(t, f.human, decide(subject, 1, r1.ContentHash, decision.OutcomeAccept))
 
-	// A similar option under another key is not a re-proposal (lexical matching is M2).
+	// A similar option under another key is not a re-proposal (lexical matching is an M2 candidate).
 	r2 := f.propose(t, f.agent, choose(1, "postgres-ha", "redis"))
 	if r2.Reproposal != nil {
 		t.Errorf("revision 2 match = %+v, want none: postgres-ha is not postgres", r2.Reproposal)
@@ -440,5 +440,17 @@ func TestIntegrationReproposalFlagIsWrittenOnce(t *testing.T) {
 	}
 	if v.Revisions[1].Reproposal != nil {
 		t.Errorf("revision 2 gained a match later: %+v", v.Revisions[1].Reproposal)
+	}
+
+	// Matching stays within one subject: redis, rejected here (revision 3's alternative),
+	// is new in another subject that has decisions of its own.
+	other := f.first(f.subject())
+	other.Chosen.Key, other.Alternatives[0].Key = "kafka", "nats"
+	o1 := f.propose(t, f.agent, other)
+	f.decide(t, f.human, decide(other.SubjectKey, 1, o1.ContentHash, decision.OutcomeAccept))
+	elsewhere := f.next(other.SubjectKey, 1)
+	elsewhere.Chosen.Key, elsewhere.Alternatives[0].Key = "redis", "kafka"
+	if r := f.propose(t, f.agent, elsewhere); r.Reproposal != nil {
+		t.Errorf("another subject choosing redis = %+v, want no match", r.Reproposal)
 	}
 }
