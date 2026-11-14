@@ -637,12 +637,48 @@ classDiagram
   }
   class SubjectSection {
     +SubjectKey string
+    +DecisionID uuid
     +LatestRevision int
-    +Accepted AcceptedView
+    +Accepted *AcceptedView
     +RejectedOptions List~RejectedOption~
-    +Pending PendingView
+    +Pending *PendingView
     +Validity Assessment
     +OpenItems List~Item~
+  }
+  class AcceptedView {
+    +RevisionNo int
+    +Title, Context string
+    +Chosen Option
+    +ContentHash bytes32
+    +Proposal Written
+    +AcceptedBy uuid
+    +AcceptedAt time
+    +Reason string
+  }
+  class RejectedOption {
+    +OptionKey OptionKey
+    +Summary, Reason string
+    +ReasonBy Written
+    +RevisionNo int
+    +Source MatchedSource
+    +DecidedBy uuid
+    +DecidedAt time
+    +Reconsiderations List~Reconsideration~
+  }
+  class PendingView {
+    +RevisionNo int
+    +Chosen Option
+    +Alternatives List~Alternative~
+    +ContentHash bytes32
+    +Proposal Written
+    +Reproposal *ReproposalMatch
+    +EarlierRejection *Rejection
+    +WhatChanged string
+  }
+  class Written {
+    +By uuid
+    +Kind Kind
+    +ProposedVia ProposedVia
   }
   class Omission {
     +SubjectKey string
@@ -653,9 +689,12 @@ classDiagram
   }
   Brief *-- SubjectSection
   Brief *-- Omission
+  SubjectSection *-- AcceptedView
+  SubjectSection *-- RejectedOption
+  SubjectSection *-- PendingView
 ```
 
-Omission reasons: `no_decision_record`, `no_accepted_revision`.
+Omission reasons: `no_decision_record`, `no_accepted_revision`. A record without an accepted revision still has a section (its pending proposal and latest revision) and is also listed as an omission. `Build` is the pure assembly; `Get` reads in one `InReadTx` snapshot. Lists are never nil, and sections and omissions are sorted by subject key.
 
 ## 8.8 LLD 3 — Request lifecycle
 

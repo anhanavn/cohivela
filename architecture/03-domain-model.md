@@ -226,7 +226,7 @@ A **brief** is what an agent reads before working on a task. For each subject th
 | Open revalidation items | Count and fingerprints for this record |
 | Omissions | Every subject with no decision record, every record with no accepted revision, stated explicitly |
 
-A brief also carries the `generated_at` time and, per record, the `latest_revision` number an agent must use as `expected_latest_revision` when it proposes. Every free-text field is labeled with its author's kind and `proposed_via`, so a reading agent can treat proposal text as data rather than instructions.
+A brief also carries the `generated_at` time and, per record, the `latest_revision` number an agent must use as `expected_latest_revision` when it proposes. Every free-text field is labeled with its author, the author's kind and `proposed_via` (empty for the reason of a human decision, whose author is always a human), so a reading agent can treat proposal text as data rather than instructions. A rejected option's reason is read at its source: an alternative's rejection reason was written by the proposer of that revision, a reject's reason by the human who decided.
 
 The brief is built in one read-only snapshot. In M1 the reader must belong to the workspace; per-record permissions and redaction of restricted reasons arrive with M4 and follow invariant 9.
 

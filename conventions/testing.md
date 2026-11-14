@@ -24,7 +24,7 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `tenancy` and `task` services, with their tables | Exist |
 | `decision` service (`Propose`, `Decide`, `Show`) with its tables | Exists |
 | `validity` service (`Declare`, `RecordVersion`, `Validate`, `Scan`, `ListItems`; `Assess`, `OpenItems`) with its tables | Exists |
-| Domain module `brief` | Planned |
+| `brief` service (`Get`, pure `Build`) | Exists |
 | CLI commands other than `doctor` and `migrate`; `--json` output | Planned |
 | `internal/archtest` | Planned |
 | Continuous integration workflow | Planned; no workflow exists in `.github/` yet |
