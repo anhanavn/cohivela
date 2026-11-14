@@ -4,7 +4,7 @@
 -include .env
 export COHIVELA_DATABASE_URL COHIVELA_TEST_DATABASE_URL COHIVELA_MIGRATE_DATABASE_URL COHIVELA_TEST_MIGRATE_DATABASE_URL
 
-.PHONY: db-up db-down db-reset migrate fmt fmt-check vet test test-db build check
+.PHONY: db-up db-down db-reset migrate fmt fmt-check vet test test-unit test-db test-integration test-e2e migrate-test build check
 
 db-up:
 	docker compose up -d --wait
@@ -35,6 +35,8 @@ vet:
 test:
 	COHIVELA_TEST_DATABASE_URL= COHIVELA_TEST_MIGRATE_DATABASE_URL= go test ./...
 
+test-unit: test
+
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
 # The test database is migrated first with the owner role; the tests then connect
 # as the application role. An unset owner URL fails here instead of skipping.
@@ -44,6 +46,19 @@ test-db:
 	@echo "cohivela migrate up (test database, owner role)"
 	@COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
 	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...
+
+# Module integration tests only (internal/...), then the end-to-end scenario
+# only (test/e2e). Both migrate the test database first, like test-db.
+migrate-test:
+	@test -n "$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" || (echo "COHIVELA_TEST_MIGRATE_DATABASE_URL is not set; copy .env.example to .env"; exit 2)
+	@echo "cohivela migrate up (test database, owner role)"
+	@COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
+
+test-integration: migrate-test
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./internal/... ./cmd/...
+
+test-e2e: migrate-test
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./test/e2e/...
 
 build:
 	go build -o bin/cohivela ./cmd/cohivela

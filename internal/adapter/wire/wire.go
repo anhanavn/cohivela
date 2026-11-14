@@ -1,0 +1,133 @@
+// Package wire holds the JSON documents adapters print: one struct per
+// document with explicit snake_case tags and a "schema" field, built from
+// domain values, so refactoring a domain type never changes the public shape
+// (GO-CLI-04, architecture/06-interfaces.md §6.5). Hashes are lowercase hex.
+package wire
+
+import (
+	"encoding/hex"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/task"
+	"github.com/anhanavn/cohivela/internal/tenancy"
+)
+
+// Hex encodes a 32-byte hash as lowercase hex.
+func Hex(h [32]byte) string { return hex.EncodeToString(h[:]) }
+
+// Error is cohivela.error.v1.
+type Error struct {
+	Schema string    `json:"schema"`
+	Error  ErrorBody `json:"error"`
+}
+
+// ErrorBody is the error inside Error.
+type ErrorBody struct {
+	Code    string            `json:"code"`
+	Message string            `json:"message"`
+	Details map[string]string `json:"details"`
+}
+
+// NewError renders an error kind, message and details.
+func NewError(code, message string, details map[string]string) Error {
+	if details == nil {
+		details = map[string]string{}
+	}
+	return Error{Schema: "cohivela.error.v1", Error: ErrorBody{Code: code, Message: message, Details: details}}
+}
+
+// FromErr renders an errs.Error: Op and Detail only, never the cause (GO-ERR-06).
+func FromErr(e *errs.Error) Error { return NewError(string(e.Kind), e.Message(), e.Detail) }
+
+// Principal is a principal inside a document.
+type Principal struct {
+	ID          uuid.UUID  `json:"id"`
+	Kind        string     `json:"kind"`
+	Handle      string     `json:"handle"`
+	DisplayName string     `json:"display_name"`
+	DisabledAt  *time.Time `json:"disabled_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+func principal(p tenancy.Principal) Principal {
+	return Principal{ID: p.ID, Kind: string(p.Kind), Handle: p.Handle, DisplayName: p.DisplayName, DisabledAt: p.DisabledAt, CreatedAt: p.CreatedAt}
+}
+
+// WorkspaceCreated is cohivela.workspace.v1.
+type WorkspaceCreated struct {
+	Schema     string    `json:"schema"`
+	ID         uuid.UUID `json:"id"`
+	Slug       string    `json:"slug"`
+	Name       string    `json:"name"`
+	CreatedAt  time.Time `json:"created_at"`
+	FirstHuman Principal `json:"first_human"`
+}
+
+// NewWorkspaceCreated renders the result of workspace create.
+func NewWorkspaceCreated(r tenancy.CreateWorkspaceResult) WorkspaceCreated {
+	w := r.Workspace
+	return WorkspaceCreated{Schema: "cohivela.workspace.v1", ID: w.ID, Slug: w.Slug, Name: w.Name, CreatedAt: w.CreatedAt, FirstHuman: principal(r.FirstHuman)}
+}
+
+// PrincipalDoc is cohivela.principal.v1.
+type PrincipalDoc struct {
+	Schema         string `json:"schema"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	Principal
+}
+
+// NewPrincipal renders one principal; key is the idempotency key used.
+func NewPrincipal(p tenancy.Principal, key string) PrincipalDoc {
+	return PrincipalDoc{Schema: "cohivela.principal.v1", IdempotencyKey: key, Principal: principal(p)}
+}
+
+// Principals is cohivela.principals.v1.
+type Principals struct {
+	Schema     string      `json:"schema"`
+	Principals []Principal `json:"principals"`
+}
+
+// NewPrincipals renders a principal list.
+func NewPrincipals(ps []tenancy.Principal) Principals {
+	out := Principals{Schema: "cohivela.principals.v1", Principals: []Principal{}}
+	for _, p := range ps {
+		out.Principals = append(out.Principals, principal(p))
+	}
+	return out
+}
+
+// Task is cohivela.task.v1.
+type Task struct {
+	Schema         string     `json:"schema"`
+	IdempotencyKey string     `json:"idempotency_key,omitempty"`
+	ID             uuid.UUID  `json:"id"`
+	Title          string     `json:"title"`
+	Objective      string     `json:"objective"`
+	Kind           string     `json:"kind"`
+	State          string     `json:"state"`
+	OwnerID        uuid.UUID  `json:"owner_id"`
+	AssigneeID     *uuid.UUID `json:"assignee_id"`
+	Revision       int64      `json:"revision"`
+	CreatedBy      uuid.UUID  `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// NewTask renders a task; key is the idempotency key used, if any.
+func NewTask(t task.Task, key string) Task {
+	return Task{Schema: "cohivela.task.v1", IdempotencyKey: key, ID: t.ID, Title: t.Title, Objective: t.Objective, Kind: string(t.Kind),
+		State: string(t.State), OwnerID: t.OwnerID, AssigneeID: t.AssigneeID, Revision: t.Revision, CreatedBy: t.CreatedBy,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+}
+
+// Done is cohivela.done.v1, for commands whose result is only that they happened.
+type Done struct {
+	Schema         string `json:"schema"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+}
+
+// NewDone renders a result without data.
+func NewDone(key string) Done { return Done{Schema: "cohivela.done.v1", IdempotencyKey: key} }

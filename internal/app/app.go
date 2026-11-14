@@ -2,8 +2,8 @@
 // configuration and calls the platform and domain packages, so adapters never
 // touch the database directly (architecture/02-modules.md §2.1).
 //
-// Services and app.New arrive with the first domain service; today it holds
-// the operator commands doctor and migrate.
+// New builds the domain services over one application-role pool; Doctor and
+// the migrate functions are the operator commands.
 package app
 
 import (
@@ -13,11 +13,59 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/anhanavn/cohivela/internal/brief"
+	"github.com/anhanavn/cohivela/internal/decision"
+	"github.com/anhanavn/cohivela/internal/platform/clock"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/ids"
 	"github.com/anhanavn/cohivela/internal/platform/migrations"
 	"github.com/anhanavn/cohivela/internal/platform/postgres"
+	"github.com/anhanavn/cohivela/internal/task"
+	"github.com/anhanavn/cohivela/internal/tenancy"
+	"github.com/anhanavn/cohivela/internal/validity"
 )
+
+// Services are the domain services an adapter calls. Close releases their
+// pool; call it once the command is done.
+type Services struct {
+	Tenancy   *tenancy.Service
+	Tasks     *task.Service
+	Decisions *decision.Service
+	Validity  *validity.Service
+	Briefs    *brief.Service
+	pool      *pgxpool.Pool
+}
+
+// Close releases the database pool.
+func (s *Services) Close() { s.pool.Close() }
+
+// New opens the application-role pool and builds every service with the
+// system clock and UUIDv7 identifiers.
+func New(ctx context.Context, cfg config.Config) (*Services, error) {
+	const op = "app.New"
+	if err := cfg.RequireDatabaseURL(); err != nil {
+		return nil, err
+	}
+	pool, err := open(ctx, op, cfg.DatabaseURL, config.EnvDatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return newWithPool(pool, clock.System{}, ids.UUIDv7{}), nil
+}
+
+// newWithPool builds the services over an existing pool with the given clock
+// and identifiers. Close closes pool.
+func newWithPool(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Services {
+	return &Services{
+		Tenancy:   tenancy.NewService(pool, clk, gen),
+		Tasks:     task.NewService(pool, clk, gen),
+		Decisions: decision.NewService(pool, clk, gen),
+		Validity:  validity.NewService(pool, clk, gen),
+		Briefs:    brief.NewService(pool, clk),
+		pool:      pool,
+	}
+}
 
 // Migration is one embedded migration and when it was applied (nil: pending).
 type Migration = migrations.Migration
