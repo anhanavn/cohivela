@@ -46,7 +46,11 @@ func (s *Service) Get(ctx context.Context, actor tenancy.Actor, taskID uuid.UUID
 		if err != nil {
 			return err
 		}
-		subjects := make([]Subject, 0, len(keys))
+		creator, err := tenancy.PrincipalTx(ctx, tx, ws, t.CreatedBy)
+		if err != nil {
+			return err
+		}
+		subjects := make([]subject, 0, len(keys))
 		for _, k := range keys {
 			sub, err := readSubject(ctx, tx, ws, k)
 			if err != nil {
@@ -54,7 +58,7 @@ func (s *Service) Get(ctx context.Context, actor tenancy.Actor, taskID uuid.UUID
 			}
 			subjects = append(subjects, sub)
 		}
-		b = Build(t, subjects, s.clock.Now()) // replaced on every attempt (SQL-TX-04)
+		b = build(t, creator.Kind, subjects, s.clock.Now()) // replaced on every attempt (SQL-TX-04)
 		return nil
 	})
 	if err != nil {
@@ -63,21 +67,21 @@ func (s *Service) Get(ctx context.Context, actor tenancy.Actor, taskID uuid.UUID
 	return b, nil
 }
 
-func readSubject(ctx context.Context, tx pgx.Tx, ws uuid.UUID, key string) (Subject, error) {
+func readSubject(ctx context.Context, tx pgx.Tx, ws uuid.UUID, key string) (subject, error) {
 	view, err := decision.ViewBySubject(ctx, tx, ws, key)
 	if errs.KindOf(err) == errs.NotFound {
-		return Subject{Key: key}, nil // stated as an omission, not an error
+		return subject{Key: key}, nil // stated as an omission, not an error
 	}
 	if err != nil {
-		return Subject{}, err
+		return subject{}, err
 	}
 	a, err := validity.Assess(ctx, tx, ws, view.Record.ID, view.Record.AcceptedRevisionNo)
 	if err != nil {
-		return Subject{}, err
+		return subject{}, err
 	}
 	items, err := validity.OpenItems(ctx, tx, ws, view.Record.ID)
 	if err != nil {
-		return Subject{}, err
+		return subject{}, err
 	}
-	return Subject{Key: key, View: &view, Validity: a, OpenItems: items}, nil
+	return subject{Key: key, View: &view, Validity: a, OpenItems: items}, nil
 }

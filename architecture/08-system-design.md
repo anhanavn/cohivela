@@ -657,7 +657,9 @@ classDiagram
   }
   class RejectedOption {
     +OptionKey OptionKey
-    +Summary, Reason string
+    +Summary string
+    +SummaryBy Written
+    +Reason string
     +ReasonBy Written
     +RevisionNo int
     +Source MatchedSource
@@ -667,6 +669,7 @@ classDiagram
   }
   class PendingView {
     +RevisionNo int
+    +Title, Context string
     +Chosen Option
     +Alternatives List~Alternative~
     +ContentHash bytes32
@@ -694,7 +697,7 @@ classDiagram
   SubjectSection *-- PendingView
 ```
 
-Omission reasons: `no_decision_record`, `no_accepted_revision`. A record without an accepted revision still has a section (its pending proposal and latest revision) and is also listed as an omission. `Build` is the pure assembly; `Get` reads in one `InReadTx` snapshot. Lists are never nil, and sections and omissions are sorted by subject key.
+Omission reasons: `no_decision_record`, `no_accepted_revision`. A record without an accepted revision still has a section (its pending proposal and latest revision) and is also listed as an omission. The unexported `build` is the pure assembly; `Get` reads in one `InReadTx` snapshot, using `task.GetTx`, `task.SubjectsOf`, `tenancy.PrincipalTx` (the task creator's kind), `decision.ViewBySubject`, `validity.Assess` and `validity.OpenItems`. `Subjects`, `Omissions`, `RejectedOptions`, `Reconsiderations`, `OpenItems` and `Pending.Alternatives` are never nil; sections and omissions are sorted by subject key.
 
 ## 8.8 LLD 3 — Request lifecycle
 

@@ -116,11 +116,13 @@ err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 ```go
 // brief module: one read-only snapshot across three modules.
 err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+    t, err := task.GetTx(ctx, tx, ws, taskID)
+    // ...
     subjects, err := task.SubjectsOf(ctx, tx, ws, taskID)
     // ...
     view, err := decision.ViewBySubject(ctx, tx, ws, subject)
     // ...
-    state, err := validity.Assess(ctx, tx, ws, view.RecordID, view.AcceptedRevision)
+    state, err := validity.Assess(ctx, tx, ws, view.Record.ID, view.Record.AcceptedRevisionNo)
     // ...
 })
 ```

@@ -136,7 +136,8 @@ func TestIntegrationBriefShowsEverySection(t *testing.T) {
 	tk := f.newTask(t, cache, open, missing, storage)
 	b := f.get(t, f.agent, tk.ID)
 
-	if b.Schema != brief.Schema || b.Task.ID != tk.ID || b.Task.Title != tk.Title || b.GeneratedAt.IsZero() {
+	if b.Schema != brief.Schema || b.Task.ID != tk.ID || b.Task.Title != tk.Title || b.GeneratedAt.IsZero() ||
+		b.Task.CreatedBy != (brief.Written{By: f.human.PrincipalID, Kind: tenancy.KindHuman}) {
 		t.Errorf("header = %s %+v at %v, want the task and a generated time", b.Schema, b.Task, b.GeneratedAt)
 	}
 	wantOmissions := fmt.Sprintf("[{%s no_decision_record} {%s no_accepted_revision} {%s no_accepted_revision}]", missing, open, cache)
@@ -181,6 +182,7 @@ func TestIntegrationBriefShowsEverySection(t *testing.T) {
 	}
 	if ro := c.RejectedOptions[0]; ro.OptionKey != "memcached" || ro.Reason != "Too little memory" || ro.Source != decision.MatchedSourceRejectedRevision ||
 		ro.ReasonBy.By != f.human.PrincipalID || ro.ReasonBy.Kind != tenancy.KindHuman || ro.ReasonBy.ProposedVia != "" || ro.Summary != "Use memcached" ||
+		ro.SummaryBy != (brief.Written{By: f.agent.PrincipalID, Kind: tenancy.KindAgent, ProposedVia: decision.ProposedViaAgent}) ||
 		len(ro.Reconsiderations) != 1 || !ro.Reconsiderations[0].Acknowledged || ro.Reconsiderations[0].WhatChanged != "Load halved" ||
 		ro.Reconsiderations[0].Status != decision.StatusProposed {
 		t.Errorf("cache rejection = %+v, want the human's reject with the acknowledged reconsideration", ro)
@@ -218,8 +220,10 @@ func TestIntegrationEveryKindReadsBriefsOfItsWorkspaceOnly(t *testing.T) {
 }
 
 // TestIntegrationBriefReadsOneSnapshot races a brief against the acceptance
-// of a newer revision (TEST-CONC-01): in every order the brief's validity
-// belongs to the accepted revision it shows (§5.6).
+// of a newer revision (TEST-CONC-01): either order gives a consistent
+// section. It cannot prove the snapshot itself, because validity is assessed
+// for the accepted revision the view shows; that InReadTx holds one snapshot
+// is tested in platform/postgres.
 func TestIntegrationBriefReadsOneSnapshot(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

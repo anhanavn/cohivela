@@ -38,7 +38,7 @@ func TestBuildListsOnlyOptionsWhoseLatestVerdictIsRejected(t *testing.T) {
 		rev(1, "redis", "postgres", decision.OutcomeAccept, decision.StatusSuperseded),
 		rev(2, "memcached", "redis", decision.OutcomeReject, decision.StatusRejected),
 		rev(3, "postgres", "memcached", decision.OutcomeAccept, decision.StatusAccepted))
-	b := Build(task.Task{}, []Subject{{Key: "s", View: v}}, time.Time{})
+	b := build(task.Task{}, "", []subject{{Key: "s", View: v}}, time.Time{})
 	var got []string
 	for _, ro := range b.Subjects[0].RejectedOptions {
 		got = append(got, fmt.Sprintf("%s@%d/%s:%s", ro.OptionKey, ro.RevisionNo, ro.Source, ro.Reason))
@@ -55,7 +55,7 @@ func TestBuildListsOnlyOptionsWhoseLatestVerdictIsRejected(t *testing.T) {
 
 func TestBuildSortsSectionsAndOmissionsAndNeverReturnsNilLists(t *testing.T) {
 	t.Parallel()
-	b := Build(task.Task{Title: "T"}, []Subject{
+	b := build(task.Task{Title: "T"}, "", []subject{
 		{Key: "z"},
 		{Key: "b", View: view("b", nil, rev(1, "x", "y", "", decision.StatusProposed))},
 		{Key: "a", View: view("a", nil, rev(1, "x", "y", "", decision.StatusProposed))},
@@ -71,7 +71,7 @@ func TestBuildSortsSectionsAndOmissionsAndNeverReturnsNilLists(t *testing.T) {
 	if fmt.Sprint(keys) != "[a b]" || fmt.Sprint(b.Omissions) != "[{a no_accepted_revision} {b no_accepted_revision} {c no_decision_record} {z no_decision_record}]" {
 		t.Errorf("sections %v, omissions %v, want sorted by subject key", keys, b.Omissions)
 	}
-	if empty := Build(task.Task{}, nil, time.Time{}); empty.Subjects == nil || empty.Omissions == nil || empty.Schema != Schema {
+	if empty := build(task.Task{}, "", nil, time.Time{}); empty.Subjects == nil || empty.Omissions == nil || empty.Schema != Schema {
 		t.Errorf("empty brief = %+v, want empty lists and the schema", empty)
 	}
 }
@@ -81,9 +81,9 @@ func TestBuildShowsTheEarlierRejectionBesideAFlaggedProposal(t *testing.T) {
 	pending := rev(2, "memcached", "redis", "", decision.StatusProposed)
 	pending.Reproposal = &decision.ReproposalMatch{OptionKey: "memcached", MatchedRevisionNo: 1, MatchedSource: decision.MatchedSourceRejectedRevision}
 	v := view("s", nil, rev(1, "memcached", "redis", decision.OutcomeReject, decision.StatusRejected), pending)
-	p := Build(task.Task{}, []Subject{{Key: "s", View: v}}, time.Time{}).Subjects[0].Pending
+	p := build(task.Task{}, "", []subject{{Key: "s", View: v}}, time.Time{}).Subjects[0].Pending
 	if p == nil || p.EarlierRejection == nil || p.EarlierRejection.Reason != "Human says reject" || p.EarlierRejection.ReasonBy != (Written{By: human, Kind: tenancy.KindHuman}) ||
-		p.EarlierRejection.Summary != "Use memcached" {
+		p.EarlierRejection.Summary != "Use memcached" || p.EarlierRejection.SummaryBy.Kind != tenancy.KindAgent {
 		t.Errorf("pending = %+v, want the human's reject reason beside it", p)
 	}
 }

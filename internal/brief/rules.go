@@ -13,22 +13,24 @@ import (
 	"github.com/anhanavn/cohivela/internal/validity"
 )
 
-// Subject is what one snapshot read for one subject key. View is nil when the
+// subject is what one snapshot read for one subject key. View is nil when the
 // subject has no decision record.
-type Subject struct {
+type subject struct {
 	Key       string
 	View      *decision.View
 	Validity  validity.Assessment
 	OpenItems []validity.Item
 }
 
-// Build assembles a brief from what the snapshot read (pure). Subjects come in
-// any order; sections and omissions are sorted by subject key.
-func Build(t task.Task, subjects []Subject, generatedAt time.Time) Brief {
+// build assembles a brief from what the snapshot read (pure). creatorKind is
+// the kind of the task's creator. Subjects come in any order; sections and
+// omissions are sorted by subject key.
+func build(t task.Task, creatorKind tenancy.Kind, subjects []subject, generatedAt time.Time) Brief {
 	b := Brief{Schema: Schema, GeneratedAt: generatedAt, Subjects: []SubjectSection{}, Omissions: []Omission{},
-		Task: TaskSummary{ID: t.ID, Title: t.Title, Objective: t.Objective, Kind: t.Kind, State: t.State, Revision: t.Revision}}
+		Task: TaskSummary{ID: t.ID, Title: t.Title, Objective: t.Objective, CreatedBy: Written{By: t.CreatedBy, Kind: creatorKind},
+			Kind: t.Kind, State: t.State, Revision: t.Revision}}
 	sorted := slices.Clone(subjects)
-	slices.SortFunc(sorted, func(a, c Subject) int { return strings.Compare(a.Key, c.Key) })
+	slices.SortFunc(sorted, func(a, c subject) int { return strings.Compare(a.Key, c.Key) })
 	for _, s := range sorted {
 		if s.View == nil {
 			b.Omissions = append(b.Omissions, Omission{SubjectKey: s.Key, Reason: OmissionNoDecisionRecord})
@@ -43,7 +45,7 @@ func Build(t task.Task, subjects []Subject, generatedAt time.Time) Brief {
 	return b
 }
 
-func section(s Subject) SubjectSection {
+func section(s subject) SubjectSection {
 	v := *s.View
 	byNo := make(map[int]decision.RevisionView, len(v.Revisions))
 	for _, r := range v.Revisions {
@@ -107,21 +109,11 @@ func section(s Subject) SubjectSection {
 	return sec
 }
 
+// proposal labels text from a revision with its author; an unknown channel
+// leaves the kind empty rather than guessing.
 func proposal(r decision.Revision) Written {
-	return Written{By: r.AuthorID, Kind: authorKind(r.ProposedVia), ProposedVia: r.ProposedVia}
-}
-
-// authorKind maps the channel of a revision back to its author's kind; an
-// import is written by a service principal (§3.2).
-func authorKind(via decision.ProposedVia) tenancy.Kind {
-	switch via {
-	case decision.ProposedViaHuman:
-		return tenancy.KindHuman
-	case decision.ProposedViaAgent:
-		return tenancy.KindAgent
-	default:
-		return tenancy.KindService
-	}
+	k, _ := decision.AuthorKind(r.ProposedVia)
+	return Written{By: r.AuthorID, Kind: k, ProposedVia: r.ProposedVia}
 }
 
 func humanDecision(by uuid.UUID) Written { return Written{By: by, Kind: tenancy.KindHuman} }
@@ -130,7 +122,7 @@ func humanDecision(by uuid.UUID) Written { return Written{By: by, Kind: tenancy.
 // written by the proposer, or a human reject's reason.
 func rejectionOf(byNo map[int]decision.RevisionView, key decision.OptionKey, at decision.Rejection) Rejection {
 	r := byNo[at.RevisionNo]
-	out := Rejection{OptionKey: key, RevisionNo: at.RevisionNo, Source: at.Source}
+	out := Rejection{OptionKey: key, RevisionNo: at.RevisionNo, Source: at.Source, SummaryBy: proposal(r.Revision)}
 	if r.Decision != nil {
 		out.DecidedBy, out.DecidedAt = r.Decision.DecidedBy, r.Decision.DecidedAt
 	}

@@ -28,11 +28,13 @@ type Brief struct {
 	Omissions   []Omission       // subjects the brief cannot answer, in subject-key order
 }
 
-// TaskSummary is the task the brief is for.
+// TaskSummary is the task the brief is for. Its title and objective were
+// written by CreatedBy, which agents and services may be (§3.7).
 type TaskSummary struct {
 	ID        uuid.UUID
 	Title     string
 	Objective string
+	CreatedBy Written // ProposedVia is empty: tasks are not proposals
 	Kind      task.Kind
 	State     task.State
 	Revision  int64
@@ -72,13 +74,16 @@ type AcceptedView struct {
 	Proposal    Written
 	AcceptedBy  uuid.UUID
 	AcceptedAt  time.Time
-	Reason      string // "" when the accept gave none; written by AcceptedBy, a human
+	Reason      string // "" when the accept gave none; written by AcceptedBy, a human principal (structural)
 }
 
-// Rejection is one rejection of an option: where it happened and why.
+// Rejection is one rejection of an option: where it happened and why. The
+// summary was always written by the revision's proposer; the reason by the
+// proposer for an alternative, by the deciding human for a reject.
 type Rejection struct {
 	OptionKey  decision.OptionKey
 	Summary    string
+	SummaryBy  Written
 	Reason     string
 	ReasonBy   Written
 	RevisionNo int

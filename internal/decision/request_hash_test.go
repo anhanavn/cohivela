@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/platform/hashing"
+	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 // TestProposeRequestHashGoldenVector fixes the request hash of
@@ -31,5 +32,24 @@ func TestDecideRequestHashGoldenVector(t *testing.T) {
 		ContentHash: hex.EncodeToString([]byte{31: 1}), Outcome: OutcomeReject, Reason: "No \u00e9"})
 	if want := "a5838173d2d269816430e3bd698f02c062ef02e6d617dc7b9086c5eb36128619"; hex.EncodeToString(got[:]) != want {
 		t.Errorf("request hash = %x, want %s", got, want)
+	}
+}
+
+// TestAuthorKindInvertsProposedVia checks both directions for every kind
+// and channel, and that an unknown channel is not labeled (TEST-UNIT-01).
+func TestAuthorKindInvertsProposedVia(t *testing.T) {
+	t.Parallel()
+	for _, k := range []tenancy.Kind{tenancy.KindHuman, tenancy.KindAgent, tenancy.KindService} {
+		if got, ok := AuthorKind(proposedVia(k)); !ok || got != k {
+			t.Errorf("AuthorKind(proposedVia(%s)) = (%s, %t), want (%s, true)", k, got, ok, k)
+		}
+	}
+	for _, v := range []ProposedVia{ProposedViaHuman, ProposedViaAgent, ProposedViaImport} {
+		if k, ok := AuthorKind(v); !ok || proposedVia(k) != v {
+			t.Errorf("proposedVia(AuthorKind(%s)) = %s, want %s", v, proposedVia(k), v)
+		}
+	}
+	if k, ok := AuthorKind("email"); ok || k != "" {
+		t.Errorf("AuthorKind(email) = (%s, %t), want (\"\", false)", k, ok)
 	}
 }
