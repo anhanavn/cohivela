@@ -121,11 +121,14 @@ func TestRejectedOptionsUseTheMostRecentVerdict(t *testing.T) {
 		{RevisionNo: 2, Chosen: "postgres", Outcome: OutcomeAccept}, // reconsidered and accepted: no longer rejected
 		{RevisionNo: 3, Chosen: "dynamo", Outcome: OutcomeReject},   // rejected as the chosen option
 		{RevisionNo: 4, Chosen: "redis", Alternatives: []OptionKey{"sqlite"}, Outcome: OutcomeReject},
+		// A reject gives its alternatives no verdict: memcached stays rejected by revision 1, not reset.
+		{RevisionNo: 5, Chosen: "valkey", Alternatives: []OptionKey{"memcached"}, Outcome: OutcomeReject},
 	})
 	want := map[OptionKey]Rejection{
 		"memcached": {RevisionNo: 1, Source: MatchedSourceAlternative},
 		"dynamo":    {RevisionNo: 3, Source: MatchedSourceRejectedRevision},
 		"redis":     {RevisionNo: 4, Source: MatchedSourceRejectedRevision},
+		"valkey":    {RevisionNo: 5, Source: MatchedSourceRejectedRevision},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("RejectedOptions = %v, want %v", got, want)

@@ -401,3 +401,56 @@ func TestIntegrationReproposalMatchesRealDecisions(t *testing.T) {
 		t.Errorf("stored match of revision 3 = %s, want %s", got, match(r3.Reproposal))
 	}
 }
+
+// TestIntegrationReproposalFlagIsWrittenOnce checks that a flag records what
+// the proposer could see at proposal time: later decisions never rewrite it,
+// and matching is an exact option key (§3.3).
+func TestIntegrationReproposalFlagIsWrittenOnce(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	subject := f.subject()
+	choose := func(expected int, chosen, alternative string) decision.ProposeInput {
+		in := f.next(subject, expected)
+		in.Chosen.Key, in.Alternatives[0].Key = decision.OptionKey(chosen), decision.OptionKey(alternative)
+		return in
+	}
+	r1 := f.propose(t, f.agent, f.first(subject)) // redis over postgres
+	f.decide(t, f.human, decide(subject, 1, r1.ContentHash, decision.OutcomeAccept))
+
+	// A similar option under another key is not a re-proposal (lexical matching is an M2 candidate).
+	r2 := f.propose(t, f.agent, choose(1, "postgres-ha", "redis"))
+	if r2.Reproposal != nil {
+		t.Errorf("revision 2 match = %+v, want none: postgres-ha is not postgres", r2.Reproposal)
+	}
+	f.decide(t, f.human, decide(subject, 2, r2.ContentHash, decision.OutcomeReject))
+	// The exact key, written differently, normalizes to the rejected key and is flagged.
+	r3 := f.propose(t, f.agent, choose(2, "  PostgreS ", "redis"))
+	if m := r3.Reproposal; m == nil || m.OptionKey != "postgres" || m.Acknowledged || m.MatchedRevisionNo != 1 {
+		t.Fatalf("revision 3 match = %+v, want postgres flagged against revision 1", m)
+	}
+	// Accepting revision 3 makes postgres accepted; revision 3's stored flag stays as it was.
+	f.decide(t, f.human, decide(subject, 3, r3.ContentHash, decision.OutcomeAccept))
+	r4 := f.propose(t, f.agent, choose(3, "postgres", "redis"))
+	if r4.Reproposal != nil {
+		t.Errorf("revision 4 match = %+v, want none: postgres is accepted now", r4.Reproposal)
+	}
+	v := f.show(t, subject)
+	if m := v.Revisions[2].Reproposal; m == nil || *m != *r3.Reproposal {
+		t.Errorf("stored match of revision 3 after later decisions = %+v, want %+v unchanged", m, r3.Reproposal)
+	}
+	if v.Revisions[1].Reproposal != nil {
+		t.Errorf("revision 2 gained a match later: %+v", v.Revisions[1].Reproposal)
+	}
+
+	// Matching stays within one subject: redis, rejected here (revision 3's alternative),
+	// is new in another subject that has decisions of its own.
+	other := f.first(f.subject())
+	other.Chosen.Key, other.Alternatives[0].Key = "kafka", "nats"
+	o1 := f.propose(t, f.agent, other)
+	f.decide(t, f.human, decide(other.SubjectKey, 1, o1.ContentHash, decision.OutcomeAccept))
+	elsewhere := f.next(other.SubjectKey, 1)
+	elsewhere.Chosen.Key, elsewhere.Alternatives[0].Key = "redis", "kafka"
+	if r := f.propose(t, f.agent, elsewhere); r.Reproposal != nil {
+		t.Errorf("another subject choosing redis = %+v, want no match", r.Reproposal)
+	}
+}
