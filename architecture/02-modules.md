@@ -11,7 +11,7 @@ flowchart TB
   end
   subgraph L2["Adapters — internal/adapter/*"]
     cli["cli"]
-    mcp["mcp (M2)"]
+    mcp["mcp (1.0)"]
     http["httpapi (1.0)"]
   end
   subgraph L3["Composition root — internal/app"]

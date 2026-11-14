@@ -12,7 +12,7 @@ Cohivela's core promise is that only humans accept, reject or validate decisions
 
 - `cohivela serve` is the only holder of database credentials. Clients authenticate to it over HTTPS ([§9](../09-server-mode.md)).
 - **People** authenticate with an OIDC ID token from the one configured issuer; any standard provider, no provider-specific code. The server verifies signature (an allow-list of algorithms), `iss`, `aud` and `azp`, `exp`, `iat` and lifetime, and maps `(iss, sub)` to a human principal through an `identities` row. Email and name claims are never used to match.
-- **Step-up.** Every human-only action requires an ID token whose `auth_time` is recent (default 10 minutes). Refreshed tokens keep the original `auth_time`, so a stored refresh token alone cannot accept, reject, validate, declare, add or disable a principal, link an identity or issue a token.
+- **Step-up.** The step-up operations, defined once in [03 §3.7](../03-domain-model.md#37-authority-matrix) (accept, reject, declare, validate, add or disable a principal, link an identity, issue or revoke a token), require an ID token whose `auth_time` is recent (default 10 minutes). Refreshed tokens keep the original `auth_time`, so a stored refresh token alone cannot perform them. Other human-only operations (task moves to `done` or `cancelled`, reopening, listing tokens) need no step-up: they change no decision and no authority. `adapter/httpapi` enforces step-up per route.
 - **Agents and services** authenticate with tokens a person issues: high-entropy, stored only as a tagged SHA-256, bound structurally to a principal of kind `agent` or `service`, expiring within 365 days, revoked by an append-only row. People have no tokens.
 - The services and their kind checks do not change; the HTTP adapter turns a credential into the same `tenancy.Actor` the CLI builds. ID tokens are verified in `adapter/httpapi` before any transaction; only adapters import the OIDC libraries.
 - **The guarantee is conditional, and documented as such:** it holds fully when agents cannot read the person's CLI login or use their browser session (a separate OS account, a container, a VM). Without that, step-up still blocks a stolen refresh token, except within the step-up window.
@@ -22,7 +22,7 @@ Cohivela's core promise is that only humans accept, reject or validate decisions
 ## Consequences
 
 - "Agents cannot decide" holds against any agent that has only its token, including one that runs arbitrary shell commands, under the stated condition.
-- People re-authenticate (`prompt=login`) before human-only actions after the window expires: a small, deliberate friction.
+- People re-authenticate (`prompt=login`) before step-up operations after the window expires: a small, deliberate friction.
 - People need an OIDC provider that honors `max_age` and returns `auth_time`; a team without one can self-host Keycloak or Dex.
 - The server keeps no sessions, so there are no cookies and no CSRF surface.
 - New `tenancy` tables (`identities`, `tokens`, `token_revocations`), new commands and routes, and two module dependencies.

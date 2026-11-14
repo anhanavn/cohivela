@@ -113,7 +113,7 @@ flowchart TB
 
   subgraph adapters["Adapters"]
     cli["adapter/cli"]:::adapter
-    mcp["adapter/mcp (M2)"]:::adapter
+    mcp["adapter/mcp (1.0)"]:::adapter
     http["adapter/httpapi (1.0)"]:::adapter
   end
 
@@ -174,15 +174,13 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-  subgraph laptop["Developer machine (M1–M2)"]
+  subgraph laptop["Developer machine (local mode)"]
     direction LR
     shell["Terminal<br/>cohivela CLI"]
-    agentproc["Coding agent process"] -- "spawns (stdio)" --> mcpproc["cohivela mcp"]
     subgraph docker["Docker Compose"]
       pgdev[("postgres:18<br/>127.0.0.1:55432<br/>db: cohivela, cohivela_test")]
     end
     shell --> pgdev
-    mcpproc --> pgdev
   end
 
   subgraph team["Team server (1.0, designed)"]
@@ -194,7 +192,7 @@ flowchart TB
     w1 --> pgprod
   end
 
-  remoteagent["Agents (remote MCP)"] -.-> lb
+  remoteagent["Agents (cohivela mcp, agent token)"] -.-> lb
   browser["Dashboard in browser"] -.-> lb
 ```
 

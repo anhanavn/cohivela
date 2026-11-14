@@ -85,7 +85,6 @@ Cohivela ships as **one binary**, `cohivela`, with subcommands. Each subcommand 
 flowchart LR
   subgraph dev["Local development (today)"]
     cli["cohivela CLI"] --> pgd[("postgres:18<br/>Docker Compose")]
-    mcp1["cohivela mcp<br/>(stdio child of the agent)"] --> pgd
   end
 
   subgraph selfhost["Self-hosted team (1.0, designed)"]
@@ -109,6 +108,6 @@ The database roles differ by entry point ([cross-cutting](07-cross-cutting.md#71
 | IDs | UUIDv7 from `google/uuid` | Time-ordered, generated in Go so domain code stays testable ([ADR-0008](decisions/0008-uuidv7-generated-in-go.md)) |
 | Logging | `log/slog` to stderr | Standard library; stdout stays free for command output and MCP |
 | HTTP | Standard library `net/http` (1.0) | Routing in Go 1.22+ is sufficient |
-| MCP | Official Go SDK behind an adapter (M2) | Protocol changes stay out of the domain |
+| MCP | Official Go SDK behind an adapter (1.0, designed) | Protocol changes stay out of the domain |
 
 Any new dependency, service or datastore needs a stated reason in the pull request, and a new datastore needs a decision record.

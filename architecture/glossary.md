@@ -36,7 +36,7 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Revision** | One immutable proposed answer within a decision record, numbered from 1 |
 | **Scan** | The idempotent command that derives validity for all decisions and creates or closes revalidation items |
 | **Server mode** | Running `cohivela serve`, which holds the database credentials and authenticates every request ([§9](09-server-mode.md)) |
-| **Step-up** | The rule that a human-only action in server mode needs a recent interactive login ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
+| **Step-up** | The rule that the operations in bold in the authority matrix (03 §3.7) need a recent interactive login in server mode ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Subject key** | Stable, unique-per-workspace identifier of a decision record's question |
 | **Superseded** | Status of a previously accepted revision after a later revision was accepted |
 | **Task** | A unit of work that declares the decision subjects it depends on. Not an issue-tracker replacement |

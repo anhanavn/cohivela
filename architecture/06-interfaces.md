@@ -66,6 +66,7 @@ Exit codes are stable. A value never changes meaning once released.
 | 3 | Conflict: re-read and retry | `revision_conflict`, `idempotency_conflict`, `conflict` |
 | 4 | Not allowed | `forbidden` |
 | 5 | Not found | `not_found` |
+| 6 | Not authenticated *(server mode, designed)* | `unauthenticated` |
 
 ## 6.2 MCP *(designed for 1.0, not built)*
 
@@ -96,7 +97,7 @@ Every service error wraps exactly one kind from `platform/errs`. Adapters map ki
 |---|---|---|---|---|
 | `invalid` | Input breaks a rule; fix the input | 2 | 400 | tool error result |
 | `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
-| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a human-only action without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)) | 6 | 401 | tool error result |
+| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)) | 6 | 401 | tool error result |
 | `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
 | `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 | tool error result |
 | `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |

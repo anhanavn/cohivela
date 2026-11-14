@@ -234,7 +234,8 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 
 | Operation | human | agent | service |
 |---|---|---|---|
-| Create workspace, add principal | ✓ (bootstrap via CLI) | — | — |
+| Create workspace | ✓ (bootstrap via CLI) | — | — |
+| **Add a principal** | ✓ | — | — |
 | Create task (with optional assignee), add subject | ✓ | ✓ | ✓ |
 | Move task (except below) | ✓ | ✓ | ✓ |
 | Move task to `done` or `cancelled`, reopen | ✓ | — | — |
@@ -245,9 +246,10 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 | **Record a validation** | ✓ | — | — |
 | Run the revalidation scan | ✓ | — | ✓ |
 | Read a brief, a record or history | ✓ | ✓ | ✓ |
-| *Server mode (§9):* **disable a principal**, **link an identity**, **issue, list or revoke a token** | ✓ | — | — |
+| *Server mode (§9):* **disable a principal**, **link an identity**, **issue or revoke a token** | ✓ | — | — |
+| *Server mode (§9):* list tokens (never their secrets) | ✓ | — | — |
 
-A forbidden operation returns `forbidden` and changes nothing. In server mode, every operation in bold also needs a recent login (step-up, [§9.3](09-server-mode.md#93-identities-and-credentials)). Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
+A forbidden operation returns `forbidden` and changes nothing. **The operations in bold are the step-up operations:** in server mode each also needs a recent interactive login ([§9.3](09-server-mode.md#93-identities-and-credentials)). This table is their only definition. Human-only task moves and listing tokens are not step-up operations: they change no decision and no authority. Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
 
 ## 3.8 Independent states
 

@@ -2,7 +2,7 @@
 
 This folder is the design of the Cohivela core: what the parts are, what each part owns, and how the parts talk to each other. Code follows this design. When the code needs to differ, the design changes first, through an [architecture decision record](decisions/README.md).
 
-> **Status: pre-alpha.** The design covers the headless core through the first agent interface. Sections marked *planned* describe a later milestone and may change before that work starts.
+> **Status: pre-1.0.** The headless core and the CLI in local mode are built; server mode ([§9](09-server-mode.md)) is designed. Sections marked *planned* describe a later milestone and may change before that work starts.
 
 ## Reading order
 

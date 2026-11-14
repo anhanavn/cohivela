@@ -12,7 +12,7 @@ Server mode authenticates every request. A missing or bad credential is not `for
 
 - Add the kind `unauthenticated`: no credential; a malformed, expired, revoked or unknown token; an ID token that fails verification; an identity not linked in the workspace; a disabled principal; and, before authentication succeeds, an unknown workspace slug, so slugs cannot be listed.
 - HTTP status 401 with `WWW-Authenticate: Bearer`; CLI exit code **6**; an MCP tool error.
-- The message and details never say which case occurred. The one exception is `rule=recent_login_required`, given only after the ID token verified, when a human-only action needs step-up ([ADR-0014](0014-server-mode-identity.md)). The server logs the internal reason, never the credential.
+- The message and details never say which case occurred. The one exception is `rule=recent_login_required`, given only after the ID token verified, when a step-up operation needs a recent login ([ADR-0014](0014-server-mode-identity.md)). The server logs the internal reason, never the credential.
 
 ## Consequences
 

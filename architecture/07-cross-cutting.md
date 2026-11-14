@@ -7,7 +7,7 @@ Who is trusted for what, stated plainly, because a decision layer is only useful
 | Mode | How the actor is established | What is actually guaranteed |
 |---|---|---|
 | **Local CLI (M1)** | `--as <handle>` or `COHIVELA_ACTOR`, read from the local user's shell | Nothing beyond the operating-system user. Anyone who can run the CLI with the database URL can act as any principal — **including a coding agent with shell access**, which may simply follow an instruction to run `cohivela --as <human> decision accept`. This mode is for development, demos and single-user use |
-| **Server (1.0, designed, [§9](09-server-mode.md))** | OIDC ID tokens for humans, with step-up (a recent login) for human-only actions; issued, revocable tokens for agents and services; database credentials only on the server. The CLI in remote mode and `cohivela mcp` are clients | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee, **under the condition of [§9.1](09-server-mode.md#91-what-10-guarantees-and-under-which-condition)**: agents cannot read a person's CLI login or use their browser session; within the step-up window an agent running as the same OS user can still use a fresh login ([§9.10](09-server-mode.md#910-known-limits-of-10)) |
+| **Server (1.0, designed, [§9](09-server-mode.md))** | OIDC ID tokens for humans, with step-up (a recent login) for the operations in bold in [03 §3.7](03-domain-model.md#37-authority-matrix); issued, revocable tokens for agents and services; database credentials only on the server. The CLI in remote mode and `cohivela mcp` are clients | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee, **under the condition of [§9.1](09-server-mode.md#91-what-10-guarantees-and-under-which-condition)**: agents cannot read a person's CLI login or use their browser session; within the step-up window an agent running as the same OS user can still use a fresh login ([§9.10](09-server-mode.md#910-known-limits-of-10)) |
 
 Public documentation repeats this table. The project never claims more than the current mode guarantees: "only humans decide" means *only principals of kind human*, and until server mode, who acts as that principal is not verified.
 
@@ -16,7 +16,7 @@ Public documentation repeats this table. The project never claims more than the 
 ## 7.2 Tenant isolation
 
 - Every tenant-owned row has `workspace_id`, and every foreign key between tenant rows includes it ([data model](04-data-model.md#41-conventions)). A UUID copied from another workspace cannot be linked.
-- Every query filters by the actor's `workspace_id`. Store functions take the workspace as their first argument after the transaction, which makes the filter harder to forget; a SQL string without it still compiles, so review and the cross-workspace tests remain the check. Until row-level security (M4), **read** isolation depends on these filters; the schema guarantees only that rows cannot be **linked** across workspaces.
+- Every query filters by the actor's `workspace_id`. Store functions take the workspace as their first argument after the transaction, which makes the filter harder to forget; a SQL string without it still compiles, so review and the cross-workspace tests remain the check. Until row-level security (server mode, 1.0), **read** isolation depends on these filters; the schema guarantees only that rows cannot be **linked** across workspaces.
 - A target in another workspace is reported as `not_found`, never `forbidden`, so existence does not leak.
 - Tests create a fresh workspace per test and include at least one cross-workspace negative case per module.
 - Row-level security is added with server mode as a second layer ([§9.5](09-server-mode.md#95-row-level-security)).
@@ -123,7 +123,6 @@ Recorded here so they are designed, not discovered.
 |---|---|
 | Conflict details (latest revision, current hash), a `conflict` on a subject key, and the earlier rejection shown beside a flagged proposal can reveal that a record exists. Harmless while every reader sees the whole workspace; not once per-record permissions exist | After 1.0, with per-record permissions: mask as `not_found` and filter details by the reader's permissions |
 | Content hashes in error details can confirm guessed low-entropy text | After 1.0, with per-record permissions: return hashes only to readers of the content |
-| The MCP server binds to one principal for its life | M2: re-check `disabled_at` on every call |
 | The first proposer names the record owner; changing the owner is not specified | M2: human-only owner change with a reason and a log row |
 | Subject, option and dependency keys appear in URLs and logs | Decided for server mode: keys are identifiers and must not contain secrets ([§9.4](09-server-mode.md#94-requests-and-errors)); further 1.0 limits are listed in [§9.10](09-server-mode.md#910-known-limits-of-10) |
 
