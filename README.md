@@ -155,7 +155,7 @@ Early and subject to change.
 
 ## Contributing
 
-Cohivela is pre-alpha and the core model is still settling. Issues, questions and design discussion are very welcome. For code, please open an issue first so we can agree on the approach before you invest time. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow, conventions and the sign-off requirement, and [GOVERNANCE.md](GOVERNANCE.md) for how decisions are made.
+Cohivela is pre-alpha and the core model is still settling. Issues, questions and design discussion are very welcome: ask in [GitHub Discussions](https://github.com/anhanavn/cohivela/discussions) or open an [issue](https://github.com/anhanavn/cohivela/issues); there is no separate support channel. For code, please open an issue first so we can agree on the approach before you invest time. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow, conventions and the sign-off requirement, and [GOVERNANCE.md](GOVERNANCE.md) for how decisions are made.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 

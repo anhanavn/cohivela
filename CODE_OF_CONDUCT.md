@@ -6,7 +6,7 @@ In short: be welcoming, be respectful of differing viewpoints, accept constructi
 
 ## Reporting
 
-Report unacceptable behavior privately to the project maintainers by email to **support@cohivela.com**, with "Code of Conduct" in the subject. All reports are reviewed promptly and fairly, and the reporter's privacy is respected. Maintainers who are involved in a report do not take part in handling it.
+Report unacceptable behavior privately, never in a public issue, discussion or pull request: open the repository's **Security** tab, choose **Report a vulnerability** and start the title with "Code of Conduct" (only the maintainers can read it), or use GitHub's [Report content](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam) to reach GitHub directly. All reports are reviewed promptly and fairly, and the reporter's privacy is respected. Maintainers who are involved in a report do not take part in handling it.
 
 ## Enforcement
 
