@@ -38,3 +38,6 @@ Small, reversible choices inside a module do not need one.
 | [0011](0011-one-record-per-subject-linear-revisions.md) | One record per subject with linear revisions | Accepted |
 | [0012](0012-sql-without-orm.md) | Hand-written SQL with pgx and embedded migrations | Accepted |
 | [0013](0013-no-model-calls-in-the-core.md) | No model calls in the core | Accepted |
+| [0014](0014-server-mode-identity.md) | Server mode: OIDC for people, issued tokens for agents, credentials on the server | Proposed |
+| [0015](0015-row-level-security-by-workspace.md) | Row-level security keyed on the transaction's workspace | Proposed |
+| [0016](0016-unauthenticated-error-kind.md) | An `unauthenticated` error kind | Proposed |
