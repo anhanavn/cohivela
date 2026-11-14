@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -68,9 +69,23 @@ func TestReportPrintsKindOpAndDetailButNeverTheCause(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			var stderr bytes.Buffer
-			if code := report(&stderr, tt.err); code != tt.wantCode {
+			var stdout, stderr bytes.Buffer
+			if code := report(&stdout, &stderr, true, tt.err); code != tt.wantCode {
 				t.Errorf("exit code = %d, want %d", code, tt.wantCode)
+			}
+			// With --json the error is also one cohivela.error.v1 document on stdout (TEST-E2E-04).
+			code := strings.SplitN(strings.TrimPrefix(tt.wantStderr, "cohivela: "), ":", 2)[0]
+			var doc struct {
+				Schema string `json:"schema"`
+				Error  struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil || doc.Schema != "cohivela.error.v1" || doc.Error.Code != code {
+				t.Errorf("stdout = %q (%v), want a cohivela.error.v1 document with code %s", stdout.String(), err, code)
+			}
+			if strings.Contains(stdout.String(), canary) {
+				t.Errorf("stdout leaks the cause: %q", stdout.String())
 			}
 			if got := stderr.String(); got != tt.wantStderr {
 				t.Errorf("stderr = %q, want %q", got, tt.wantStderr)

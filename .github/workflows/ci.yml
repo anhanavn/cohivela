@@ -1,0 +1,45 @@
+# Runs the same checks a merge into develop needs: make check, then every
+# database and end-to-end test against PostgreSQL 18 (make test-db), with the
+# local development roles. The passwords are the development-only values of
+# deploy/dev/initdb; nothing secret is used.
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: cohivela
+          POSTGRES_PASSWORD: cohivela_dev
+          POSTGRES_DB: cohivela
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cohivela" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      COHIVELA_DATABASE_URL: postgres://cohivela_app:cohivela_app_dev@localhost:5432/cohivela?sslmode=disable
+      COHIVELA_MIGRATE_DATABASE_URL: postgres://cohivela_owner:cohivela_owner_dev@localhost:5432/cohivela?sslmode=disable
+      COHIVELA_TEST_DATABASE_URL: postgres://cohivela_app:cohivela_app_dev@localhost:5432/cohivela_test?sslmode=disable
+      COHIVELA_TEST_MIGRATE_DATABASE_URL: postgres://cohivela_owner:cohivela_owner_dev@localhost:5432/cohivela_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Create the roles and the test database
+        env:
+          PGPASSWORD: cohivela_dev
+        run: psql -v ON_ERROR_STOP=1 -h localhost -U cohivela -d cohivela -f deploy/dev/initdb/01-roles-and-databases.sql
+      - name: make check
+        run: make check
+      - name: make test-db
+        run: make test-db

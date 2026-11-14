@@ -12,6 +12,8 @@ import "github.com/anhanavn/cohivela/internal/platform/errs"
 const (
 	EnvDatabaseURL        = "COHIVELA_DATABASE_URL"
 	EnvMigrateDatabaseURL = "COHIVELA_MIGRATE_DATABASE_URL"
+	EnvWorkspace          = "COHIVELA_WORKSPACE" // CLI default for --workspace
+	EnvActor              = "COHIVELA_ACTOR"     // CLI default for --as (local trust only)
 )
 
 // Config holds the settings read from the environment. A field is empty when
@@ -19,6 +21,8 @@ const (
 type Config struct {
 	DatabaseURL        string // application role; every command except migrate
 	MigrateDatabaseURL string // owner role; migrate only
+	Workspace          string // default workspace slug of the CLI
+	Actor              string // default actor handle of the CLI
 }
 
 // Load reads the settings through getenv, which is os.Getenv in production and
@@ -27,6 +31,8 @@ func Load(getenv func(string) string) Config {
 	return Config{
 		DatabaseURL:        getenv(EnvDatabaseURL),
 		MigrateDatabaseURL: getenv(EnvMigrateDatabaseURL),
+		Workspace:          getenv(EnvWorkspace),
+		Actor:              getenv(EnvActor),
 	}
 }
 

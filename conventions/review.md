@@ -10,7 +10,7 @@ These rules say when a change is reviewed, who reviews it, in which order the re
 | Pull request template with an Evidence section | Exists: `.github/PULL_REQUEST_TEMPLATE.md` |
 | `code-reviewer`, `qa`, `security-reviewer`, `solution-architect`, `architect` and `mentor` agent definitions | Exist in `.claude/agents/`; the role map below says which of them review |
 | Reviews section in the pull request template | Planned; until it exists, each review report is posted as a pull request comment |
-| Continuous integration workflow | Planned; no workflow exists in `.github/` yet |
+| Continuous integration workflow (`.github/workflows/ci.yml`) | Exists; runs `make check` and `make test-db` on pushes and pull requests |
 | Automated sign-off (DCO) check | Planned; today the reviewer checks sign-offs with `git log` |
 | `internal/archtest` | Planned; import rules are checked by reading until it exists |
 
@@ -140,7 +140,7 @@ Merge criteria (REV-VERDICT-02):
 5. Every commit follows Conventional Commits and is signed off ([CONTRIBUTING §4](../CONTRIBUTING.md#4-commits), [§9](../CONTRIBUTING.md#9-developer-certificate-of-origin)).
 6. A change listed under [When to write one](../architecture/decisions/README.md#when-to-write-one) links an accepted ADR (DOC-ADR-01, DOC-ADR-02; SQL-MIG-08 for migrations, GO-DEP-03 for dependencies). Maintainer sign-off never replaces the ADR.
 7. The reviews the role map requires are done, and a human maintainer approved the head commit, by approving the pull request or by pushing the local merge (REV-PROC-07, REV-PROC-08).
-8. A passing CI run, as [CONTRIBUTING §5](../CONTRIBUTING.md#5-pull-requests) requires, once a CI workflow exists *(planned, not enforced yet)*.
+8. A passing CI run, as [CONTRIBUTING §5](../CONTRIBUTING.md#5-pull-requests) requires. For a local `--no-ff` merge, the run on the pushed feature branch counts; a failing run on the merged `develop` is fixed before any further merge.
 
 How to check: `git log --format='%h %s%n%(trailers:key=Signed-off-by)' develop..HEAD` shows a Conventional Commits subject and a sign-off on every commit; the head SHA matches the approved SHA (for a local merge, the SHA in each report title in the merge commit body equals `git rev-parse <merge>^2`); the verdict matches the table for the findings still open.
 

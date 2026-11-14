@@ -79,13 +79,15 @@ All configuration comes from environment variables, validated once at start-up b
 | `COHIVELA_AGENT_DATABASE_URL` | `mcp` (M2) | Agent role. `mcp` checks `current_user` at start and refuses to run as any other role |
 | `COHIVELA_WORKSPACE` | CLI | Default workspace |
 | `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only) |
-| `COHIVELA_LOG_LEVEL` | All | `debug`, `info` (default), `warn`, `error` |
+| `COHIVELA_LOG_LEVEL` | All *(planned; not read yet)* | `debug`, `info` (default), `warn`, `error` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL` | Tests | A dedicated test database |
 | `COHIVELA_REQUIRE_DB` | Tests | `1` turns a skipped database test into a failure |
 
 Connection URLs contain credentials. They are never printed, logged or included in error messages, including parser errors that might echo them.
 
 ## 7.8 Logging and observability
+
+*Planned with server mode; nothing logs yet, and `app.New` takes no logger today.*
 
 - `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in M2, the MCP protocol.
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
@@ -135,7 +137,7 @@ Recorded here so they are designed, not discovered.
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` |
 | Database roles | App role cannot run DDL or mutate immutable rows; agent role cannot decide (M2) | Integration tests under each role |
-| End to end | The M1 scenario (§5.1) through the CLI `run` function, asserting output and exit codes | `cmd/cohivela` tests |
+| End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes | `test/e2e` (`make test-e2e`) |
 
 Rules:
 

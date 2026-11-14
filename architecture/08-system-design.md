@@ -158,7 +158,8 @@ flowchart TB
 
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
-| `adapter/cli` | — | `app` services | `cmd/cohivela` |
+| `adapter/cli` | — | `app` services, `adapter/wire` | `cmd/cohivela` |
+| `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
 | `tenancy` | `workspaces`, `principals` | `idempotency`, `postgres` | adapters (resolve actor), app |
 | `task` | `tasks`, `task_transitions`, `task_subjects` | `idempotency`, `postgres` | adapters, `brief` |
@@ -227,6 +228,7 @@ Arrows mean "imports". The diagram **illustrates** the intended shape; the **rul
 flowchart TB
   cmd["cmd/cohivela"]
   cli["internal/adapter/cli"]
+  wire["internal/adapter/wire"]
   mcp["internal/adapter/mcp"]
   app["internal/app"]
   tenancy["internal/tenancy"]
@@ -248,6 +250,8 @@ flowchart TB
   cli & mcp --> app & errs & config
   app & config & migr --> errs
   cli & mcp --> tenancy & task & decision & validity & brief
+  cli & mcp --> wire
+  wire --> tenancy & task & decision & validity & brief & errs
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
   validity --> decision & tenancy
@@ -721,7 +725,7 @@ sequenceDiagram
   Run->>CLI: dispatch "decision accept"
   CLI->>CLI: parse flags → DecideInput (no I/O)
   CLI->>App: build services (config, pool, clock, ids)
-  App->>PG: Open(ctx, COHIVELA_DATABASE_URL), with the logger built by run on stderr
+  App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (a logger built by run joins with the server, planned)
   CLI->>Ten: ResolveActor(ctx, workspace, --as)
   Ten->>DB: SELECT principal (workspace, handle, not disabled)
   CLI->>Dec: Decide(ctx, actor, input)

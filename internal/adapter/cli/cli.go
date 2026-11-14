@@ -8,12 +8,16 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
+	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
+	"github.com/anhanavn/cohivela/internal/decision"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
@@ -30,11 +34,37 @@ const (
 )
 
 // Usage is the help text printed for -h and for usage errors.
-const Usage = `usage: cohivela <command>
-commands:
-	doctor		check that Cohivela can reach its database
-	migrate up	apply pending database migrations (owner role)
-	migrate status	list migrations and whether each is applied
+const Usage = `usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
+global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
+(--as is local trust only: who runs the CLI is not verified)
+
+operator:
+	doctor				check that Cohivela can reach its database
+	migrate up | status		apply or list database migrations (owner role)
+setup:
+	workspace create <slug> --name --first-human <handle> [--first-human-name]
+	principal add <handle> --kind human|agent|service [--name]
+	principal list
+tasks:
+	task create --title --objective --owner <handle> [--kind] [--assignee <handle>]
+	task show <task-id>
+	task move <task-id> <state> --expected-revision <n> [--reason]
+	task subject add <task-id> <subject-key>
+decisions:
+	decision propose <subject> --title --context --choose key:summary --rationale
+		--expected-latest-revision <n> [--alt key:summary:reason]... [--ref label=url]...
+		[--owner <handle>] [--reconsider --what-changed]
+	decision show <subject> [--revision <n>]
+	decision accept <subject> --revision <n> --hash <hex> [--reason]
+	decision reject <subject> --revision <n> --hash <hex> --reason
+validity:
+	dependency declare <subject> <dependency-key>
+	dependency record <dependency-key> --label (--hash <hex> | --content-file <path>) [--observed-at] [--source]
+	validation record <subject> --revision <n> --hash <hex> --result supported|uncertain|unsupported
+		--checked <dependency>=<seq>... --rationale
+	revalidation scan
+	revalidation list [--state open|resolved|obsolete]
+	brief <task-id>
 `
 
 // doctorTimeout bounds the whole doctor check so an unreachable host never hangs the CLI.
@@ -43,14 +73,53 @@ const doctorTimeout = 5 * time.Second
 // errUsage marks a command line that cannot be run; it prints with the code "usage".
 var errUsage = errors.New("usage")
 
+// commands maps "noun verb" (or a single word) to its handler.
+var commands = map[string]func(*cmd, []string) error{
+	"workspace create":   workspaceCreate,
+	"principal add":      principalAdd,
+	"principal list":     principalList,
+	"task create":        taskCreate,
+	"task show":          taskShow,
+	"task move":          taskMove,
+	"task subject":       taskSubject,
+	"decision propose":   decisionPropose,
+	"decision show":      decisionShow,
+	"decision accept":    decisionDecide(decision.OutcomeAccept),
+	"decision reject":    decisionDecide(decision.OutcomeReject),
+	"dependency declare": dependencyDeclare,
+	"dependency record":  dependencyRecord,
+	"validation record":  validationRecord,
+	"revalidation scan":  revalidationScan,
+	"revalidation list":  revalidationList,
+}
+
+func taskSubject(c *cmd, args []string) error {
+	if len(args) == 0 || args[0] != "add" {
+		return usageError("unknown task subject command; want: task subject add")
+	}
+	return taskSubjectAdd(c, args[1:])
+}
+
 // Run executes one command and returns the process exit code. It writes only
 // to stdout and stderr, so tests drive it without a process.
 func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer) int {
+	g, args, err := splitGlobals(args, cfg)
+	if err != nil {
+		return report(stdout, stderr, g.json, err)
+	}
 	if len(args) == 0 {
+		if g.json {
+			return report(stdout, stderr, true, usageError("no command"))
+		}
 		fmt.Fprint(stderr, Usage)
 		return ExitUsage
 	}
-	var err error
+	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr}
+	defer func() {
+		if c.svc != nil {
+			c.svc.Close()
+		}
+	}()
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, Usage)
@@ -59,11 +128,18 @@ func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 		err = doctor(ctx, cfg, args[1:], stdout)
 	case "migrate":
 		err = migrate(ctx, cfg, args[1:], stdout)
+	case "brief":
+		err = briefGet(c, args[1:])
 	default:
-		err = usageError("unknown command %q", args[0])
+		handler, ok := commands[strings.Join(args[:min(2, len(args))], " ")]
+		if !ok {
+			err = usageError("unknown command %q", strings.Join(args[:min(2, len(args))], " "))
+			break
+		}
+		err = handler(c, args[2:])
 	}
 	if err != nil {
-		return report(stderr, err)
+		return report(stdout, stderr, g.json, err)
 	}
 	return ExitOK
 }
@@ -121,21 +197,29 @@ func usageError(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{errUsage}, a...)...)
 }
 
-// report prints err as "cohivela: <code>: <message>" and returns its exit
+// report prints err as "cohivela: <code>: <message>" on stderr and, with
+// --json, also as a cohivela.error.v1 document on stdout, and returns its exit
 // code. For an errs.Error the message is built from Op and Detail only, never
 // from the cause chain, which may hold database text (GO-ERR-06).
-func report(stderr io.Writer, err error) int {
-	if errors.Is(err, errUsage) {
-		fmt.Fprintf(stderr, "cohivela: %s\n\n%s", err, Usage)
-		return ExitUsage
-	}
+func report(stdout, stderr io.Writer, asJSON bool, err error) int {
+	var doc wire.Error
+	code := ExitFailure
 	var e *errs.Error
-	if !errors.As(err, &e) {
+	switch {
+	case errors.Is(err, errUsage):
+		fmt.Fprintf(stderr, "cohivela: %s\n\n%s", err, Usage)
+		doc, code = wire.NewError("usage", err.Error(), nil), ExitUsage
+	case errors.As(err, &e):
+		fmt.Fprintf(stderr, "cohivela: %s: %s\n", e.Kind, e.Message())
+		doc, code = wire.FromErr(e), exitCode(e.Kind)
+	default:
 		fmt.Fprintln(stderr, "cohivela: internal: unexpected error")
-		return ExitFailure
+		doc = wire.NewError("internal", "unexpected error", nil)
 	}
-	fmt.Fprintf(stderr, "cohivela: %s: %s\n", e.Kind, e.Message())
-	return exitCode(e.Kind)
+	if asJSON {
+		_ = json.NewEncoder(stdout).Encode(doc) // stdout is the caller's; a failed write leaves the exit code as the signal
+	}
+	return code
 }
 
 // exitCode is the single mapping from error kind to exit code (GO-CLI-02).

@@ -54,7 +54,7 @@ Never run `make db-reset`, `make fmt`, `gofmt -w`, `go mod tidy`, a history rewr
 2. Scan every added line and every commit (`git log -p develop..HEAD`) for `DOC-PUBLIC` material before anything else (REV-ORDER-02).
 3. Read the whole diff (`git diff develop...HEAD`) and what it relies on: surrounding functions, callers, the architecture section, the covering tests, and what the diff should have changed but did not (REV-SCOPE-01, REV-SCOPE-02).
 4. Check the evidence in the pull request and re-run it (REV-EVID-01 to REV-EVID-03).
-5. Apply the eight lenses in the order of review.md (REV-ORDER-01), with the checklists for every kind of file in the diff. Complete every lens, or list the skipped ones under *Not checked* (REV-ORDER-03). `internal/archtest` and CI do not exist yet, so import rules and everything else are checked by reading.
+5. Apply the eight lenses in the order of review.md (REV-ORDER-01), with the checklists for every kind of file in the diff. Complete every lens, or list the skipped ones under *Not checked* (REV-ORDER-03). `internal/archtest` does not exist yet, so import rules are checked by reading; the CI workflow (`.github/workflows/ci.yml`) runs `make check` and `make test-db` after a push.
 6. Verify each finding by running it or tracing it to `path:line` (REV-FIND-05). An unverified suspicion is a question.
 7. Choose the verdict mechanically from the open findings and evidence (REV-VERDICT-01).
 

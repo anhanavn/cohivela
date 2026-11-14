@@ -45,15 +45,15 @@ func TestRunUsageAndCommandRouting(t *testing.T) {
 		wantStdout string // substring that must appear in stdout; "" means stdout must be empty
 		wantStderr string // substring that must appear in stderr; "" means stderr must be empty
 	}{
-		{name: "no arguments prints usage to stderr", wantCode: cli.ExitUsage, wantStderr: "usage: cohivela <command>"},
-		{name: "-h prints usage to stdout", args: []string{"-h"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela <command>"},
-		{name: "--help prints usage to stdout", args: []string{"--help"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela <command>"},
-		{name: "help prints usage to stdout", args: []string{"help"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela <command>"},
+		{name: "no arguments prints usage to stderr", wantCode: cli.ExitUsage, wantStderr: "usage: cohivela [--workspace <slug>]"},
+		{name: "-h prints usage to stdout", args: []string{"-h"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela [--workspace <slug>]"},
+		{name: "--help prints usage to stdout", args: []string{"--help"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela [--workspace <slug>]"},
+		{name: "help prints usage to stdout", args: []string{"help"}, wantCode: cli.ExitOK, wantStdout: "usage: cohivela [--workspace <slug>]"},
 		{
 			name:       "unknown command is a usage error",
 			args:       []string{"frobnicate"},
 			wantCode:   cli.ExitUsage,
-			wantStderr: "cohivela: usage: unknown command \"frobnicate\"\n\nusage: cohivela <command>",
+			wantStderr: "cohivela: usage: unknown command \"frobnicate\"\n\nusage: cohivela [--workspace <slug>]",
 		},
 		{
 			name:       "doctor with an argument is a usage error",
