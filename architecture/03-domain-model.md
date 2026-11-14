@@ -29,9 +29,9 @@ flowchart LR
   | `agent` | A coding agent or other model-driven client | No, never |
   | `service` | A deterministic automation (importer, worker) | No |
 
-- An **actor** is the principal performing the current operation, resolved by the adapter before the service is called. A disabled principal cannot act: resolution returns `not_found`, exactly as for an unknown handle or workspace, so the response does not reveal which one it was.
+- An **actor** is the principal performing the current operation, resolved by the adapter before the service is called. A disabled principal cannot act: resolution returns `not_found` in local mode, exactly as for an unknown handle or workspace, so the response does not reveal which one it was; in server mode authentication fails with `unauthenticated` ([§9.4](09-server-mode.md#94-requests-and-errors)).
 
-The kind is the first and coarsest authority check. Roles and delegation are added in M4; they can only narrow what the kind allows, never widen it.
+The kind is the first and coarsest authority check. Roles and delegation may be added after 1.0; they can only narrow what the kind allows, never widen it.
 
 ## 3.2 Decision records and revisions
 
@@ -228,13 +228,14 @@ A **brief** is what an agent reads before working on a task. For each subject th
 
 A brief also carries the `generated_at` time and, per record, the `latest_revision` number an agent must use as `expected_latest_revision` when it proposes. Every free-text field is labeled with its author, the author's kind and `proposed_via` (empty for the reason of a human decision, whose author is always a human), so a reading agent can treat proposal text as data rather than instructions. A rejected option's reason is read at its source: an alternative's rejection reason was written by the proposer of that revision, a reject's reason by the human who decided; the option's summary is always the proposer's. The task's title and objective are labeled with its creator, who may be an agent or a service. Text only a human can write (the reason of an accept, a validation's rationale) is labeled by its author's ID; the schema guarantees the kind.
 
-The brief is built in one read-only snapshot. In M1 the reader must belong to the workspace; per-record permissions and redaction of restricted reasons arrive with M4 and follow invariant 9.
+The brief is built in one read-only snapshot. In M1 the reader must belong to the workspace; per-record permissions and redaction of restricted reasons come after 1.0 and follow invariant 9.
 
 ## 3.7 Authority matrix
 
 | Operation | human | agent | service |
 |---|---|---|---|
-| Create workspace, add principal | ✓ (bootstrap via CLI) | — | — |
+| Create workspace | ✓ (bootstrap via CLI) | — | — |
+| **Add a principal** | ✓ | — | — |
 | Create task (with optional assignee), add subject | ✓ | ✓ | ✓ |
 | Move task (except below) | ✓ | ✓ | ✓ |
 | Move task to `done` or `cancelled`, reopen | ✓ | — | — |
@@ -245,8 +246,10 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 | **Record a validation** | ✓ | — | — |
 | Run the revalidation scan | ✓ | — | ✓ |
 | Read a brief, a record or history | ✓ | ✓ | ✓ |
+| *Server mode (§9):* **disable a principal**, **link an identity**, **issue or revoke a token** | ✓ | — | — |
+| *Server mode (§9):* list tokens (never their secrets) | ✓ | — | — |
 
-A forbidden operation returns `forbidden` and changes nothing. Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
+A forbidden operation returns `forbidden` and changes nothing. **The operations in bold are the step-up operations:** in server mode each also needs a recent interactive login ([§9.3](09-server-mode.md#93-identities-and-credentials)). This table is their only definition. Human-only task moves and listing tokens are not step-up operations: they change no decision and no authority. Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
 
 ## 3.8 Independent states
 

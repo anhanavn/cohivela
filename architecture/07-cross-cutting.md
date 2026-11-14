@@ -7,8 +7,7 @@ Who is trusted for what, stated plainly, because a decision layer is only useful
 | Mode | How the actor is established | What is actually guaranteed |
 |---|---|---|
 | **Local CLI (M1)** | `--as <handle>` or `COHIVELA_ACTOR`, read from the local user's shell | Nothing beyond the operating-system user. Anyone who can run the CLI with the database URL can act as any principal — **including a coding agent with shell access**, which may simply follow an instruction to run `cohivela --as <human> decision accept`. This mode is for development, demos and single-user use |
-| **Local MCP (M2)** | The server binds to one configured `agent` principal and connects with its own URL for the `cohivela_agent` database role; it refuses to start with any other role | Prevents accidental misuse **through MCP only**: that connection cannot write human decisions. The CLI and the application-role credentials remain reachable from the agent's shell, so it is **not** a boundary against an agent that uses its shell, whether hostile or merely obedient to injected text |
-| **Server (M4)** | OIDC for humans; delegated, revocable tokens for agents; credentials stay server-side | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee |
+| **Server (1.0, designed, [§9](09-server-mode.md))** | OIDC ID tokens for humans, with step-up (a recent login) for the operations in bold in [03 §3.7](03-domain-model.md#37-authority-matrix); issued, revocable tokens for agents and services; database credentials only on the server. The CLI in remote mode and `cohivela mcp` are clients | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee, **under the condition of [§9.1](09-server-mode.md#91-what-10-guarantees-and-under-which-condition)**: agents cannot read a person's CLI login or use their browser session; within the step-up window an agent running as the same OS user can still use a fresh login ([§9.10](09-server-mode.md#910-known-limits-of-10)) |
 
 Public documentation repeats this table. The project never claims more than the current mode guarantees: "only humans decide" means *only principals of kind human*, and until server mode, who acts as that principal is not verified.
 
@@ -17,10 +16,10 @@ Public documentation repeats this table. The project never claims more than the 
 ## 7.2 Tenant isolation
 
 - Every tenant-owned row has `workspace_id`, and every foreign key between tenant rows includes it ([data model](04-data-model.md#41-conventions)). A UUID copied from another workspace cannot be linked.
-- Every query filters by the actor's `workspace_id`. Store functions take the workspace as their first argument after the transaction, which makes the filter harder to forget; a SQL string without it still compiles, so review and the cross-workspace tests remain the check. Until row-level security (M4), **read** isolation depends on these filters; the schema guarantees only that rows cannot be **linked** across workspaces.
+- Every query filters by the actor's `workspace_id`. Store functions take the workspace as their first argument after the transaction, which makes the filter harder to forget; a SQL string without it still compiles, so review and the cross-workspace tests remain the check. Until row-level security (server mode, 1.0), **read** isolation depends on these filters; the schema guarantees only that rows cannot be **linked** across workspaces.
 - A target in another workspace is reported as `not_found`, never `forbidden`, so existence does not leak.
 - Tests create a fresh workspace per test and include at least one cross-workspace negative case per module.
-- Row-level security is added before multi-user HTTP access (M4) as a second layer.
+- Row-level security is added with server mode as a second layer ([§9.5](09-server-mode.md#95-row-level-security)).
 
 ## 7.3 Concurrency
 
@@ -76,7 +75,6 @@ All configuration comes from environment variables, validated once at start-up b
 |---|---|---|
 | `COHIVELA_DATABASE_URL` | All commands except `migrate` | Application role |
 | `COHIVELA_MIGRATE_DATABASE_URL` | `migrate` | Owner role |
-| `COHIVELA_AGENT_DATABASE_URL` | `mcp` (M2) | Agent role. `mcp` checks `current_user` at start and refuses to run as any other role |
 | `COHIVELA_WORKSPACE` | CLI | Default workspace |
 | `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only) |
 | `COHIVELA_LOG_LEVEL` | All *(planned; not read yet)* | `debug`, `info` (default), `warn`, `error` |
@@ -93,7 +91,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
 - Every log line of one operation shares an `op_id`: a UUIDv7 that the adapter takes from the injected `ids.Generator` per command, MCP tool call or HTTP request and attaches to the logger it passes down.
 - The logger is built once by the entry point on stderr and injected through `app.New`; nothing logs through a global default logger.
-- Metrics and tracing (OpenTelemetry) arrive with the long-running server (M4). The CLI does not need them.
+- Metrics and tracing (OpenTelemetry) may follow the server; 1.0 has structured logs and health endpoints ([§9.7](09-server-mode.md#97-operations)). The CLI does not need them.
 - No telemetry is sent anywhere, ever, unless an operator explicitly enables it; content is never included.
 
 ## 7.9 Limits
@@ -123,11 +121,10 @@ Recorded here so they are designed, not discovered.
 
 | Limit | Close by |
 |---|---|
-| Conflict details (latest revision, current hash), a `conflict` on a subject key, and the earlier rejection shown beside a flagged proposal can reveal that a record exists. Harmless while every reader sees the whole workspace; not once per-record permissions exist | M4: mask as `not_found` and filter details by the reader's permissions |
-| Content hashes in error details can confirm guessed low-entropy text | M4: return hashes only to readers of the content |
-| The MCP server binds to one principal for its life | M2: re-check `disabled_at` on every call |
+| Conflict details (latest revision, current hash), a `conflict` on a subject key, and the earlier rejection shown beside a flagged proposal can reveal that a record exists. Harmless while every reader sees the whole workspace; not once per-record permissions exist | After 1.0, with per-record permissions: mask as `not_found` and filter details by the reader's permissions |
+| Content hashes in error details can confirm guessed low-entropy text | After 1.0, with per-record permissions: return hashes only to readers of the content |
 | The first proposer names the record owner; changing the owner is not specified | M2: human-only owner change with a reason and a log row |
-| Subject, option and dependency keys may contain sensitive names | Before the first release: decide whether keys are identifiers (loggable) or content (not) |
+| Subject, option and dependency keys appear in URLs and logs | Decided for server mode: keys are identifiers and must not contain secrets ([§9.4](09-server-mode.md#94-requests-and-errors)); further 1.0 limits are listed in [§9.10](09-server-mode.md#910-known-limits-of-10) |
 
 ## 7.11 Testing strategy
 
@@ -136,7 +133,7 @@ Recorded here so they are designed, not discovered.
 | Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching. Hashes, fingerprints, request hashes and option-key normalization have **golden test vectors** (fixed input → fixed bytes), so an encoder or library change cannot alter them silently | `*_test.go` next to the rules; no database; table-driven |
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` |
-| Database roles | App role cannot run DDL or mutate immutable rows; agent role cannot decide (M2) | Integration tests under each role |
+| Database roles | App role cannot run DDL or mutate immutable rows; in server mode, row-level security hides other workspaces and `serve` refuses a role that bypasses it | Integration tests under each role |
 | End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes | `test/e2e` (`make test-e2e`) |
 
 Rules:

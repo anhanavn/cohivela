@@ -170,7 +170,7 @@ The scan reads a record's open items `FOR UPDATE`, and closing is a conditional 
 
 ## 4.7 Platform: `idempotency_keys`
 
-PK `(workspace_id, principal_id, operation, key)`; `operation` (`a-z . _`, starting with a letter, up to 64 characters, e.g. `task.create`), `key` (the idempotency key format of [§7.9](07-cross-cutting.md#79-limits)), `request_hash` (32 bytes), `result_ref` (1–128 characters, e.g. a UUID or `decision_id:revision_no`; NULL only between the claim and the effect inside one transaction), `created_at`. FK `(workspace_id, principal_id)` → `principals`. `result_ref` is the only mutable column. See [cross-cutting](07-cross-cutting.md#74-idempotency). Rows are kept for at least 7 days; a cleanup job arrives with the worker (M3). Until then they are kept indefinitely.
+PK `(workspace_id, principal_id, operation, key)`; `operation` (`a-z . _`, starting with a letter, up to 64 characters, e.g. `task.create`), `key` (the idempotency key format of [§7.9](07-cross-cutting.md#79-limits)), `request_hash` (32 bytes), `result_ref` (1–128 characters, e.g. a UUID or `decision_id:revision_no`; NULL only between the claim and the effect inside one transaction), `created_at`. FK `(workspace_id, principal_id)` → `principals`. `result_ref` is the only mutable column. See [cross-cutting](07-cross-cutting.md#74-idempotency). Rows are kept for at least 7 days. Server mode adds `cohivela maintenance prune-idempotency`, run by the operator with the owner role ([§9.7](09-server-mode.md#97-operations)); until then they are kept indefinitely.
 
 ## 4.8 Mutable columns
 
@@ -201,17 +201,16 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 |---|---|---|
 | `cohivela_owner` | `cohivela migrate` | Owns the schema; DDL |
 | `cohivela_app` | CLI commands, `serve`, `worker` | `SELECT, INSERT` on all Cohivela tables (none on `goose_db_version`); **column-level** `UPDATE` only on the mutable columns in §4.8; no table-level `UPDATE`; no `DELETE`; no DDL |
-| `cohivela_agent` *(M2)* | `cohivela mcp`, via its own URL ([cross-cutting](07-cross-cutting.md#77-configuration)) | `SELECT` on the tables needed for briefs, on `principals` (to resolve itself) and on `idempotency_keys` (to replay); `INSERT` on `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches`, `idempotency_keys`, `tasks`, `task_transitions`, `task_subjects`; column-level `UPDATE` only on `decision_records (latest_revision_no)`, `tasks (state, revision, updated_at)` and `idempotency_keys (result_ref)`. Nothing on `human_decisions`, `validation_*`, `dependency_versions`, `decision_dependencies` or `principals` writes |
 
-Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`; the agent role (M2) cannot insert a human decision, cannot set `accepted_revision_no`, and cannot write dependency declarations.
+Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`.
 
-Row-level security policies keyed on `workspace_id` are added before the first multi-user HTTP access (M4), and tested under the application role.
+Row-level security policies keyed on `workspace_id` are added with server mode ([§9.5](09-server-mode.md#95-row-level-security)) and tested under the application role. The application role then also gets `SELECT` on `goose_db_version`, so `serve` can check the schema is current.
 
 ### Creating the roles
 
 Roles are cluster-level objects, so migrations cannot create them; migrations only grant to them.
 
-- **Development:** the Compose init script (`deploy/dev/initdb/01-roles-and-databases.sql`) creates `cohivela_owner` and `cohivela_app` with development-only passwords (`cohivela_agent` arrives with M2), makes `cohivela_owner` the owner of both the development and test databases, and revokes `CONNECT` and `TEMPORARY` on them from `PUBLIC`, so the application role cannot create even temporary tables. The `.env.example` URLs point at the matching roles.
+- **Development:** the Compose init script (`deploy/dev/initdb/01-roles-and-databases.sql`) creates `cohivela_owner` and `cohivela_app` with development-only passwords, makes `cohivela_owner` the owner of both the development and test databases, and revokes `CONNECT` and `TEMPORARY` on them from `PUBLIC`, so the application role cannot create even temporary tables. The `.env.example` URLs point at the matching roles.
 - **Self-hosting:** an operator guide (planned, before the first release) will give the exact `CREATE ROLE` and `GRANT CONNECT` statements to run once as a superuser before `cohivela migrate up`.
 - **Tests:** `make test-db` runs `cohivela migrate up` against the test database with the owner URL **before** `go test`, then the tests connect with the application-role URL.
 

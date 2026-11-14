@@ -66,30 +66,28 @@ Exit codes are stable. A value never changes meaning once released.
 | 3 | Conflict: re-read and retry | `revision_conflict`, `idempotency_conflict`, `conflict` |
 | 4 | Not allowed | `forbidden` |
 | 5 | Not found | `not_found` |
+| 6 | Not authenticated *(server mode, designed)* | `unauthenticated` |
 
-## 6.2 MCP (M2)
+## 6.2 MCP *(designed for 1.0, not built)*
 
-`cohivela mcp` runs a Model Context Protocol server over **stdio**, started by the coding agent as a child process. It binds to exactly one principal of kind `agent` for its whole life and refuses to start for any other kind.
+`cohivela mcp` runs a Model Context Protocol server over **stdio**, started by the coding agent as a child process. It is a client of the server ([§9.6](09-server-mode.md#96-clients)): it needs `COHIVELA_SERVER_URL`, `COHIVELA_WORKSPACE` and an agent token in `COHIVELA_TOKEN`, never a database URL, and refuses to start unless the token's principal is of kind `agent`.
 
-| Tool | Service call | Effect |
+| Tool | Service call (through the API) | Effect |
 |---|---|---|
 | `get_task_brief` | `brief.Get` | Read |
-| `get_decision` | `decision.Show` | Read |
-| `search_decisions` | `search.Query` | Read, bounded to 20 hits |
+| `get_task` | `task.Get` | Read |
+| `create_task` | `task.Create` | Creates a task; takes `idempotency_key` |
+| `add_task_subject` | `task.AddSubject` | Adds a subject; takes `idempotency_key` |
+| `show_decision` | `decision.Show` | Read |
 | `propose_decision` | `decision.Propose` | Creates a `proposed` revision; requires `expected_latest_revision` and `idempotency_key` |
-| `list_tasks` | `task.List` | Read |
-| `update_task_state` | `task.Transition` | Only transitions allowed for agents |
 
-There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions. Tool descriptions are hints for the model, not controls: authority is enforced by the service and by the database role regardless of what a tool description says.
+There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions, and the server refuses those operations for an agent anyway. Tool descriptions are hints for the model, not controls. Search and listing tools arrive with search (M2). Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when the work package starts.
 
-Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when M2 starts.
+## 6.3 HTTP API *(designed for 1.0, not built)*
 
-## 6.3 HTTP API (M4, planned)
+The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies with the CLI's fields, expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
 
-- JSON over HTTPS, versioned under `/v1`. Resources mirror the services: `/v1/tasks`, `/v1/decisions/{subject}`, `/v1/decisions/{subject}/revisions`, `/v1/decisions/{subject}/revisions/{n}/decision`, `/v1/dependencies/{key}/versions`, `/v1/validations`, `/v1/revalidation-items`, `/v1/tasks/{id}/brief`.
-- Writes carry `If-Match: <revision>` for expected revisions and `Idempotency-Key` for creates.
-- Identity comes from OIDC sessions (humans) and delegated tokens (agents). A workspace in a URL selects a target; it never establishes identity.
-- **The web dashboard and every other client use only this public API.** No client gets a private endpoint, so anything the dashboard can do, a script can do with the same rights.
+**The web dashboard and every other client use only this public API.** No client gets a private endpoint, so anything the dashboard can do, a script can do with the same rights.
 
 ## 6.4 Error model
 
@@ -97,13 +95,14 @@ Every service error wraps exactly one kind from `platform/errs`. Adapters map ki
 
 | Kind | Meaning | CLI exit | HTTP | MCP |
 |---|---|---|---|---|
-| `invalid` | Input breaks a rule; fix the input | 2 | 400 / 422 | tool error result |
+| `invalid` | Input breaks a rule; fix the input | 2 | 400 | tool error result |
 | `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
+| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)) | 6 | 401 | tool error result |
 | `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
-| `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 / 412 | tool error result |
+| `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 | tool error result |
 | `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |
 | `conflict` | Unique constraint on a natural key (e.g. handle taken) | 3 | 409 | tool error result |
-| `unavailable` | Database unreachable, timeout, exhausted retries | 1 | 503 | protocol error |
+| `unavailable` | Database unreachable, timeout, exhausted retries; with `rule=rate_limited`, too many requests | 1 | 503; 429 when rate limited | protocol error |
 
 Domain errors in MCP are returned as tool results with `isError` set and a structured body, because the model needs to read and act on them. Only transport failures become protocol errors. No custom protocol error numbers are invented.
 
