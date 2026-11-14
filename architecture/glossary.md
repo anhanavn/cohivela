@@ -20,7 +20,9 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Expected revision** | The revision a write was based on. A mismatch fails with `revision_conflict` instead of overwriting |
 | **Human decision** | `accept` or `reject` of one exact revision and content hash, by a human, final |
 | **Idempotency key** | A caller-chosen key that makes retrying a create safe: same key and request return the original result |
+| **Identity** | In server mode, the link from an OIDC issuer and subject to one human principal of one workspace ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Lifecycle** | Whether a decision record is `active` or `archived` (archiving arrives after M1); independent of revision status and validity |
+| **Local mode** | The CLI with a database URL and `--as`; verifies no one; for development, demos and single-user use |
 | **Module** | A Go package under `internal/` that owns specific tables and exposes an application service |
 | **Not acknowledged** | Flag on a revision that chooses a previously rejected option without declaring a reconsideration |
 | **Omission** | An explicit statement in a brief that something expected is missing, e.g. a subject with no decision record |
@@ -29,12 +31,16 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Proposed** | Status of the latest revision of a record while no human has decided it |
 | **Reconsideration** | A revision that deliberately brings back a rejected option and states what changed |
 | **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when its most recent verdict is a rejection — as an alternative of an accepted revision, or as the choice of a rejected revision |
+| **Remote mode** | The CLI as a client of a server, chosen by `COHIVELA_SERVER_URL` ([§9.6](09-server-mode.md#96-clients)) |
 | **Revalidation item** | A routed work item telling a decision's owner that a dependency it was validated against has changed |
 | **Revision** | One immutable proposed answer within a decision record, numbered from 1 |
 | **Scan** | The idempotent command that derives validity for all decisions and creates or closes revalidation items |
+| **Server mode** | Running `cohivela serve`, which holds the database credentials and authenticates every request ([§9](09-server-mode.md)) |
+| **Step-up** | The rule that a human-only action in server mode needs a recent interactive login ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Subject key** | Stable, unique-per-workspace identifier of a decision record's question |
 | **Superseded** | Status of a previously accepted revision after a later revision was accepted |
 | **Task** | A unit of work that declares the decision subjects it depends on. Not an issue-tracker replacement |
+| **Token** | In server mode, a secret a person issues to an agent or service principal; expires and can be revoked ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Validation** | An immutable human observation that an accepted revision is supported, uncertain or unsupported against exact dependency versions |
 | **Validity** | Derived state of a decision's accepted revision relative to its dependencies: `not_applicable`, `not_tracked`, `unknown`, `current`, `needs_revalidation`, `uncertain`, `invalidated` |
 | **Workspace** | The tenant boundary. Nothing links across workspaces |

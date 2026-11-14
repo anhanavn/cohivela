@@ -1,120 +1,182 @@
 # 9. Server mode (1.0)
 
-Server mode is how a team runs Cohivela for real: one `cohivela serve` process holds the database credentials, people log in with their organization's OIDC provider, and agents hold only a revocable token. It is the first mode in which **"only humans decide" is enforced**, not just stated ([trust model](07-cross-cutting.md#71-trust-model)). Local mode stays for development, demos and single-user use, and keeps its warning.
+> **Status: designed for 1.0, not built.** Nothing on this page exists in the code yet. [ADR-0014](decisions/0014-server-mode-identity.md) to [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md) are proposed.
 
-Scope for 1.0: one team runs one server against its own PostgreSQL. Hosting many teams as a service is out of scope.
+Server mode is how a team runs Cohivela for real: one `cohivela serve` process holds the database credentials, people log in with their organization's OIDC provider, and agents hold only a token a person issued. It is the first mode that **enforces** "only humans decide" ([trust model](07-cross-cutting.md#71-trust-model)) under the condition stated in §9.1. Local mode stays for development, demos and single-user use, and keeps its warning.
 
-## 9.1 What 1.0 guarantees
+Scope for 1.0: one team runs one server against its own PostgreSQL. A hosted service for many teams, the web dashboard, search and import (M2) and the worker (M3) are not part of 1.0.
+
+## 9.1 What 1.0 guarantees, and under which condition
+
+**Condition.** An agent must not be able to read the configuration directory where a person's CLI keeps its login, nor use that person's browser session. Run agents under a separate operating-system account, in a container or in a VM. When an agent runs as the same OS user as a person, the step-up rule below still blocks human-only actions with a stolen refresh token, but not within the step-up window (§9.10).
 
 | Guarantee | Mechanism |
 |---|---|
-| An agent cannot accept, reject, validate or declare | Agents hold only an agent token. The token authenticates as a principal of kind `agent`, and the services refuse those operations for that kind ([§3.7](03-domain-model.md#37-authority-matrix)) |
-| An agent cannot pretend to be a human | Human requests authenticate with an OIDC ID token signed by the configured issuer; `--as` has no effect in server mode. Database credentials exist only on the server |
-| A request reaches only its own workspace | The workspace in the URL selects the target; the credential must belong to it, or the request is `not_found`. Composite keys ([ADR-0007](decisions/0007-tenant-isolation-composite-keys.md)) and row-level security ([§9.5](#95-row-level-security)) back this up in the database |
-| A leaked agent token can be stopped | Tokens expire (at most 365 days) and a human revokes them; revocation takes effect on the next request |
+| An agent cannot accept, reject, validate or declare | Agents hold only an agent token, which authenticates as a principal of kind `agent`; the services refuse those operations for that kind ([§3.7](03-domain-model.md#37-authority-matrix)) |
+| A stolen login cannot be used to decide | Every human-only action needs an ID token whose `auth_time` is at most 10 minutes old (**step-up**, §9.3). Refreshing a token keeps its original `auth_time`, so a refresh token alone cannot satisfy it |
+| An agent cannot pretend to be a human | Database credentials exist only on the server. People authenticate with an OIDC ID token from the configured issuer; `--as` is refused in remote mode |
+| A request reaches only its own workspace | A credential authenticates only within the workspace in the URL. Composite keys ([ADR-0007](decisions/0007-tenant-isolation-composite-keys.md)) and row-level security (§9.5) back this up in the database |
+| Leaked tokens and departed people can be stopped | Agent tokens expire (at most 365 days) and a person revokes them; a person disables another principal. Both take effect on the next request |
 
-What it does **not** guarantee: that the person behind an OIDC login is who the identity provider says (that is the provider's job); that someone with shell access to the server host or its database credentials cannot act as anyone (operators are trusted); that text written by agents is true (it is data, labeled with its author).
+What it does **not** guarantee: that the person behind an OIDC login is who the provider says (the provider's job); that operators, or anyone with the server's database credentials, cannot act as anyone; that agent-written text is true (it is data, labeled with its author).
 
 ## 9.2 Deployment
 
 ```mermaid
 flowchart LR
   human["Person: cohivela CLI<br/>(OIDC login)"] -- "HTTPS, Bearer ID token" --> proxy
-  agent["Coding agent: cohivela mcp / CLI<br/>(agent token)"] -- "HTTPS, Bearer agent token" --> proxy
-  proxy["TLS terminator<br/>(reverse proxy) or built-in TLS"] --> serve["cohivela serve<br/>HTTP API /v1"]
+  agent["Coding agent: cohivela mcp or CLI<br/>(agent token)"] -- "HTTPS, Bearer agent token" --> proxy
+  proxy["TLS: reverse proxy<br/>or built-in"] --> serve["cohivela serve<br/>HTTP API /v1"]
   serve -- "application role" --> pg[("PostgreSQL 18")]
   human -. "authorization code + PKCE" .-> idp["OIDC provider"]
-  serve -. "discovery, JWKS" .-> idp
+  serve -. "discovery, JWKS (HTTPS)" .-> idp
 ```
 
-- One binary, one process. `cohivela serve` listens on `COHIVELA_HTTP_ADDR`. It serves plain HTTP only on a loopback address, for a reverse proxy on the same host; on any other address it requires TLS (`COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE`) and refuses to start without it.
-- The server connects with the application role (`COHIVELA_DATABASE_URL`). Migrations stay a separate operator step with the owner role (`cohivela migrate up`); `serve` refuses to start while a migration is pending.
-- Clients never hold a database URL. Machines where agents run need only `COHIVELA_SERVER_URL` and an agent token.
+- One binary, one process: `cohivela serve` listens on `COHIVELA_HTTP_ADDR`. Plain HTTP is allowed only on a loopback IP literal (`127.0.0.0/8`, `::1`) for a reverse proxy on the same host, or with the explicit opt-in `COHIVELA_HTTP_ALLOW_PLAINTEXT=1`, which logs a warning at every start. Otherwise it requires `COHIVELA_TLS_CERT_FILE` and `COHIVELA_TLS_KEY_FILE` and refuses to start without them. An empty host or `0.0.0.0` is not loopback.
+- At start, `serve` refuses to run unless its database role is not a superuser, has no `BYPASSRLS`, owns no Cohivela table and is not a member of `cohivela_owner` (row-level security would otherwise be bypassed silently), and unless the schema is at the latest migration (read from `goose_db_version`, on which the application role gets `SELECT`).
+- Migrations stay a separate operator step with the owner role (`cohivela migrate up`).
+- Machines where agents run need only `COHIVELA_SERVER_URL`, `COHIVELA_WORKSPACE` and an agent token; never a database URL.
 
 ## 9.3 Identities and credentials
 
-**Humans** authenticate with OIDC, with any standard OIDC provider ([ADR-0014](decisions/0014-server-mode-identity.md)).
+### People: OIDC
 
-- The server is configured with one issuer (`COHIVELA_OIDC_ISSUER`) and the client ID the CLI uses (`COHIVELA_OIDC_CLIENT_ID`). It discovers the provider's keys (JWKS) and verifies every ID token: signature, `iss`, `aud` equal to the client ID, `exp` and `iat` with at most 60 seconds of clock skew.
-- An **identity** links `(issuer, subject)` to one human principal of one workspace. The `sub` claim is the identity; email and name claims are never used to match, because providers let users change them.
-- The CLI obtains tokens itself with the authorization code flow, PKCE and a loopback redirect (RFC 8252), and refreshes them with the provider's refresh token. The server is stateless: it keeps no sessions.
+- One configured issuer (`COHIVELA_OIDC_ISSUER`, `https` only) and the client ID the CLI uses (`COHIVELA_OIDC_CLIENT_ID`). Any standard OIDC provider; multi-tenant "common" issuers are not supported.
+- The server verifies every ID token with `go-oidc` and checks, explicitly where the library does not: the signature with an algorithm from the provider's discovery document, limited to `RS256`, `PS256` and `ES256`; `iss` equal to the issuer; `aud` containing the client ID and, when `aud` has more than one value, `azp` equal to the client ID; `exp` in the future; `iat` at most 60 seconds in the future; a lifetime (`exp − iat`) of at most 24 hours. The JWKS is refreshed at most once a minute for an unknown `kid`, so random tokens cannot turn into traffic against the provider.
+- An **identity** links `(issuer, subject)` to one human principal of one workspace. Only `sub` identifies; email and name claims are never used to match.
+- **Step-up.** For a human-only action (§3.7: accept, reject, validate, declare, add or disable a principal, link an identity, issue or revoke a token), the ID token must carry `auth_time` no older than `COHIVELA_STEP_UP_MAX_AGE` (default 10 minutes, at most 60). Otherwise the server answers `unauthenticated` with `rule=recent_login_required` — said only after the token has verified, so it reveals nothing to a stranger. The CLI then runs a fresh login with `prompt=login` and `max_age=0` and retries with the same idempotency key. Providers must honor `max_age` and return `auth_time`, as OIDC Core requires.
 
-**Agents and services** authenticate with **tokens** a human issues.
+### Agents and services: tokens
 
-- A token is `chv_<id>_<secret>`: a UUIDv7 and 32 random bytes from `crypto/rand`, both base32 without padding. The secret is shown once, when created. The database stores only `SHA-256("cohivela.token.v1\n" ‖ secret)`; the server compares in constant time.
-- A token belongs to one principal of kind `agent` or `service` (structural: a constant kind column and a foreign key, as for humans-only keys). Humans have no tokens.
-- Every token has a label, an expiry (1 to 365 days; default 90), the human who issued it (humans only, structural) and, once revoked, who revoked it and when. Expired or revoked tokens fail authentication.
-- Only humans issue and revoke tokens, for agent or service principals of their own workspace.
-
-**Bootstrap.** The operator creates the workspace on the server host with the application role, binding the first human to an identity: `cohivela workspace create <slug> --name … --first-human <handle> --first-human-issuer <iss> --first-human-subject <sub>`. That human then logs in and adds everyone else through the API. A disabled principal fails authentication like an unknown one.
+- A token is `chv_<id>_<secret>`: a UUIDv7 and 32 bytes from `crypto/rand`, both lower-case base32 without padding, decoded strictly. The secret is shown once, when issued.
+- The database stores `SHA-256("cohivela.token.v1\n" ‖ secret bytes)`, a third hash form beside the two of [§7.5](07-cross-cutting.md#75-content-hashing). The server computes the hash before the lookup and compares in constant time, so an unknown ID costs the same work as a known one.
+- A token belongs to one principal of kind `agent` or `service` (a `holder_kind` column with `CHECK (holder_kind IN ('agent', 'service'))` and a composite foreign key to `principals (workspace_id, id, kind)`). People have no tokens.
+- Every token has a label, an expiry of 1 to 365 days (default 90) and the person who issued it (humans only, structural). Revocation is a row in an append-only `token_revocations` table, so no update can clear it.
 
 ### Tables (owned by `tenancy`)
 
 | Table | Columns | Notes |
 |---|---|---|
-| `identities` | `workspace_id`, `principal_id`, `principal_kind` (`human`, structural), `issuer` (1–2,048 characters, `https://`), `subject` (1–255 characters), `created_by`, `created_at` | PK `(workspace_id, issuer, subject)`; `UNIQUE (workspace_id, principal_id, issuer)`. Immutable in 1.0 |
-| `tokens` | `workspace_id`, `id`, `principal_id`, `holder_kind` (`agent`\|`service`, structural), `label` (1–200 characters), `secret_hash` (32 bytes), `created_by` + `creator_kind` (humans only), `created_at`, `expires_at`, `revoked_at`, `revoked_by` + `revoker_kind` | PK `(id)`, `UNIQUE (workspace_id, id)`. Mutable: `revoked_at`, `revoked_by` only, set once (`CHECK` that both are set together) |
+| `identities` | `workspace_id`, `principal_id`, `principal_kind` (`human`, structural), `issuer` (1–2,048 characters, `https://`), `subject` (1–255 characters), `created_by` + `creator_kind` (humans only), `created_at` | PK `(workspace_id, issuer, subject)`; `UNIQUE (workspace_id, principal_id, issuer)`. Immutable |
+| `tokens` | `workspace_id`, `id`, `principal_id`, `holder_kind`, `label` (1–200 characters), `secret_hash` (32 bytes), `created_by` + `creator_kind` (humans only), `created_at`, `expires_at` (`CHECK` 1–365 days after `created_at`) | PK `(id)`, `UNIQUE (workspace_id, id)`. Immutable |
+| `token_revocations` | `workspace_id`, `token_id`, `revoked_by` + `revoker_kind` (humans only), `revoked_at` | PK `(workspace_id, token_id)`; FK to `tokens`. Immutable; `INSERT` only |
+
+**Disabling a principal** is a human-only operation (`principal disable <handle> --reason`) that sets the existing `principals.disabled_at` once; a disabled principal cannot act, in any mode.
+
+**Bootstrap.** On the server host, the operator creates the workspace with the application role and binds the first human to an identity: `cohivela workspace create <slug> --name … --first-human <handle> --first-human-issuer <iss> --first-human-subject <sub>`; the issuer must equal `COHIVELA_OIDC_ISSUER`. A person learns their own `sub` from `cohivela login`, which prints the issuer and subject of the ID token it obtained, locally, before contacting the server. That human then adds everyone else through the API.
+
+### Idempotency (§7.4)
+
+| Operation | Key | A replay returns |
+|---|---|---|
+| `token issue` | yes | the token's document **without** the secret, with `secret_shown: false`; the CLI tells the person to revoke it and issue a new one |
+| `token revoke` | no | naturally idempotent: revoking a revoked token returns the existing revocation |
+| `identity link`, `principal disable` | yes | the original result |
 
 ## 9.4 Requests and errors
 
-- Every request names its workspace in the path: `/v1/workspaces/{slug}/…`. The server resolves the slug, then authenticates the `Authorization: Bearer …` credential **within that workspace**: an ID token through `identities`, a `chv_` token through `tokens`. The result is the same `tenancy.Actor` the CLI builds, passed to the same services.
-- A new error kind, **`unauthenticated`**: no credential, a malformed, expired, revoked or unknown one, an identity not linked in this workspace, or a disabled principal. HTTP 401, CLI exit code 6, MCP tool error. The message never says which of these it was, so it cannot be used to probe ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)).
-- An unknown workspace slug is `not_found` (404), the same as a workspace the credential does not belong to.
-- Request bodies are JSON, at most 1 MiB, decoded strictly (unknown fields are `invalid`). Expected revisions, idempotency keys and every other input are body fields, so the request hash covers them as in the CLI; `Idempotency-Key` is a header and required where §7.4 lists the operation.
-- Responses are the same versioned documents as the CLI's `--json` output (`internal/adapter/wire`), with the HTTP status of §6.4. A brief over HTTP is byte-for-byte the CLI's `cohivela.brief.v1`.
+- Every route except `/healthz` and `/readyz` names its workspace: `/v1/workspaces/{slug}/…`. The server resolves the slug (the one read before a workspace is set, §9.5), then authenticates `Authorization: Bearer …` **within that workspace**: an ID token through `identities`, a `chv_` token through `tokens`.
+- **Before authentication succeeds, every failure is `unauthenticated`**, including an unknown slug, so a caller without a credential cannot list workspaces. After it, a resource that does not exist is `not_found`. A credential valid in another workspace is simply not valid here: `unauthenticated`.
+- The result is the same `tenancy.Actor` the CLI builds, passed to the same services. `adapter/httpapi` verifies ID tokens before any transaction (no network call inside a transaction); `tenancy` then matches the identity or token in the workspace's transaction.
+- Bodies are JSON (`Content-Type: application/json`), at most 1 MiB, decoded strictly: an unknown field is `invalid`. Request documents carry the same fields as the CLI's flags, with handles where the CLI takes handles; the expected revision of a proposal or a task move is a body field. The idempotency key is the `Idempotency-Key` header, required for every operation of §7.4, and part of the request scope exactly as in the CLI.
+- Responses are the CLI's `--json` documents (`internal/adapter/wire`); a brief over HTTP is the same `cohivela.brief.v1`.
+
+| Kind | HTTP status |
+|---|---|
+| `invalid` (also a body over 1 MiB, a bad `Content-Type`, malformed JSON) | 400 |
+| `unauthenticated` | 401, with `WWW-Authenticate: Bearer` |
+| `forbidden` | 403 |
+| `not_found` (also an unknown route under a valid workspace) | 404 |
+| `revision_conflict`, `idempotency_conflict`, `conflict` | 409 |
+| `unavailable` with `rule=rate_limited` | 429, with `Retry-After` |
+| `unavailable` (also the 30-second request deadline) | 503 |
 
 ### Routes
 
-| Method and path | Service call | Who |
-|---|---|---|
-| `GET /v1/me` | the authenticated actor | any |
-| `GET\|POST /v1/workspaces/{ws}/principals` | `ListPrincipals`, `AddPrincipal` | any \| human |
-| `POST /v1/workspaces/{ws}/principals/{handle}/identities` | link an identity (new) | human |
-| `POST /v1/workspaces/{ws}/tokens`, `POST …/tokens/{id}/revoke`, `GET …/tokens` | issue, revoke, list (new; secrets are never listed) | human |
-| `POST /v1/workspaces/{ws}/tasks`, `GET …/tasks/{id}`, `POST …/tasks/{id}/transitions`, `POST …/tasks/{id}/subjects`, `GET …/tasks/{id}/brief` | `task.Create`, `Get`, `Transition`, `AddSubject`, `brief.Get` | per §3.7 |
-| `POST /v1/workspaces/{ws}/decisions/{subject}/revisions`, `GET …/decisions/{subject}`, `POST …/decisions/{subject}/revisions/{n}/decision` | `Propose`, `Show`, `Decide` | per §3.7 |
-| `POST /v1/workspaces/{ws}/decisions/{subject}/dependencies`, `POST …/dependencies/{key}/versions`, `POST …/decisions/{subject}/validations` | `Declare`, `RecordVersion`, `Validate` | per §3.7 |
-| `POST /v1/workspaces/{ws}/revalidation/scan`, `GET …/revalidation/items?state=` | `Scan`, `ListItems` | per §3.7 |
-| `GET /healthz`, `GET /readyz` | liveness; readiness (database reachable, schema current) | unauthenticated, no data |
+All paths below start with `/v1/workspaces/{ws}`. "Human" marks the human-only actions that also need step-up.
 
-Subject and dependency keys contain `/` and `:`; in a path they are percent-encoded as one segment.
+| Method and path | Operation | Who |
+|---|---|---|
+| `GET /me` | the authenticated actor | any |
+| `GET /principals`, `POST /principals`, `POST /principals/{handle}/disable` | list, add, disable | any, human, human |
+| `POST /principals/{handle}/identities` | link an identity | human |
+| `GET /tokens`, `POST /tokens`, `POST /tokens/{id}/revoke` | list (never secrets), issue, revoke | human |
+| `POST /tasks`, `GET /tasks/{id}`, `POST /tasks/{id}/transitions`, `POST /tasks/{id}/subjects`, `GET /tasks/{id}/brief` | `task.Create`, `Get`, `Transition`, `AddSubject`, `brief.Get` | per §3.7 |
+| `POST /decisions/{subject}/revisions`, `GET /decisions/{subject}`, `POST /decisions/{subject}/revisions/{n}/decision` | `Propose`, `Show`, `Decide` | per §3.7 |
+| `POST /decisions/{subject}/dependencies`, `POST /dependencies/{key}/versions`, `POST /decisions/{subject}/validations` | `Declare`, `RecordVersion`, `Validate` | per §3.7 |
+| `POST /revalidation/scan`, `GET /revalidation/items?state=` | `Scan`, `ListItems` | per §3.7 |
+
+Plus `GET /healthz` (liveness) and `GET /readyz` (database reachable, schema current), unauthenticated and without data. Subject and dependency keys contain `/` and `:`; in a path each is one percent-encoded segment. Keys are **identifiers**: they appear in URLs, proxy logs and server logs, so they must not contain secrets (this closes the open point of §7.10).
 
 ## 9.5 Row-level security
 
 Defense in depth for tenant isolation ([ADR-0015](decisions/0015-row-level-security-by-workspace.md)):
 
-- Every tenant table gets `ENABLE ROW LEVEL SECURITY` and one policy for the application role: `USING (workspace_id = current_setting('cohivela.workspace_id', true)::uuid)` with the same `WITH CHECK`. An unset setting yields NULL and therefore **no rows**: the database fails closed.
-- `workspaces` is the exception: any row may be read (a slug is not a secret inside one server, and it must be resolved before the workspace is known); inserting requires `id = current_setting(…)`.
-- The transaction helpers take the workspace explicitly and run `SELECT set_config('cohivela.workspace_id', $1, true)` as the first statement of every transaction (`true`: local to the transaction, so a pooled connection never carries it to the next one). Every service already has the actor's workspace; workspace creation sets the new workspace's ID.
-- The owner role owns the tables and bypasses the policies; migrations and operator maintenance run as the owner.
-- Tests: for every tenant table, a row of another workspace is invisible and cannot be inserted under the application role, and a transaction without the setting sees nothing.
+- Every tenant table enables row-level security with one policy for the application role, `USING` and `WITH CHECK (workspace_id = NULLIF(current_setting('cohivela.workspace_id', true), '')::uuid)`. An unset setting yields NULL, also on a pooled connection that carried a setting in an earlier transaction (where PostgreSQL returns `''`), so the database fails closed with no rows rather than an error.
+- `workspaces` may be read without the setting (the slug lookup before a workspace is known); inserting requires `id` to equal the setting. This is the only read without a workspace: `tenancy` first resolves the slug to an ID in its own short transaction, then everything else runs with the setting.
+- The transaction helpers take the workspace explicitly, reject `uuid.Nil` at run time, and run `SELECT set_config('cohivela.workspace_id', $1, true)` first in every transaction (`true`: local to the transaction).
+- The owner role owns the tables and bypasses the policies; migrations and maintenance run as the owner. `serve` refuses a role that bypasses them (§9.2).
+- Tests, under the application role: for every tenant table, a row of another workspace is invisible and cannot be inserted; a transaction without the setting sees nothing, also on a connection reused after one with a setting; a schema test asserts that every tenant table has row-level security and its policy.
 
 ## 9.6 Clients
 
-- **CLI, remote mode.** With `COHIVELA_SERVER_URL` set, every domain command is an HTTP request; the command names, flags, text and `--json` output stay the same. Credentials: a human runs `cohivela login` (browser, PKCE, loopback) and the CLI keeps the refresh token in the user's configuration directory, file mode `0600`; `cohivela logout` deletes it. An agent or script sets `COHIVELA_TOKEN`. `--as` is a usage error in remote mode. New commands: `login`, `logout`, `whoami`, `token create <agent-handle> --label [--expires-in 90d]`, `token list`, `token revoke <id>`, `identity link <handle> --issuer --subject`.
-- **MCP.** `cohivela mcp` runs a Model Context Protocol server over stdio for one coding agent, as a client of the server: it needs `COHIVELA_SERVER_URL` and an agent token, calls `/v1/me` at start and refuses to run unless the token's principal is an `agent`. Its tools are those of §6.2; there is still no tool to accept, reject, validate or declare, and the server would refuse them anyway.
+The CLI and MCP talk to the server through one HTTP client package, `internal/adapter/client`; only adapters import `go-oidc` and `oauth2`.
+
+**CLI, remote mode** — chosen by `COHIVELA_SERVER_URL`:
+
+| Rule | Behavior |
+|---|---|
+| Server URL | Must be `https`, or `http` to a loopback IP literal. Redirects are never followed on an authenticated request |
+| Credential | `COHIVELA_TOKEN` if set (agents, scripts); otherwise the stored login. The CLI never falls back from a set but failing `COHIVELA_TOKEN` to the stored login |
+| `--as`, `COHIVELA_ACTOR` | A usage error in remote mode |
+| Workspace | `--workspace` or `COHIVELA_WORKSPACE`, as in local mode |
+| Commands | The same names, flags, text and `--json` output; new: `login`, `logout`, `whoami`, `principal disable`, `identity link`, `token issue`, `token list`, `token revoke` |
+
+- `cohivela login` runs the authorization code flow with PKCE, `state` and `nonce`, on a loopback redirect (RFC 8252). It **prints the authorization URL** for the person to open; it starts no process. It prints the issuer and subject it obtained.
+- The login is stored in the user's configuration directory (`os.UserConfigDir()/cohivela`, created `0700`), in a file created `0600` atomically and refused if its mode is wider or its owner differs. It records the server URL, issuer and client ID, and the CLI sends its ID token only to that server URL. Windows is not supported for stored logins in 1.0 (use `COHIVELA_TOKEN` or WSL). `cohivela logout` deletes the file and revokes the refresh token at the provider when discovery lists a revocation endpoint.
+- If a refresh response has no ID token, the CLI asks the person to log in again.
+
+**MCP.** `cohivela mcp` serves the Model Context Protocol over stdio for one coding agent, as a client of the server, with `COHIVELA_SERVER_URL`, `COHIVELA_WORKSPACE` and `COHIVELA_TOKEN`; it never reads a stored login. At start it calls `GET …/me` and refuses to run unless the token's principal is an `agent`. Its tools in 1.0: `get_task_brief`, `get_task`, `create_task`, `add_task_subject`, `show_decision`, `propose_decision`. There is no tool to accept, reject, validate or declare, and the server would refuse them anyway. Search and listing tools arrive with search (M2).
+
+**Displaying untrusted text.** The CLI's text output escapes control characters (C0 and C1, except newline and tab) in every field written by a principal, so agent text cannot rewrite the terminal before a person decides.
 
 ## 9.7 Operations
 
 | Concern | 1.0 behavior |
 |---|---|
-| Configuration | §7.7 gains `COHIVELA_HTTP_ADDR`, `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE`, `COHIVELA_OIDC_ISSUER`, `COHIVELA_OIDC_CLIENT_ID`, `COHIVELA_SERVER_URL`, `COHIVELA_TOKEN`, `COHIVELA_LOG_LEVEL`. Validated at start; values that contain secrets are never printed |
-| Logging | `log/slog` JSON on stderr, one line per request: request ID, method, route pattern (not the raw path, which contains keys), workspace ID, actor ID and kind, status, error kind, duration. Never tokens, ID tokens, request bodies or content (§7.8) |
-| Limits and timeouts | Read-header 10 s, read 30 s, write 60 s, idle 120 s; body 1 MiB; per-request context deadline 30 s; a per-credential rate limit of 20 requests per second with bursts of 40, answered with `429` and `Retry-After` |
+| Configuration | §7.7 gains `COHIVELA_HTTP_ADDR`, `COHIVELA_HTTP_ALLOW_PLAINTEXT`, `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE`, `COHIVELA_OIDC_ISSUER`, `COHIVELA_OIDC_CLIENT_ID`, `COHIVELA_STEP_UP_MAX_AGE`, `COHIVELA_SERVER_URL`, `COHIVELA_TOKEN`, `COHIVELA_TRUSTED_PROXIES`; `COHIVELA_LOG_LEVEL` starts being read. Validated at start; secrets are never printed |
+| Logging | `log/slog` JSON on stderr, one line per request: request ID, method, route pattern, workspace ID, actor ID and kind, status, error kind, duration, and for a 401 the internal reason and token ID. Never secrets, ID tokens, request bodies or content |
+| Limits | Read-header 10 s, read 30 s, write 60 s, idle 120 s; body 1 MiB; request deadline 30 s; at most 256 requests in flight. Before authentication, 10 requests per second per client address (from `X-Forwarded-For` only when the peer is in `COHIVELA_TRUSTED_PROXIES`); after it, 20 per second with bursts of 40 per principal. Credential shape and ID-token signature are checked before any database query; the limiters' memory is bounded |
 | Shutdown | `SIGTERM` stops accepting, lets in-flight requests finish for up to 25 s, then closes the pool |
-| Idempotency keys | `cohivela maintenance prune-idempotency --older-than 7d`, run by the operator with the owner role (the application role has no `DELETE`), for example daily from cron |
-| Backup and upgrade | `pg_dump` of the database; upgrade = stop, `cohivela migrate up` with the new binary, start. The operator guide documents both |
+| Idempotency keys | `cohivela maintenance prune-idempotency --older-than 7d`, run by the operator with the owner role, e.g. daily from cron |
+| Backup and upgrade | `pg_dump`; upgrade = stop, `cohivela migrate up` with the new binary, start. The operator guide documents both, the §9.1 condition and the limits of §9.10 |
+| Egress | The server connects only to PostgreSQL and to the issuer's discovery document and `jwks_uri` (HTTPS, 10 s timeout, never inside a transaction). The CLI connects only to the server and to the issuer's endpoints |
 
-## 9.8 Work packages
+## 9.8 Local mode after 1.0
 
-Each is designed here and built in the usual way (tests against real PostgreSQL, one review at merge):
+Local mode (the CLI with a database URL and `--as`) remains for development, demos and single-user use. It verifies no one and is documented as such. The `cohivela_agent` database role planned for a local MCP server is dropped: MCP is an API client.
 
-1. **RLS:** explicit workspace in the transaction helpers, policies on every tenant table, isolation tests.
-2. **Tokens and identities:** tables, `tenancy` services (issue, revoke, authenticate, link), `unauthenticated` error kind, CLI commands in local mode.
-3. **HTTP server skeleton:** `cohivela serve`, routing, error mapping, limits, logging, health, shutdown, TLS rules; token authentication.
-4. **OIDC verification** in the server, with a fake issuer in tests; bootstrap flags.
-5. **Endpoints** for every route of §9.4, with end-to-end tests through HTTP.
-6. **CLI remote mode** and `login` / `logout` / `whoami`.
+## 9.9 Work packages
+
+1. **RLS:** explicit workspace in the transaction helpers, slug resolution first, policies on every tenant table, `goose_db_version` read grant, isolation tests.
+2. **Identities, tokens, disable:** tables, `tenancy` operations (issue, revoke, authenticate, link, disable), `unauthenticated`, step-up rule in the services' authority checks, CLI commands in local mode.
+3. **`serve` skeleton:** routing, error mapping, limits, logging, health, shutdown, TLS and role checks; token authentication.
+4. **OIDC verification and step-up** with a fake issuer in tests; bootstrap flags.
+5. **Endpoints** for every route, with end-to-end tests over HTTP.
+6. **Client package and CLI remote mode:** `login`, `logout`, `whoami`, stored login rules, control-character escaping.
 7. **MCP** over the API.
 8. **Operations:** prune command, operator guide, configuration docs.
-9. **1.0 release readiness:** the combined architecture, security and QA review; semver freeze of CLI, JSON and HTTP; README and trust-model text updated to what 1.0 enforces.
+9. **1.0 readiness:** the combined architecture, security and QA review; semver freeze of CLI, JSON and HTTP; README and trust-model text.
+
+## 9.10 Known limits of 1.0
+
+| Limit | Why it is accepted |
+|---|---|
+| Within the step-up window, an agent running as the same OS user as a person who just logged in can use that login for human-only actions | The window is short and configurable; the §9.1 condition removes it |
+| An agent token is a bearer token; whoever holds it acts as that agent until it expires or is revoked | Agents can only propose and read; revocation and expiry bound the damage |
+| An ID token can be replayed until it expires | Lifetimes are capped at 24 hours; human-only actions need step-up |
+| The stored login file is readable by root, backups and synced configuration directories | Stated in the operator guide; use `COHIVELA_TOKEN` on shared machines |
+| Response timing shows whether a token ID exists | Token IDs are not secrets; the secret check is constant-time |
+| Operators and anyone with the server's database credentials can act as anyone | Operators are trusted; agents never get database credentials |
+| Revoking a token or disabling a principal does not stop a request already in progress | It takes effect on the next request |
+| Keys appear in URLs and logs | Keys are identifiers by design (§9.4) |

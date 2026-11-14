@@ -35,16 +35,16 @@ flowchart TB
 
   dashboard["Web dashboard<br/>separate project (later)"]:::external
   repo["Repository Markdown<br/>ADR / spec files (import, M2)"]:::external
-  idp["OIDC identity provider<br/>(M4)"]:::external
+  idp["OIDC identity provider<br/>(1.0)"]:::external
 
-  human -- "CLI (M1) · dashboard (M4)" --> cohivela
-  agent -- "MCP over stdio (M2) · remote MCP (M4)" --> cohivela
-  dashboard -- "public HTTP API (M4)" --> cohivela
+  human -- "CLI (M1) · dashboard (later)" --> cohivela
+  agent -- "MCP over stdio (1.0)" --> cohivela
+  dashboard -- "public HTTP API (1.0)" --> cohivela
   repo -- "import as candidates (M2)" --> cohivela
-  cohivela -. "validate tokens (M4)" .-> idp
+  cohivela -. "validate tokens (1.0)" .-> idp
 ```
 
-**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages in M1–M2. All arrows point *into* Cohivela except token validation in M4.
+**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages. All arrows point *into* Cohivela except fetching the identity provider's keys in server mode.
 
 ## 8.2 HLD 2 — Containers
 
@@ -64,8 +64,8 @@ flowchart LR
   subgraph bin["cohivela binary"]
     cli["cohivela {command}<br/>short-lived CLI<br/>(M1)"]:::proc
     mig["cohivela migrate<br/>(M1)"]:::proc
-    mcp["cohivela mcp<br/>stdio server, one agent principal<br/>(M2)"]:::proc
-    serve["cohivela serve<br/>HTTP API + remote MCP<br/>(M4)"]:::proc
+    mcp["cohivela mcp<br/>stdio server, one agent token<br/>(1.0)"]:::proc
+    serve["cohivela serve<br/>HTTP API<br/>(1.0)"]:::proc
     worker["cohivela worker<br/>jobs · schedules · outbox<br/>(M3)"]:::proc
   end
 
@@ -78,7 +78,7 @@ flowchart LR
 
   mig -- "role: cohivela_owner (DDL)" --> pg
   cli -- "role: cohivela_app" --> pg
-  mcp -- "role: cohivela_agent (narrow)" --> pg
+  mcp -- "HTTPS, agent token" --> serve
   serve -. "role: cohivela_app + RLS" .-> pg
   worker -. "role: cohivela_app" .-> pg
 
@@ -89,9 +89,9 @@ flowchart LR
 |---|---|---|---|---|
 | `cohivela <cmd>` | One command | PostgreSQL | `cohivela_app` | M1 |
 | `cohivela migrate` | One command | PostgreSQL | `cohivela_owner` | M1 |
-| `cohivela mcp` | Life of the agent session | Agent (stdio), PostgreSQL | `cohivela_agent` | M2 |
+| `cohivela mcp` | Life of the agent session | Agent (stdio), `cohivela serve` (HTTPS) | none | 1.0 (designed) |
 | `cohivela worker` | Long-running | PostgreSQL | `cohivela_app` | M3 |
-| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | M4 |
+| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (designed) |
 | PostgreSQL | Persistent | — | — | M1 |
 
 **There is no process-to-process communication.** Processes coordinate only through PostgreSQL rows, transactions and locks. That keeps every container stateless and restartable.
@@ -114,7 +114,7 @@ flowchart TB
   subgraph adapters["Adapters"]
     cli["adapter/cli"]:::adapter
     mcp["adapter/mcp (M2)"]:::adapter
-    http["adapter/httpapi (M4)"]:::adapter
+    http["adapter/httpapi (1.0)"]:::adapter
   end
 
   app["app<br/>composition root"]:::app
@@ -185,7 +185,7 @@ flowchart TB
     mcpproc --> pgdev
   end
 
-  subgraph team["Team server (M4, planned)"]
+  subgraph team["Team server (1.0, designed)"]
     direction LR
     lb["TLS reverse proxy"] --> s1["cohivela serve"]
     w1["cohivela worker"]

@@ -35,7 +35,7 @@ Cohivela is deliberately **not**:
 When two attributes conflict, the higher one wins.
 
 1. **Correctness of authority and history.** A wrong "accepted" or a lost rejection reason is worse than downtime.
-2. **Tenant isolation and confidentiality.** Cross-workspace links are impossible by schema; reads are filtered in code and, from M4, by row-level security.
+2. **Tenant isolation and confidentiality.** Cross-workspace links are impossible by schema; reads are filtered in code and, in server mode (1.0), by row-level security.
 3. **Explainability.** Every derived state can be traced to the rows it was derived from.
 4. **Operability for small teams.** One binary, one database, predictable migrations, no background magic in the headless core.
 5. **Evolvability.** Module boundaries allow later extraction, but nothing is extracted before a measured need.
@@ -52,14 +52,14 @@ flowchart TB
 
   cohivela["Cohivela core"]
   pg[("PostgreSQL 18")]
-  idp["OIDC identity provider<br/>(M4)"]
+  idp["OIDC identity provider<br/>(1.0)"]
 
   human -- "CLI: create, accept, reject, validate, record versions" --> cohivela
   agent -- "MCP: read briefs, search, propose" --> cohivela
-  dashboard -- "HTTP API (M4)" --> cohivela
+  dashboard -- "HTTP API (1.0)" --> cohivela
   repo -- "import as candidates (M2)" --> cohivela
   cohivela --> pg
-  cohivela -. "token validation (M4)" .-> idp
+  cohivela -. "token validation (1.0)" .-> idp
 ```
 
 The core has **no outbound network effect** in M1 and M2. It does not send messages, call models or write to other systems. That keeps invariant 8 trivially satisfied until the worker arrives in M3.
@@ -73,9 +73,9 @@ Cohivela ships as **one binary**, `cohivela`, with subcommands. Each subcommand 
 | `cohivela doctor` | Short-lived: checks configuration and database reachability | M1 (exists) |
 | `cohivela migrate` | Short-lived: applies schema migrations with the owner role | M1 |
 | `cohivela <noun> <verb>` | Short-lived: one domain operation per invocation (see [interfaces](06-interfaces.md#61-cli)) | M1 |
-| `cohivela mcp` | Long-lived over stdio, bound to one agent principal | M2 |
+| `cohivela mcp` | Long-lived over stdio, bound to one agent token; a client of `cohivela serve` | 1.0 (designed) |
 | `cohivela worker` | Long-lived: leased jobs, schedules, outbox | M3 |
-| `cohivela serve` | Long-lived: HTTP API and remote MCP | M4 |
+| `cohivela serve` | Long-lived: HTTP API ([§9](09-server-mode.md)) | 1.0 (designed) |
 
 **Why one binary:** a self-hosting team installs one artifact, versions cannot drift between processes, and the CLI used in development is the same code the server runs. Separate binaries can be produced later from the same packages if packaging requires it ([ADR-0002](decisions/0002-modular-monolith-single-binary.md)).
 
@@ -88,15 +88,15 @@ flowchart LR
     mcp1["cohivela mcp<br/>(stdio child of the agent)"] --> pgd
   end
 
-  subgraph selfhost["Self-hosted team (M4, planned)"]
+  subgraph selfhost["Self-hosted team (1.0, designed)"]
     serve["cohivela serve"] --> pgs[("PostgreSQL")]
     worker["cohivela worker"] --> pgs
-    agents["Agents via remote MCP"] --> serve
+    agents["Agents: cohivela mcp (stdio)"] --> serve
     browser["Dashboard"] --> serve
   end
 ```
 
-The database roles differ by entry point ([cross-cutting](07-cross-cutting.md#71-trust-model)): `migrate` uses the owner role, everything else uses the application role, and the local MCP adapter uses a narrower agent role.
+The database roles differ by entry point ([cross-cutting](07-cross-cutting.md#71-trust-model)): `migrate` uses the owner role, everything else uses the application role; `cohivela mcp` holds no database credentials.
 
 ## 1.8 Technology
 
@@ -108,7 +108,7 @@ The database roles differ by entry point ([cross-cutting](07-cross-cutting.md#71
 | Migrations | `pressly/goose`, embedded in the binary | Migrations ship with the code that needs them ([ADR-0012](decisions/0012-sql-without-orm.md)) |
 | IDs | UUIDv7 from `google/uuid` | Time-ordered, generated in Go so domain code stays testable ([ADR-0008](decisions/0008-uuidv7-generated-in-go.md)) |
 | Logging | `log/slog` to stderr | Standard library; stdout stays free for command output and MCP |
-| HTTP | Standard library `net/http` (M4) | Routing in Go 1.22+ is sufficient |
+| HTTP | Standard library `net/http` (1.0) | Routing in Go 1.22+ is sufficient |
 | MCP | Official Go SDK behind an adapter (M2) | Protocol changes stay out of the domain |
 
 Any new dependency, service or datastore needs a stated reason in the pull request, and a new datastore needs a decision record.

@@ -12,7 +12,7 @@ flowchart TB
   subgraph L2["Adapters — internal/adapter/*"]
     cli["cli"]
     mcp["mcp (M2)"]
-    http["httpapi (M4)"]
+    http["httpapi (1.0)"]
   end
   subgraph L3["Composition root — internal/app"]
     app["app.New: builds services from config, pool, clock, ids"]
@@ -66,7 +66,7 @@ flowchart TB
 | `intake` | `import_batches` *(planned)* | Import Markdown ADR / spec decisions as candidate revisions labeled "human attestation (imported)" | `Service` | M2 |
 | `search` | full-text indexes on owned modules' tables *(planned)* | Lexical search over decisions the reader may read | `Service` | M2 |
 
-Later modules (`job`, `outbox`, `schedule`, `artifact`, `identity` with OIDC) are listed in the [overview](01-overview.md#16-runtime-shape) and are designed when their milestone starts.
+Later modules (`job`, `outbox`, `schedule`, `artifact`) are listed in the [overview](01-overview.md#16-runtime-shape) and are designed when their milestone starts. Identities and tokens for server mode belong to `tenancy` ([§9.3](09-server-mode.md#93-identities-and-credentials)).
 
 ### Why these boundaries
 
@@ -202,8 +202,9 @@ cmd/cohivela/              entry point: main, run (signals, environment, streams
 internal/
   adapter/cli/             command parsing, output formatting and exit codes (M1)
   adapter/wire/            the versioned JSON documents adapters print; imported by adapters only
-  adapter/mcp/             MCP tools over stdio (M2)
-  adapter/httpapi/         HTTP API (M4)
+  adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
+  adapter/httpapi/         HTTP API and OIDC verification (1.0, designed)
+  adapter/client/          HTTP client for the CLI's remote mode and MCP (1.0, designed)
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/
   platform/

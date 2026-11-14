@@ -10,16 +10,16 @@ Tenant isolation rests on composite keys ([ADR-0007](0007-tenant-isolation-compo
 
 ## Decision
 
-- Every tenant table enables row-level security with one policy for the application role: rows are visible and writable only where `workspace_id = current_setting('cohivela.workspace_id', true)::uuid`. Without the setting, nothing is visible.
-- `workspaces` may be read without the setting (slugs are resolved before the workspace is known); inserting a workspace requires its ID to be the setting.
-- The transaction helpers take the workspace as an explicit argument and set it, transaction-locally, as the first statement. No context value carries it, so a call without a workspace does not compile.
-- The owner role keeps bypassing policies, for migrations and maintenance.
+- Every tenant table enables row-level security with one policy for the application role: rows are visible and writable only where `workspace_id = NULLIF(current_setting('cohivela.workspace_id', true), '')::uuid`. Without the setting, nothing is visible; `NULLIF` covers pooled connections, where an expired transaction-local setting reads as `''`.
+- `workspaces` may be read without the setting (slugs are resolved before the workspace is known, in one short transaction of `tenancy`); inserting a workspace requires its ID to be the setting.
+- The transaction helpers take the workspace as an explicit argument, reject `uuid.Nil` at run time, and set it, transaction-locally, as the first statement. No context value carries it, so a call without a workspace argument does not compile.
+- The owner role keeps bypassing policies, for migrations and maintenance. `cohivela serve` refuses to start with a role that would bypass them (a superuser, `BYPASSRLS`, a table owner or a member of the owner role).
 
 ## Consequences
 
 - A query that forgets its workspace filter returns nothing instead of another workspace's rows; tests catch it as a missing result.
 - Every transaction costs one more statement. Every service call site of the helpers changes once.
-- Policies are schema objects, so they are created by migrations and tested under the application role.
+- Policies are schema objects, so they are created by migrations and tested under the application role. A policy is a declarative constraint built from expressions, not a trigger, rule or stored function, so SQL-SCHEMA-13 allows it; the conventions say so once this ADR is accepted.
 
 ## Alternatives considered
 

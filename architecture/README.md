@@ -69,6 +69,7 @@ These rules are binding. Changing one requires a decision record, never just a c
 | Milestone | Scope in this design |
 |---|---|
 | M1 Walking skeleton (headless) | Tenancy, tasks, decision records, human decisions, validity and revalidation, briefs, CLI |
-| M2 Agent access | Local MCP server (stdio), lexical search, Markdown import as candidates |
+| 1.0 Server mode *(designed)* | `cohivela serve`, HTTP API v1, OIDC with step-up, issued agent tokens, row-level security, CLI remote mode, MCP as an API client ([§9](09-server-mode.md)) |
+| M2 Agent access *(after 1.0)* | Lexical search, listing tools, Markdown import as candidates |
 | M3 Durable execution *(planned)* | Worker, leased jobs, outbox, schedules |
-| M4 HTTP and identity *(planned)* | HTTP API, OIDC, row-level security, delegated agent credentials. The web dashboard is built separately on this public API |
+| Web dashboard *(separate project)* | Built on the public API of 1.0 |
