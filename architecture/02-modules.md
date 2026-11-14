@@ -15,7 +15,7 @@ flowchart TB
     http["httpapi (M4)"]
   end
   subgraph L3["Composition root — internal/app"]
-    app["app.New: builds services from config, pool, clock, ids, logger"]
+    app["app.New: builds services from config, pool, clock, ids"]
   end
   subgraph L4["Domain modules — internal/{module}"]
     tenancy["tenancy"]
@@ -201,6 +201,7 @@ Order of checks inside a mutation:
 cmd/cohivela/              entry point: main, run (signals, environment, streams)
 internal/
   adapter/cli/             command parsing, output formatting and exit codes (M1)
+  adapter/wire/            the versioned JSON documents adapters print; imported by adapters only
   adapter/mcp/             MCP tools over stdio (M2)
   adapter/httpapi/         HTTP API (M4)
   app/                     composition root
@@ -211,6 +212,7 @@ internal/
     clock/clocktest/       stepping clock for tests
   tenancy/tenancytest/     test helper: fresh workspace and principals through the service
   archtest/                architecture rules as tests
+test/e2e/                  end-to-end scenario through cli.Run (test code only)
 architecture/              this design
 conventions/               coding, SQL, testing, documentation and review rules
 deploy/dev/                local development database setup

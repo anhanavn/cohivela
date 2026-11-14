@@ -41,4 +41,5 @@ The nine [design invariants](architecture/README.md#design-invariants) are bindi
 | `make migrate` | Apply pending migrations to the development database (owner role) |
 | `make check` | Format check, vet, unit tests. Must pass on every commit |
 | `make test-db` | Migrate the test database, then all tests with `-race`; database tests fail instead of skipping |
+| `make test-integration` / `make test-e2e` | The two halves of `make test-db`: module and CLI tests, or the end-to-end scenario |
 | `make build` | Build `./bin/cohivela` |

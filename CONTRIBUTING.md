@@ -41,7 +41,7 @@ cp .env.example .env    # local settings; .env is gitignored
 make db-up              # PostgreSQL 18 on 127.0.0.1:55432
 make migrate            # apply the schema with the owner role
 make check              # must pass before you start
-make test-db            # must pass, not skip
+make test-db            # must pass, not skip (make test-integration and make test-e2e run its two halves)
 ```
 
 ### Make targets
@@ -54,6 +54,9 @@ make test-db            # must pass, not skip
 | `make fmt` | Format all Go code |
 | `make check` | Format check, `go vet`, unit tests. Must pass on every commit to `develop` |
 | `make test-db` | Migrate the test database with the owner role, then run all tests including database tests, with `-race`; database tests fail instead of skipping |
+| `make test-unit` | The same as `make test`: unit tests only |
+| `make test-integration` | Migrate the test database, then the module and CLI tests (`internal/...`, `cmd/...`) |
+| `make test-e2e` | Migrate the test database, then the end-to-end scenario (`test/e2e`) |
 | `make build` | Build `./bin/cohivela` |
 
 ### Repository layout
@@ -61,6 +64,8 @@ make test-db            # must pass, not skip
 ```
 cmd/cohivela/        entry point
 internal/            all Go code; see architecture/02-modules.md
+test/e2e/            end-to-end scenario through the CLI
+.github/             CI workflow, issue and pull request templates
 architecture/        design documents and decision records
 conventions/         binding engineering and review conventions, with rule IDs
 .claude/agents/      instructions for the project's AI agents, including reviewers
@@ -125,7 +130,7 @@ Signed-off-by: Your Name <you@example.com>
 
 The review process is defined in [conventions/review.md](conventions/review.md): who reviews which change, the order in which reviewers look, how findings cite rule IDs, the [severity scale](conventions/README.md#severity), the verdict and the merge criteria. People and review agents follow it alike.
 
-- Every pull request needs the reviews the [role map](conventions/review.md#proc--when-reviews-happen-and-who-reviews) requires and approval from at least one maintainer. A passing CI run is also required once a CI workflow exists *(planned, not enforced yet)*.
+- Every pull request needs the reviews the [role map](conventions/review.md#proc--when-reviews-happen-and-who-reviews) requires and approval from at least one maintainer. A passing CI run of `.github/workflows/ci.yml` is also required.
 - Reviewers apply the lenses in the order of [review.md](conventions/review.md#order--review-order), starting with invariants and authority, tenant isolation, concurrency and idempotency, and errors, and post each review in the report format it defines.
 - Reviewers comment on the code, never on the person. Authors respond to every comment, either with a change or a reason.
 - Changes listed in §8 link an accepted decision record; maintainer sign-off does not replace it ([DOC-ADR-02](conventions/documentation.md#adr--architecture-decision-records)).

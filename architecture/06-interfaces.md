@@ -19,7 +19,7 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 | `--json` | — | Machine-readable output on stdout |
 | `--idempotency-key <key>` | — | For the operations listed in [cross-cutting §7.4](07-cross-cutting.md#74-idempotency) (not `workspace create`); generated and printed if omitted |
 
-The global flags are *planned*: they arrive with the first workspace command. `doctor` and `migrate` take none, and neither prints `--json` output yet.
+Global flags may appear anywhere on the line. `doctor` and `migrate` print text on success; with `--json`, their errors are also the error document.
 
 ### Commands (M1)
 
@@ -27,22 +27,22 @@ The global flags are *planned*: they arrive with the first workspace command. `d
 |---|---|---|
 | `doctor` | — | Configuration and database reachability *(exists)* |
 | `migrate up \| status` | migrations | Owner role *(exists)*. `up` applies pending migrations and prints one `applied <file>` line each, or `schema is up to date`; `status` prints `applied <file> <time>` or `pending <file>` per migration. A failing migration is rolled back and reported as `unavailable` with the migration version and SQLSTATE; earlier migrations stay applied |
-| `workspace create <slug> --name --first-human <handle>` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
-| `principal add <handle> --kind human\|agent\|service` | `tenancy.AddPrincipal` | |
+| `workspace create <slug> --name --first-human <handle> [--first-human-name]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
+| `principal add <handle> --kind human\|agent\|service [--name]` | `tenancy.AddPrincipal` | |
 | `principal list` | `tenancy.ListPrincipals` | |
-| `task create --title --objective --kind --owner [--assignee]` | `task.Create` | |
+| `task create --title --objective --owner [--kind] [--assignee]` | `task.Create` | `--kind` defaults to `engineering` |
 | `task show <id>` | `task.Get` | Shows the revision to use for `move` |
 | `task move <id> <state> --expected-revision [--reason]` | `task.Transition` | |
 | `task subject add <id> <subject-key>` | `task.AddSubject` | |
-| `decision propose <subject> --choose <key>:"summary" --rationale … --alt <key>:"summary":"reason" … --expected-latest-revision <n> [--owner <handle>] [--reconsider --what-changed …]` | `decision.Propose` | `--alt` repeats; `--owner` required when n = 0 |
-| `decision show <subject> [--revision n]` | `decision.Show` | Prints the content hash to decide on |
+| `decision propose <subject> --title … --context … --choose <key>:"summary" --rationale … [--alt <key>:"summary":"reason" …] [--ref label=url …] --expected-latest-revision <n> [--owner <handle>] [--reconsider --what-changed …]` | `decision.Propose` | `--alt` and `--ref` repeat; an `--alt` summary cannot contain `:` (the reason can); `--owner` required when n = 0 |
+| `decision show <subject> [--revision n]` | `decision.Show` | Prints the content hash to decide on, and beside a re-proposal flag the earlier rejection's reason |
 | `decision accept <subject> --revision n --hash <hex> [--reason]` | `decision.Decide` | Human only |
 | `decision reject <subject> --revision n --hash <hex> --reason` | `decision.Decide` | Human only |
 | `dependency declare <subject> <dependency-key>` | `validity.Declare` | Human only |
-| `dependency record <dependency-key> --label --hash <hex> \| --content-file <path> [--observed-at]` | `validity.RecordVersion` | `--content-file` computes the plain SHA-256 of the file bytes locally (the same value `sha256sum` prints); the file is not uploaded |
+| `dependency record <dependency-key> --label --hash <hex> \| --content-file <path> [--observed-at <RFC 3339>] [--source manual\|fixture]` | `validity.RecordVersion` | `--content-file` computes the plain SHA-256 of the file bytes locally (the same value `sha256sum` prints); the file is not uploaded |
 | `validation record <subject> --revision n --hash <hex> --result supported\|uncertain\|unsupported --checked <dep>=<seq> … --rationale` | `validity.Validate` | Human only |
 | `revalidation scan` | `validity.Scan` | Idempotent |
-| `revalidation list [--state open]` | `validity.ListItems` | |
+| `revalidation list [--state open\|resolved\|obsolete]` | `validity.ListItems` | |
 | `brief <task-id>` | `brief.Get` | |
 
 ### Output
@@ -51,6 +51,8 @@ The global flags are *planned*: they arrive with the first workspace command. `d
 - **stdout** carries the result only: human-readable text by default, one JSON document with `--json`. The JSON shape is part of the public contract and is versioned (§6.5).
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
 - Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), `usage` for a usage error that has no kind (an unknown command or a wrong argument count, followed by the usage text), or `internal` for an unexpected error that has no kind (a bug; exit 1). A missing or malformed setting is an `invalid` error naming the variable, never its value. The message is the operation and its details, for example `cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)`. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
+
+JSON documents (each carries `schema`): `cohivela.workspace.v1`, `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
 
 ### Exit codes
 

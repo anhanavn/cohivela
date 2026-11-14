@@ -25,9 +25,9 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `decision` service (`Propose`, `Decide`, `Show`) with its tables | Exists |
 | `validity` service (`Declare`, `RecordVersion`, `Validate`, `Scan`, `ListItems`; `Assess`, `OpenItems`) with its tables | Exists |
 | `brief` service (`Get`, pure `Build`) | Exists |
-| CLI commands other than `doctor` and `migrate`; `--json` output | Planned |
+| CLI commands of 06 §6.1 with `--json` output (`internal/adapter/cli`, documents in `internal/adapter/wire`); end-to-end scenario in `test/e2e` | Exist |
 | `internal/archtest` | Planned |
-| Continuous integration workflow | Planned; no workflow exists in `.github/` yet |
+| Continuous integration workflow (`.github/workflows/ci.yml`: `make check` and `make test-db` on PostgreSQL 18, on pushes to `main` and `develop` and on pull requests) | Exists |
 
 ## GEN — General
 
@@ -162,13 +162,13 @@ How to check: for each new service operation, list the error kinds it can return
 
 | ID | Rule | Severity | Why |
 |---|---|---|---|
-| TEST-E2E-01 | CLI tests drive `run(ctx, args, getenv, stdout, stderr)` in process, with in-memory writers and a fake `getenv`; they do not build or execute the binary. | minor | Fast, parallel-safe, and independent of the real environment. |
+| TEST-E2E-01 | CLI tests run in process and never build or execute the binary: `cmd/cohivela` tests drive `run(ctx, args, getenv, stdout, stderr)` with a fake `getenv`, and end-to-end tests in `test/e2e` drive `cli.Run` with a `config.Config`, both with in-memory writers. | minor | Fast, parallel-safe, and independent of the real environment. |
 | TEST-E2E-02 | Every CLI test asserts the exit code, stdout and stderr; a stream expected to be empty is asserted empty. | major | Exit codes, stdout and the error line are public contract ([CLI output](../architecture/06-interfaces.md#output)). |
-| TEST-E2E-03 | Each error kind is tested to produce its exit code from the [exit code table](../architecture/06-interfaces.md#exit-codes) and the stderr line `cohivela: <code>: <message>`; with `--json`, the error document on stdout is asserted too *(the `--json` part is planned, not enforced yet)*. | major | Scripts rely on these values, which never change meaning once released. |
-| TEST-E2E-04 | A success document from `--json` is decoded with `encoding/json` in the test and its `schema` field asserted ([compatibility](../architecture/06-interfaces.md#65-compatibility)); an error document is decoded and its `error.code` asserted; JSON is never compared by substring. *(Planned, not enforced yet: no command has `--json`.)* | minor | The JSON shape is versioned public contract; substrings miss shape changes. |
-| TEST-E2E-05 | The M1 scenario ([§5.1](../architecture/05-flows.md#51-the-end-to-end-scenario-m1)) is one test in `cmd/cohivela` that runs every step through `run` against the test database, asserting outputs and exit codes, including the not-acknowledged flag and the reconsideration. *(Planned, not enforced yet: today only `doctor` and `migrate` exist.)* | major | It proves the milestone story works through the real interface, not only per service. |
+| TEST-E2E-03 | Each error kind is tested to produce its exit code from the [exit code table](../architecture/06-interfaces.md#exit-codes) and the stderr line `cohivela: <code>: <message>`; with `--json`, the error document on stdout is asserted too. | major | Scripts rely on these values, which never change meaning once released. |
+| TEST-E2E-04 | A success document from `--json` is decoded with `encoding/json` in the test and its `schema` field asserted ([compatibility](../architecture/06-interfaces.md#65-compatibility)); an error document is decoded and its `error.code` asserted; JSON is never compared by substring. | minor | The JSON shape is versioned public contract; substrings miss shape changes. |
+| TEST-E2E-05 | The M1 scenario ([§5.1](../architecture/05-flows.md#51-the-end-to-end-scenario-m1)) is one test in `test/e2e` that runs every step through `cli.Run` against the test database, asserting outputs and exit codes, including the not-acknowledged flag and the reconsideration. | major | It proves the milestone story works through the real interface, not only per service. |
 
-How to check: in `cmd/cohivela` tests, confirm the use of `run` with buffers and a fake `getenv`, three assertions per case, an exit code case for every error kind a new command can return, and JSON decoding for `--json` cases (`schema` for success, `error.code` for errors).
+How to check: in `cmd/cohivela` and `test/e2e` tests, confirm the use of `run` or `cli.Run` with buffers, three assertions per case, an exit code case for every error kind a new command can return, and JSON decoding for `--json` cases (`schema` for success, `error.code` for errors).
 
 ## ARCH — Architecture tests
 

@@ -38,24 +38,24 @@ flowchart LR
 5. **Brief.** An agent starting a task reads a brief with the accepted decisions, the rejected alternatives and their reasons, and the current validity of each.
 6. **Catch re-proposals.** If an agent proposes an option that was already rejected without saying what changed, the proposal is flagged as *not acknowledged*. A deliberate reconsideration states what changed and goes to a human again.
 
-### What a brief will look like
+### What a brief looks like
 
-*Target output for the first milestone; not implemented yet.*
+Output of the [quickstart](#quickstart) below, after a new version of the contract was recorded:
 
 ```text
-$ cohivela brief 0193f6c2-…
-Task: Add bulk IP reservation endpoint (in_progress)
+$ cohivela brief 01a1d867-d678-7985-8109-060c5d2dc9dd --as agent-a
+brief for task 01a1d867-d678-7985-8109-060c5d2dc9dd: Add bulk IP reservation
+  objective: Reserve many IPs in one call
+  generated at 2026-11-14T04:54:06Z
 
-contract:reserve-ip
-  Accepted  rev 3  "Use the async reservation contract (v2-async)"
-            accepted by alice on 2026-11-02, hash 9f2c…
-  Rejected  v1-sync   "Callers time out under load"            (rev 1, rejected by alice)
-            v3-batch  "Needs a queue we do not run yet"        (rev 3 alternative)
-  Validity  needs_revalidation
-            validated by bob against contract:reserve-ip-api #1 on 2026-11-03
-            latest recorded version is #2 (2026-11-09)
-  Propose next with --expected-latest-revision 3
+contract:reserve-ip (latest revision 1; propose with --expected-latest-revision 1)
+  accepted: revision 1 — v2-async: Asynchronous reservation [written by agent]
+    rationale: Callers never block on the allocator
+  rejected: v1-sync — Synchronous reservation (revision 1, alternative); reason: callers time out under load [written by agent]
+  validity: needs_revalidation (last validation: supported at 2026-11-14); open revalidation items: 1
 ```
+
+Agents read the same brief as one JSON document with `--json`.
 
 ## Design principles
 
@@ -98,10 +98,49 @@ make migrate              # apply the schema to the development database (owner 
 make build                # build ./bin/cohivela
 ./bin/cohivela doctor     # check that Cohivela can reach the database
 make check                # format check, vet and unit tests
-make test-db              # all tests, including database tests, with -race
+make test-db              # all tests, including database and end-to-end tests, with -race
 ```
 
-Only `doctor` and `migrate up|status` exist today. The domain commands arrive with the first milestone; see the [roadmap](#roadmap).
+## Quickstart
+
+The M1 story with the CLI, after the steps above. `set -a; . ./.env; set +a` exports the database URL and `export PATH="$PWD/bin:$PATH"` puts `cohivela` on your path. `--as` picks the acting principal; in local mode **who runs the CLI is not verified** ([trust model](architecture/07-cross-cutting.md#71-trust-model)). When a write that takes an idempotency key gets none, the CLI generates one and prints it on stderr, so a retry can repeat it with `--idempotency-key`.
+
+```sh
+export COHIVELA_WORKSPACE=demo COHIVELA_ACTOR=alice
+printf 'version: 1\n' > api-v1.yaml && printf 'version: 2\n' > api-v2.yaml   # two versions of a contract
+cohivela workspace create demo --name Demo --first-human alice
+cohivela principal add agent-a --kind agent
+
+# An agent opens a task that depends on a decision subject, and proposes an answer.
+cohivela task create --as agent-a --title "Add bulk IP reservation" --objective "Reserve many IPs in one call" --owner alice
+cohivela task subject add <task-id> contract:reserve-ip --as agent-a
+cohivela decision propose contract:reserve-ip --as agent-a --owner alice --expected-latest-revision 0 \
+  --title "Reservation call style" --context "Callers reserve IPs from many services" \
+  --choose "v2-async:Asynchronous reservation" --rationale "Callers never block on the allocator" \
+  --alt "v1-sync:Synchronous reservation:callers time out under load"
+
+# A human reviews the exact revision and accepts it by its content hash.
+cohivela decision show contract:reserve-ip
+cohivela decision accept contract:reserve-ip --revision 1 --hash <content-hash>
+
+# The human declares what the decision depends on and validates it against version 1.
+cohivela dependency declare contract:reserve-ip contract:reserve-ip-api
+cohivela dependency record contract:reserve-ip-api --label v1 --content-file api-v1.yaml
+cohivela validation record contract:reserve-ip --revision 1 --hash <content-hash> --result supported \
+  --checked contract:reserve-ip-api=1 --rationale "Checked against v1"
+
+# Version 2 is recorded (never detected); the scan routes one item to the owner.
+cohivela dependency record contract:reserve-ip-api --label v2 --content-file api-v2.yaml
+cohivela revalidation scan
+
+# The next agent reads the brief, then re-proposes the rejected option without saying why.
+cohivela brief <task-id> --as agent-a
+cohivela decision propose contract:reserve-ip --as agent-a --expected-latest-revision 1 \
+  --title "Back to sync" --context "Simpler" --choose "v1-sync:Synchronous reservation" --rationale "Simpler to operate"
+#   FLAG: v1-sync was rejected in revision 1 and this proposal does not acknowledge it (see decision show)
+```
+
+`cohivela --help` lists every command. `test/e2e` runs this story, including the deliberate reconsideration, as a test.
 
 ## Roadmap
 
