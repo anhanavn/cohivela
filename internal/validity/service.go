@@ -130,7 +130,7 @@ func (s *Service) Declare(ctx context.Context, actor tenancy.Actor, in DeclareIn
 	hash := hashing.Sum(tagDeclare, declareRequest{SubjectKey: in.SubjectKey, DependencyKey: in.DependencyKey})
 
 	var res Declaration
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		res = Declaration{} // reset on every attempt (SQL-TX-04)
 		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			d, err := s.declare(ctx, tx, op, actor, in, now)
@@ -193,7 +193,7 @@ func (s *Service) RecordVersion(ctx context.Context, actor tenancy.Actor, in Rec
 	}
 
 	var res Version
-	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		res = Version{} // reset on every attempt (SQL-TX-04)
 		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
 			seq, err := nextSeq(ctx, tx, actor.WorkspaceID, in.DependencyKey, now)
@@ -255,7 +255,7 @@ func (s *Service) Validate(ctx context.Context, actor tenancy.Actor, in Validate
 	hash := hashing.Sum(tagValidate, req)
 
 	var res Validation
-	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		res = Validation{} // reset on every attempt (SQL-TX-04)
 		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			v, err := s.validate(ctx, tx, op, actor, in, now)
@@ -348,7 +348,7 @@ func (s *Service) Scan(ctx context.Context, actor tenancy.Actor) (ScanResult, er
 		return ScanResult{}, err
 	}
 	var refs []decision.RecordRef
-	if err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	if err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		refs, err = decision.AcceptedRevisions(ctx, tx, actor.WorkspaceID)
 		return err
@@ -358,7 +358,7 @@ func (s *Service) Scan(ctx context.Context, actor tenancy.Actor) (ScanResult, er
 	var total ScanResult
 	for _, ref := range refs {
 		var r ScanResult
-		err := postgres.InSnapshotTx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := postgres.InSnapshotTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 			var err error
 			r, err = s.scanRecord(ctx, tx, op, actor, ref.DecisionID) // r is replaced on every attempt (SQL-TX-04)
 			return err
@@ -465,7 +465,7 @@ func (s *Service) ListItems(ctx context.Context, actor tenancy.Actor, filter Ite
 		return nil, errs.InvalidField(op, "state", "open_resolved_or_obsolete")
 	}
 	var items []Item
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		if items, err = listItems(ctx, tx, actor.WorkspaceID, filter.State); err != nil {
 			return postgres.Classify(op, err)

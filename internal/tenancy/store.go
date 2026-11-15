@@ -77,15 +77,20 @@ func principalByID(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.U
 		WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
 }
 
-// actorBySlugAndHandle is actor resolution, the other statement that starts
-// from a slug instead of a workspace ID (SQL-QRY-02). Disabled principals are
-// not selected, so they cannot act.
-func actorBySlugAndHandle(ctx context.Context, tx postgres.DBTX, slug, handle string) (Actor, error) {
+// workspaceIDBySlug is the one statement that runs without a workspace: it
+// resolves a slug before the workspace is known (SQL-QRY-02, 09 §9.5).
+func workspaceIDBySlug(ctx context.Context, tx postgres.DBTX, slug string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE slug = $1`, slug).Scan(&id)
+	return id, err
+}
+
+// activeActorByHandle is actor resolution inside the workspace. Disabled
+// principals are not selected, so they cannot act.
+func activeActorByHandle(ctx context.Context, tx postgres.DBTX, workspaceID uuid.UUID, handle string) (Actor, error) {
 	var a Actor
-	err := tx.QueryRow(ctx, `SELECT p.workspace_id, p.id, p.kind
-		FROM workspaces w
-		JOIN principals p ON p.workspace_id = w.id
-		WHERE w.slug = $1 AND p.handle = $2 AND p.disabled_at IS NULL`, slug, handle).
+	err := tx.QueryRow(ctx, `SELECT workspace_id, id, kind FROM principals
+		WHERE workspace_id = $1 AND handle = $2 AND disabled_at IS NULL`, workspaceID, handle).
 		Scan(&a.WorkspaceID, &a.PrincipalID, &a.Kind)
 	return a, err
 }

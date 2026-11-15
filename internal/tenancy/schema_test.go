@@ -47,11 +47,12 @@ func insertPrincipal(t testing.TB, env tenancytest.Env, workspaceID string, kind
 	return p.ID.String()
 }
 
-// workspaceStmt inserts a workspace with the given slug and name.
-func workspaceStmt(slug, name string) func(context.Context, testing.TB) (string, []any) {
+// workspaceStmt inserts a workspace with the given slug and name; its ID is
+// the statement's workspace, as the insert policy requires (09 §9.5).
+func workspaceStmt(env tenancytest.Env, slug, name string) func(context.Context, testing.TB) (string, []any) {
 	return func(context.Context, testing.TB) (string, []any) {
-		return `INSERT INTO workspaces (id, slug, name, created_at) VALUES (uuidv7(), $1, $2, now())`,
-			[]any{slug, name}
+		return `INSERT INTO workspaces (id, slug, name, created_at) VALUES ($1, $2, $3, now())`,
+			[]any{env.IDs.New(), slug, name}
 	}
 }
 
@@ -77,15 +78,15 @@ func tenancyViolations(env tenancytest.Env) []pt.Violation {
 			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
 				ws := insertWorkspace(t, env)
 				return `INSERT INTO workspaces (id, slug, name, created_at)
-					SELECT uuidv7(), slug, 'Other', now() FROM workspaces WHERE id = $1`, []any{ws}
+					SELECT $1, slug, 'Other', now() FROM workspaces WHERE id = $2`, []any{env.IDs.New(), ws}
 			}},
-		{Name: "slug too short", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt("ab", "Name")},
-		{Name: "slug too long", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(long, "Name")},
-		{Name: "slug upper case", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt("Team-a", "Name")},
-		{Name: "slug underscore", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt("team_a", "Name")},
-		{Name: "empty name", Constraint: "workspaces_name_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt("team-a-empty", "")},
+		{Name: "slug too short", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(env, "ab", "Name")},
+		{Name: "slug too long", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(env, long, "Name")},
+		{Name: "slug upper case", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(env, "Team-a", "Name")},
+		{Name: "slug underscore", Constraint: "workspaces_slug_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(env, "team_a", "Name")},
+		{Name: "empty name", Constraint: "workspaces_name_check", Code: pt.CodeCheckViolation, Setup: workspaceStmt(env, "team-a-empty", "")},
 		{Name: "name over 200 characters", Constraint: "workspaces_name_check", Code: pt.CodeCheckViolation,
-			Setup: workspaceStmt("team-a-long", strings.Repeat("é", 201))},
+			Setup: workspaceStmt(env, "team-a-long", strings.Repeat("é", 201))},
 
 		{Name: "duplicate id", Constraint: "principals_pkey", Code: pt.CodeUniqueViolation,
 			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
@@ -99,7 +100,7 @@ func tenancyViolations(env tenancytest.Env) []pt.Violation {
 				ws := insertWorkspace(t, env)
 				p := insertPrincipal(t, env, ws, "human")
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
-					SELECT workspace_id, uuidv7(), 'agent', handle, 'Other', now() FROM principals WHERE id = $1`, []any{p}
+					SELECT workspace_id, uuidv7(), 'agent', handle, 'Other', now() FROM principals WHERE workspace_id = $1 AND id = $2`, []any{ws, p}
 			}},
 		{Name: "unknown kind", Constraint: "principals_kind_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "robot", "r1", "Robot")},
 		{Name: "empty handle", Constraint: "principals_handle_check", Code: pt.CodeCheckViolation, Setup: principalStmt(env, "human", "", "Name")},
@@ -113,7 +114,7 @@ func tenancyViolations(env tenancytest.Env) []pt.Violation {
 		{Name: "unknown workspace", Constraint: "principals_workspace_fk", Code: pt.CodeForeignKeyViolation,
 			Setup: func(context.Context, testing.TB) (string, []any) {
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
-					VALUES (uuidv7(), uuidv7(), 'human', 'lead', 'Name', now())`, nil
+					VALUES ($1, uuidv7(), 'human', 'lead', 'Name', now())`, []any{env.IDs.New()}
 			}},
 	}
 }
@@ -128,18 +129,23 @@ func TestIntegrationTenancyConstraintsAcceptBoundaryValues(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
 	pt.RunAllowed(t, env.Pool, []pt.Allowed{
-		{Name: "slug of 3 characters", Setup: workspaceStmt("a-1", "N")},
-		{Name: "slug of 64 characters", Setup: workspaceStmt(strings.Repeat("b", 64), "N")},
-		{Name: "name of 200 multibyte characters", Setup: workspaceStmt("name-200", strings.Repeat("é", 200))},
+		{Name: "slug of 3 characters", Setup: workspaceStmt(env, "a-1", "N")},
+		{Name: "slug of 64 characters", Setup: workspaceStmt(env, strings.Repeat("b", 64), "N")},
+		{Name: "name of 200 multibyte characters", Setup: workspaceStmt(env, "name-200", strings.Repeat("é", 200))},
 		{Name: "handle of 1 character", Setup: principalStmt(env, "agent", "a", "Agent")},
 		{Name: "handle of 64 characters with dot, dash and underscore", Setup: principalStmt(env, "service", "svc.import-1_"+strings.Repeat("x", 51), "Importer")},
 		{Name: "display name of 200 multibyte characters", Setup: principalStmt(env, "human", "lead", strings.Repeat("é", 200))},
 		{Name: "same handle in another workspace",
 			Setup: func(ctx context.Context, t testing.TB) (string, []any) {
-				p := insertPrincipal(t, env, insertWorkspace(t, env), "human")
+				first := insertWorkspace(t, env)
+				p := insertPrincipal(t, env, first, "human")
+				var handle string
+				if err := pt.In(env.Pool, uuid.MustParse(first)).QueryRow(ctx, `SELECT handle FROM principals WHERE workspace_id = $1 AND id = $2`, first, p).Scan(&handle); err != nil {
+					t.Fatalf("read handle: %v", err)
+				}
 				other := insertWorkspace(t, env)
 				return `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
-					SELECT $2, uuidv7(), 'human', handle, 'Other', now() FROM principals WHERE id = $1`, []any{p, other}
+					VALUES ($1, uuidv7(), 'human', $2, 'Other', now())`, []any{other, handle}
 			}},
 	})
 }
@@ -187,7 +193,7 @@ func TestIntegrationAppRoleCannotChangeTenancyHistory(t *testing.T) {
 			t.Parallel()
 			ws := insertWorkspace(t, env)
 			p := insertPrincipal(t, env, ws, "human")
-			pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			pt.InRollbackTx(t, pool, uuid.MustParse(ws), func(ctx context.Context, tx pgx.Tx) {
 				args := []any{ws, p}
 				if !strings.Contains(d.sql, "$1") {
 					args = nil
@@ -202,7 +208,7 @@ func TestIntegrationAppRoleCannotChangeTenancyHistory(t *testing.T) {
 		t.Parallel()
 		ws := insertWorkspace(t, env)
 		p := insertPrincipal(t, env, ws, "human")
-		pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		pt.InRollbackTx(t, pool, uuid.MustParse(ws), func(ctx context.Context, tx pgx.Tx) {
 			tag, err := tx.Exec(ctx, `UPDATE principals SET display_name = 'New name', disabled_at = now()
 				WHERE workspace_id = $1 AND id = $2`, ws, p)
 			if err != nil || tag.RowsAffected() != 1 {

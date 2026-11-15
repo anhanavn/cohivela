@@ -134,7 +134,7 @@ func (s *Service) Propose(ctx context.Context, actor tenancy.Actor, in ProposeIn
 		OwnerID: in.OwnerID, Content: contentOf(in.SubjectKey, rev)})
 
 	var res ProposeResult
-	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		res = ProposeResult{} // reset on every attempt (SQL-TX-04)
 		ref, replayed, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
 			r, err := s.propose(ctx, tx, op, actor, in, rev)
@@ -258,7 +258,7 @@ func (s *Service) Decide(ctx context.Context, actor tenancy.Actor, in DecideInpu
 		ContentHash: hex.EncodeToString(in.ContentHash[:]), Outcome: in.Outcome, Reason: in.Reason})
 
 	var res DecideResult
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		res = DecideResult{} // reset on every attempt (SQL-TX-04)
 		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			r, err := s.decide(ctx, tx, op, actor, in, now)
@@ -327,7 +327,7 @@ func (s *Service) Show(ctx context.Context, actor tenancy.Actor, subjectKey stri
 		return View{}, errs.InvalidField(op, "subject_key", "format")
 	}
 	var v View
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		v, err = ViewBySubject(ctx, tx, actor.WorkspaceID, subjectKey)
 		return err

@@ -8,6 +8,7 @@ package validity_test
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"strconv"
 	"strings"
 	"testing"
@@ -298,7 +299,7 @@ func TestIntegrationAppRoleCannotChangeValidityHistory(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
 			s := f.seed(t)
-			pt.InRollbackTx(t, f.env.Pool, func(ctx context.Context, tx pgx.Tx) {
+			pt.InRollbackTx(t, f.env.Pool, uuid.MustParse(s.ws), func(ctx context.Context, tx pgx.Tx) {
 				var args []any
 				switch {
 				case strings.Contains(d.sql, "$2"):

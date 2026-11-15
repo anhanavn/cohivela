@@ -46,7 +46,7 @@ func workspaceCount(t testing.TB, env tenancytest.Env, slug string) int {
 func claimCount(t testing.TB, env tenancytest.Env, actor tenancy.Actor) int {
 	t.Helper()
 	var n int
-	if err := env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, actor.WorkspaceID).Scan(&n); err != nil {
+	if err := postgrestest.In(env.Pool, actor.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, actor.WorkspaceID).Scan(&n); err != nil {
 		t.Fatalf("count claims: %v", err)
 	}
 	return n
@@ -218,7 +218,7 @@ func TestIntegrationResolveActorRefusesUnknownAndDisabledPrincipals(t *testing.T
 		t.Fatalf("setup: %v", err)
 	}
 	// No tenancy operation disables a principal yet; TEST-DB-08 allows this UPDATE.
-	if _, err := env.Pool.Exec(ctx, `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id = $2`,
+	if err := postgrestest.In(env.Pool, ws.ID).Exec(ctx, `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id = $2`,
 		ws.ID, p.ID, env.Clock.Now()); err != nil {
 		t.Fatalf("disable: %v", err)
 	}

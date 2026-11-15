@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,21 +38,56 @@ var (
 	retryableCodes = map[string]bool{"40001": true, "40P01": true} // serialization failure, deadlock
 )
 
-// InTx runs fn in a READ COMMITTED read-write transaction: every write.
-func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
-	return inTx(ctx, pool, readCommitted, "postgres.InTx", fn)
+// WorkspaceSetting is the transaction-local setting the row-level security
+// policies compare workspace_id with (architecture/09-server-mode.md §9.5).
+const WorkspaceSetting = "cohivela.workspace_id"
+
+// InTx runs fn in a READ COMMITTED read-write transaction scoped to
+// workspaceID: every write.
+func InTx(ctx context.Context, pool *pgxpool.Pool, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	return inWorkspace(ctx, pool, readCommitted, "postgres.InTx", workspaceID, fn)
 }
 
-// InReadTx runs fn in a REPEATABLE READ, READ ONLY transaction, so a read that
-// spans several queries or modules sees one snapshot (brief, show, list).
-func InReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
-	return inTx(ctx, pool, readSnapshot, "postgres.InReadTx", fn)
+// InReadTx runs fn in a REPEATABLE READ, READ ONLY transaction scoped to
+// workspaceID, so a read that spans several queries or modules sees one
+// snapshot (brief, show, list).
+func InReadTx(ctx context.Context, pool *pgxpool.Pool, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	return inWorkspace(ctx, pool, readSnapshot, "postgres.InReadTx", workspaceID, fn)
 }
 
-// InSnapshotTx runs fn in a REPEATABLE READ read-write transaction (the
-// revalidation scan, one record per transaction).
-func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
-	return inTx(ctx, pool, writeSnapshot, "postgres.InSnapshotTx", fn)
+// InSnapshotTx runs fn in a REPEATABLE READ read-write transaction scoped to
+// workspaceID (the revalidation scan, one record per transaction).
+func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	return inWorkspace(ctx, pool, writeSnapshot, "postgres.InSnapshotTx", workspaceID, fn)
+}
+
+// InUnscopedReadTx runs fn in a READ ONLY snapshot without a workspace. Row-
+// level security then hides every tenant row; only workspaces can be read.
+// Its one use is resolving a workspace slug before the workspace is known.
+func InUnscopedReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error {
+	return inTx(ctx, pool, readSnapshot, "postgres.InUnscopedReadTx", fn)
+}
+
+// inWorkspace sets the workspace as the first statement of every attempt,
+// local to the transaction, so a pooled connection never carries it over.
+// The nil UUID is refused: no caller may run without a workspace by accident.
+func inWorkspace(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, op string, workspaceID uuid.UUID, fn func(tx pgx.Tx) error) error {
+	if workspaceID == uuid.Nil {
+		return errs.E(errs.Invalid, op, map[string]string{"field": "workspace_id", "rule": "required"}, nil)
+	}
+	return inTx(ctx, pool, opts, op, func(tx pgx.Tx) error {
+		if err := SetWorkspace(ctx, tx, workspaceID); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// SetWorkspace scopes the rest of tx to workspaceID. The helpers above call
+// it; tests that hold their own transaction call it too.
+func SetWorkspace(ctx context.Context, tx DBTX, workspaceID uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT set_config($1, $2, true)`, WorkspaceSetting, workspaceID.String())
+	return err
 }
 
 // inTx commits when fn returns nil and rolls back otherwise. When the error

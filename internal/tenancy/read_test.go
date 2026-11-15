@@ -20,7 +20,7 @@ func TestIntegrationPrincipalTxReadsOnlyItsWorkspace(t *testing.T) {
 	agent := env.Principal(t, human, tenancy.KindAgent)
 	read := func(ws, id tenancy.Actor) (tenancy.Principal, error) {
 		var p tenancy.Principal
-		err := postgres.InReadTx(postgrestest.Context(t), env.Pool, func(tx pgx.Tx) error {
+		err := postgres.InReadTx(postgrestest.Context(t), env.Pool, ws.WorkspaceID, func(tx pgx.Tx) error {
 			var err error
 			p, err = tenancy.PrincipalTx(postgrestest.Context(t), tx, ws.WorkspaceID, id.PrincipalID)
 			return err

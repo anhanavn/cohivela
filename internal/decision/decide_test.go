@@ -47,7 +47,7 @@ func (f fixture) decisionRows(t testing.TB, ws uuid.UUID) string {
 	t.Helper()
 	var decisions, claims int
 	var pointers string
-	err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT
+	err := postgrestest.In(f.env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM human_decisions WHERE workspace_id = $1),
 		(SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1),
 		(SELECT coalesce(string_agg(latest_revision_no || '/' || coalesce(accepted_revision_no::text, '-'), ',' ORDER BY id), '')
@@ -236,7 +236,7 @@ func TestIntegrationConcurrentDecisionsHaveOneWinner(t *testing.T) {
 			}
 			requireKind(t, errA, errs.RevisionConflict, "rule=already_decided")
 			var n int
-			if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM human_decisions
+			if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM human_decisions
 				WHERE workspace_id = $1 AND decision_id = $2`, f.human.WorkspaceID, r1.DecisionID).Scan(&n); err != nil || n != 1 {
 				t.Fatalf("human decisions on the record = (%d, %v), want 1", n, err)
 			}

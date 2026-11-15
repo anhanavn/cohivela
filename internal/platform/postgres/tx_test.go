@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,9 +20,15 @@ func TestIntegrationTxHelpersRetrySerializationFailuresAndDeadlocks(t *testing.T
 	t.Parallel()
 	pool := postgrestest.Pool(t, postgrestest.URL(t))
 	helpers := map[string]func(context.Context, func(pgx.Tx) error) error{
-		"InTx":         func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InTx(ctx, pool, fn) },
-		"InReadTx":     func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InReadTx(ctx, pool, fn) },
-		"InSnapshotTx": func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InSnapshotTx(ctx, pool, fn) },
+		"InTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InTx(ctx, pool, someWorkspace, fn)
+		},
+		"InReadTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InReadTx(ctx, pool, someWorkspace, fn)
+		},
+		"InSnapshotTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InSnapshotTx(ctx, pool, someWorkspace, fn)
+		},
 	}
 	serialization := &pgconn.PgError{Code: "40001"}
 	tests := []struct {
@@ -85,7 +92,7 @@ func TestTxHelpersReportAnUnreachableDatabaseAsUnavailable(t *testing.T) {
 	}
 	defer pool.Close()
 	ran := false
-	err = postgres.InTx(ctx, pool, func(pgx.Tx) error { ran = true; return nil })
+	err = postgres.InTx(ctx, pool, someWorkspace, func(pgx.Tx) error { ran = true; return nil })
 	if errs.KindOf(err) != errs.Unavailable || ran {
 		t.Errorf("InTx on a closed port = (%v, ran %v), want unavailable without running fn", err, ran)
 	}
@@ -96,7 +103,7 @@ func TestIntegrationInReadTxIsReadOnly(t *testing.T) {
 	pool := postgrestest.Pool(t, postgrestest.URL(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := postgres.InReadTx(ctx, pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, pool, someWorkspace, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "CREATE TEMPORARY TABLE read_only_probe (id int)")
 		return err
 	})
@@ -118,14 +125,14 @@ func TestIntegrationInReadTxSeesOneSnapshot(t *testing.T) {
 		return s, err
 	}
 	commitElsewhere := func() error {
-		return postgres.InTx(ctx, pool, func(tx pgx.Tx) error {
+		return postgres.InTx(ctx, pool, someWorkspace, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `SELECT pg_current_xact_id()`) // assigns an ID, so the commit is visible to snapshots
 			return err
 		})
 	}
 	for name, run := range map[string]func(func(pgx.Tx) error) error{
-		"InReadTx": func(fn func(pgx.Tx) error) error { return postgres.InReadTx(ctx, pool, fn) },
-		"InTx":     func(fn func(pgx.Tx) error) error { return postgres.InTx(ctx, pool, fn) }, // control: the probe can tell
+		"InReadTx": func(fn func(pgx.Tx) error) error { return postgres.InReadTx(ctx, pool, someWorkspace, fn) },
+		"InTx":     func(fn func(pgx.Tx) error) error { return postgres.InTx(ctx, pool, someWorkspace, fn) }, // control: the probe can tell
 	} {
 		var before, after string
 		err := run(func(tx pgx.Tx) error {
@@ -144,6 +151,30 @@ func TestIntegrationInReadTxSeesOneSnapshot(t *testing.T) {
 		}
 		if same := before == after; same != (name == "InReadTx") {
 			t.Errorf("%s: snapshot %s then %s, want unchanged only for InReadTx", name, before, after)
+		}
+	}
+}
+
+// someWorkspace scopes transactions of tests that read no tenant table.
+var someWorkspace = uuid.MustParse("01890000-0000-7000-8000-0000000000aa")
+
+// TestTransactionHelpersRefuseTheNilWorkspace checks that no caller can run a
+// scoped transaction without a workspace by accident (09 §9.5).
+func TestTransactionHelpersRefuseTheNilWorkspace(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]func(ctx context.Context, fn func(pgx.Tx) error) error{
+		"InTx": func(ctx context.Context, fn func(pgx.Tx) error) error { return postgres.InTx(ctx, nil, uuid.Nil, fn) },
+		"InReadTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InReadTx(ctx, nil, uuid.Nil, fn)
+		},
+		"InSnapshotTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InSnapshotTx(ctx, nil, uuid.Nil, fn)
+		},
+	} {
+		ran := false
+		err := run(context.Background(), func(pgx.Tx) error { ran = true; return nil })
+		if errs.KindOf(err) != errs.Invalid || ran {
+			t.Errorf("%s with uuid.Nil = (%v, ran %v), want invalid without running fn", name, err, ran)
 		}
 	}
 }

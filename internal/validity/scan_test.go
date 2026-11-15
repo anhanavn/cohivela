@@ -35,7 +35,7 @@ func counts(r validity.ScanResult) string {
 func (f fixture) state(t testing.TB, subject string) validity.Assessment {
 	t.Helper()
 	var a validity.Assessment
-	err := postgres.InReadTx(postgrestest.Context(t), f.env.Pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(postgrestest.Context(t), f.env.Pool, f.human.WorkspaceID, func(tx pgx.Tx) error {
 		rec, err := decision.RecordBySubject(postgrestest.Context(t), tx, f.human.WorkspaceID, subject)
 		if err != nil {
 			return err
@@ -146,7 +146,7 @@ func TestIntegrationScanRoutesChangesThroughTheirLifecycle(t *testing.T) {
 		t.Errorf("items = %s, want the obsolete v1→v2 item and the resolved v1→v4 item", got)
 	}
 	var transitions int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_item_transitions
+	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_item_transitions
 		WHERE workspace_id = $1 AND actor_id = $2`, f.human.WorkspaceID, f.human.PrincipalID).Scan(&transitions); err != nil || transitions != 4 {
 		t.Errorf("transitions logged by the human = (%d, %v), want 4 (two opened, two closed)", transitions, err)
 	}
@@ -226,7 +226,7 @@ func TestIntegrationScanAndListAuthority(t *testing.T) {
 		f.refused(t, func() error { _, err := f.validity.Scan(postgrestest.Context(t), actor); return err }, errs.Forbidden, "")
 	}
 	var items int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_items WHERE workspace_id = $1`, f.human.WorkspaceID).Scan(&items); err != nil || items != 0 {
+	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_items WHERE workspace_id = $1`, f.human.WorkspaceID).Scan(&items); err != nil || items != 0 {
 		t.Errorf("items after refused scans = (%d, %v), want 0", items, err)
 	}
 	f.scan(t, f.service)
@@ -305,7 +305,7 @@ func TestIntegrationConcurrentScansOpenOneItem(t *testing.T) {
 func (f fixture) holdWhileScanning(t *testing.T, hold func(ctx context.Context, tx pgx.Tx)) (validity.ScanResult, error) {
 	t.Helper()
 	ctx := postgrestest.Context(t)
-	holder, err := f.env.Pool.Begin(ctx)
+	holder, err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
@@ -468,7 +468,7 @@ func TestIntegrationScanDoesNotReopenAChangeResolvedAfterItsSnapshot(t *testing.
 func (f fixture) transitions(t testing.TB, itemID uuid.UUID) int {
 	t.Helper()
 	var n int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_item_transitions
+	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM revalidation_item_transitions
 		WHERE workspace_id = $1 AND item_id = $2`, f.human.WorkspaceID, itemID).Scan(&n); err != nil {
 		t.Fatalf("count transitions: %v", err)
 	}

@@ -105,7 +105,7 @@ func TestIntegrationIdempotencyKeyGrants(t *testing.T) {
 		`UPDATE idempotency_keys SET key = 'other' WHERE workspace_id = $1 AND principal_id = $2`,
 		`DELETE FROM idempotency_keys WHERE workspace_id = $1 AND principal_id = $2`,
 	} {
-		pt.InRollbackTx(t, env.Pool, func(ctx context.Context, tx pgx.Tx) {
+		pt.InRollbackTx(t, env.Pool, human.WorkspaceID, func(ctx context.Context, tx pgx.Tx) {
 			_, err := tx.Exec(ctx, sql, human.WorkspaceID, human.PrincipalID)
 			pt.RequirePgError(t, err, pt.CodeInsufficientPrivilege, "")
 		})

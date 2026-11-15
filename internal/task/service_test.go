@@ -53,7 +53,7 @@ func (f fixture) create(t testing.TB, actor tenancy.Actor) task.Task {
 // counts returns the tasks and transition rows of a workspace: assertion-only SELECTs (TEST-DB-08).
 func (f fixture) counts(t testing.TB, workspaceID uuid.UUID) (tasks, transitions int) {
 	t.Helper()
-	err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT
+	err := postgrestest.In(f.env.Pool, workspaceID).QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM tasks WHERE workspace_id = $1),
 		(SELECT count(*) FROM task_transitions WHERE workspace_id = $1)`, workspaceID).Scan(&tasks, &transitions)
 	if err != nil {
@@ -66,7 +66,7 @@ func (f fixture) counts(t testing.TB, workspaceID uuid.UUID) (tasks, transitions
 func (f fixture) claims(t testing.TB, workspaceID uuid.UUID) int {
 	t.Helper()
 	var n int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, workspaceID).Scan(&n); err != nil {
+	if err := postgrestest.In(f.env.Pool, workspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1`, workspaceID).Scan(&n); err != nil {
 		t.Fatalf("count claims: %v", err)
 	}
 	return n
@@ -105,7 +105,7 @@ func TestIntegrationCreateStartsInBacklogWithItsCreationRow(t *testing.T) {
 		}
 		var from *string
 		var to string
-		if err := f.env.Pool.QueryRow(ctx, `SELECT from_state, to_state FROM task_transitions
+		if err := postgrestest.In(f.env.Pool, actor.WorkspaceID).QueryRow(ctx, `SELECT from_state, to_state FROM task_transitions
 			WHERE workspace_id = $1 AND task_id = $2 AND revision = 1`, actor.WorkspaceID, tk.ID).Scan(&from, &to); err != nil || from != nil || to != "backlog" {
 			t.Errorf("creation row = (%v, %q, %v), want (NULL, backlog)", from, to, err)
 		}
@@ -195,7 +195,7 @@ func TestIntegrationTransitionMovesTheTaskAndLogsEachMove(t *testing.T) {
 		var from string
 		var reason *string
 		var actorID uuid.UUID
-		if err := f.env.Pool.QueryRow(ctx, `SELECT from_state, reason, actor_id FROM task_transitions
+		if err := postgrestest.In(f.env.Pool, tk.WorkspaceID).QueryRow(ctx, `SELECT from_state, reason, actor_id FROM task_transitions
 			WHERE workspace_id = $1 AND task_id = $2 AND revision = $3`, tk.WorkspaceID, tk.ID, next.Revision).Scan(&from, &reason, &actorID); err != nil {
 			t.Fatalf("step %d log row: %v", i, err)
 		}
@@ -301,7 +301,7 @@ func TestIntegrationConcurrentTransitionsFromOneRevisionHaveOneWinner(t *testing
 			t.Errorf("round %d: task = (%+v, %v), want the winner's state at revision 2", i, got, err)
 		}
 		var rows int
-		if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_transitions WHERE workspace_id = $1 AND task_id = $2`,
+		if err := postgrestest.In(f.env.Pool, tk.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_transitions WHERE workspace_id = $1 AND task_id = $2`,
 			tk.WorkspaceID, tk.ID).Scan(&rows); err != nil || rows != 2 {
 			t.Errorf("round %d: transition rows = (%d, %v), want 2", i, rows, err)
 		}
@@ -341,7 +341,7 @@ func TestIntegrationAddSubject(t *testing.T) {
 		})
 	}
 
-	tx, err := f.env.Pool.Begin(ctx)
+	tx, err := postgrestest.In(f.env.Pool, tk.WorkspaceID).Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestIntegrationConcurrentAddSubjectHasOneWinner(t *testing.T) {
 	}
 	requireKind(t, errA, errs.Conflict, "rule=already_added")
 	var rows int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
+	if err := postgrestest.In(f.env.Pool, tk.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
 		tk.WorkspaceID, tk.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Errorf("subject rows = (%d, %v), want 1", rows, err)
 	}
@@ -393,7 +393,7 @@ func TestIntegrationTransitionBlockedOnTheRowLockLosesCleanly(t *testing.T) {
 	ctx := postgrestest.Context(t)
 	tk := f.create(t, f.human)
 
-	holder, err := f.env.Pool.Begin(ctx)
+	holder, err := postgrestest.In(f.env.Pool, tk.WorkspaceID).Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin holder: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestIntegrationDisabledPrincipalMayOwnAndBeAssigned(t *testing.T) {
 	f := newFixture(t)
 	owner := f.env.Principal(t, f.human, tenancy.KindHuman)
 	// No tenancy operation disables a principal yet; TEST-DB-08 allows this UPDATE.
-	if _, err := f.env.Pool.Exec(postgrestest.Context(t), `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id IN ($2, $4)`,
+	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).Exec(postgrestest.Context(t), `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id IN ($2, $4)`,
 		f.human.WorkspaceID, owner.PrincipalID, f.env.Clock.Now(), f.agent.PrincipalID); err != nil {
 		t.Fatalf("disable: %v", err)
 	}

@@ -111,7 +111,7 @@ func TestIntegrationAddSubjectReplaysAndConflicts(t *testing.T) {
 	changed.SubjectKey = "billing"
 	requireKind(t, f.tasks.AddSubject(postgrestest.Context(t), f.agent, changed), errs.IdempotencyConflict, "operation=task.add_subject")
 	var rows int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
+	if err := postgrestest.In(f.env.Pool, tk.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM task_subjects WHERE workspace_id = $1 AND task_id = $2`,
 		tk.WorkspaceID, tk.ID).Scan(&rows); err != nil || rows != 1 {
 		t.Errorf("subject rows = (%d, %v), want 1", rows, err)
 	}
