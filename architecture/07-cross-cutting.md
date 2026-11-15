@@ -42,7 +42,7 @@ Public documentation repeats this table. The project never claims more than the 
 
 - **Scope:** `(workspace_id, principal_id, operation, key)`. The same key from two principals is two keys.
 - **Request hash:** SHA-256 over the canonical request (same rules as §7.5) with tag `cohivela.request.<operation>.v1`. It includes every input that affects the outcome, including expected revisions and sequences, with defaults already resolved (for example the `source` actually used). A default taken from the clock is the exception: an omitted `observed_at` is hashed as omitted, because "now" differs on every retry and a retry must match. Lists whose order carries no meaning (the checked versions of a validation) are sorted first.
-- **Operations that take a key (M1):** `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`. Task transitions are protected by their expected revision instead; the scan is naturally idempotent; `workspace create` has no workspace or principal to scope a key yet, so the unique slug is its guard and a retry returns `conflict`.
+- **Operations that take a key (M1, and the credentials of server mode):** `principal add`, `principal disable`, `identity link`, `token issue` (a replay returns the token without its secret), `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`. Task transitions are protected by their expected revision instead; the scan is naturally idempotent; `workspace create` has no workspace or principal to scope a key yet, so the unique slug is its guard and a retry returns `conflict`.
 - **Algorithm**, inside the effect's transaction:
   1. `INSERT … ON CONFLICT DO NOTHING` the claim with `request_hash`.
   2. If a row was inserted: perform the effect, then set `result_ref`.
@@ -100,6 +100,8 @@ Connection URLs contain credentials. They are never printed, logged or included 
 |---|---|
 | Workspace slug | 3–64 characters of `a-z 0-9 -` |
 | Workspace name, principal display name | 1–200 characters |
+| OIDC issuer, subject; token label; disable reason | `https://` URL of at most 2,048 characters; 1–255 characters; 1–200 characters; 1–8,192 bytes |
+| Token lifetime | 1 to 365 days (default 90) |
 | Principal handle | 1–64 characters of `a-z 0-9 . _ -`, starting with a letter or digit |
 | Subject key | 128 characters |
 | Option key | 64 characters |

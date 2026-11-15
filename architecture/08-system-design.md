@@ -161,7 +161,7 @@ flowchart TB
 | `adapter/cli` | — | `app` services, `adapter/wire` | `cmd/cohivela` |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
-| `tenancy` | `workspaces`, `principals` | `idempotency`, `postgres` | adapters (resolve actor), app |
+| `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | `idempotency`, `postgres`, `hashing` | adapters (resolve actor), app |
 | `task` | `tasks`, `task_transitions`, `task_subjects` | `idempotency`, `postgres` | adapters, `brief` |
 | `decision` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `human_decisions`, `reproposal_matches` | `idempotency`, `postgres`, `hashing` | adapters, `validity`, `brief` |
 | `validity` | `dependencies`, `dependency_versions`, `decision_dependencies`, `validation_observations`, `validation_checks`, `revalidation_items`, `revalidation_item_transitions` | `decision` (read), `idempotency`, `postgres`, `hashing` | adapters, `brief` |
@@ -754,6 +754,10 @@ sequenceDiagram
 | `task move` | READ COMMITTED | row: `tasks` (conditional UPDATE) | `tasks`, `task_transitions` | no (expected revision) |
 | `task subject add` | READ COMMITTED | — | `task_subjects` | yes |
 | `decision propose` | READ COMMITTED | row: `decision_records` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches` | yes |
+| `principal disable` | READ COMMITTED | `FOR UPDATE`: the workspace's active humans, in ID order (the last active human stays) | `principal_disablements`, `principals (disabled_at)` | yes |
+| `identity link`, `token issue` | READ COMMITTED | — | `identities`; `tokens` | yes |
+| `token revoke` | READ COMMITTED | — | `token_revocations` (`ON CONFLICT DO NOTHING`) | no (naturally idempotent) |
+| authenticate a token or identity | `InUnscopedReadTx` for the slug, then REPEATABLE READ, READ ONLY | — | — | no |
 | `decision accept / reject` | READ COMMITTED | row: `decision_records`; deferred FK at commit | `decision_records`, `human_decisions` | yes |
 | `dependency declare` | READ COMMITTED | — | `dependencies` (upsert), `decision_dependencies` | yes |
 | `dependency record` | READ COMMITTED | row: `dependencies` | `dependencies`, `dependency_versions` | yes |

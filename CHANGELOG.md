@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Credentials for server mode, managed with the CLI: link an OIDC identity to a human, issue agent and service tokens (the secret is shown once, stored only as a hash, 1 to 365 days), list and revoke them, and disable a principal with a reason (the last active human cannot be disabled). A new error kind `unauthenticated` (exit code 6).
 - Row-level security on every tenant table: the application role sees and writes only the rows of the transaction's workspace, which the transaction helpers set first; without it, nothing is visible.
 - CLI for the M1 story: global flags (`--workspace`, `--as`, `--json`, `--idempotency-key`), and commands for principals, tasks, decisions (propose, show, accept, reject), dependencies, validations, the revalidation scan and list, and briefs; every `--json` result of a domain command, and every error, is a versioned document. An end-to-end test runs the story through the CLI, and a CI workflow runs `make check` and `make test-db` on PostgreSQL 18.
 - Task brief: one read-only snapshot per task with, for each subject, the accepted decision, the rejected options with their reasons and later reconsiderations, validity, the pending proposal (with the earlier rejection beside a re-proposal of a rejected option) and open revalidation items, plus explicit omissions; every free-text field that a proposer or task creator wrote names who wrote it and their kind.
