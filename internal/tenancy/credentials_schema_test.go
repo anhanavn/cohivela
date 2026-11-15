@@ -33,35 +33,22 @@ func seedCreds(t testing.TB, env tenancytest.Env) credSeed {
 	ctx := pt.Context(t)
 	ws, human := env.Workspace(t)
 	other, agent, service := env.Principal(t, human, tenancy.KindHuman), env.Principal(t, human, tenancy.KindAgent), env.Principal(t, human, tenancy.KindService)
-	handleOf := func(a tenancy.Actor) string {
-		ps, err := env.Tenancy.ListPrincipals(ctx, human)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range ps {
-			if p.ID == a.PrincipalID {
-				return p.Handle
-			}
-		}
-		t.Fatal("no handle")
-		return ""
-	}
-	tk, err := env.Tenancy.IssueToken(ctx, human, tenancy.IssueTokenInput{Handle: handleOf(agent), Label: "L", IdempotencyKey: tenancytest.NewKey()})
+	tk, err := env.Tenancy.IssueToken(ctx, human, tenancy.IssueTokenInput{PrincipalID: agent.PrincipalID, Label: "L", IdempotencyKey: tenancytest.NewKey()})
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
 	if _, err := env.Tenancy.RevokeToken(ctx, human, tk.ID); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	live, err := env.Tenancy.IssueToken(ctx, human, tenancy.IssueTokenInput{Handle: handleOf(agent), Label: "L2", IdempotencyKey: tenancytest.NewKey()})
+	live, err := env.Tenancy.IssueToken(ctx, human, tenancy.IssueTokenInput{PrincipalID: agent.PrincipalID, Label: "L2", IdempotencyKey: tenancytest.NewKey()})
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
 	sub := "sub-" + env.IDs.New().String()
-	if _, err := env.Tenancy.LinkIdentity(ctx, human, tenancy.LinkIdentityInput{Handle: handleOf(human), Issuer: issuer, Subject: sub, IdempotencyKey: tenancytest.NewKey()}); err != nil {
+	if _, err := env.Tenancy.LinkIdentity(ctx, human, tenancy.LinkIdentityInput{PrincipalID: human.PrincipalID, Issuer: issuer, Subject: sub, IdempotencyKey: tenancytest.NewKey()}); err != nil {
 		t.Fatalf("link: %v", err)
 	}
-	if _, err := env.Tenancy.DisablePrincipal(ctx, human, tenancy.DisablePrincipalInput{Handle: handleOf(service), Reason: "R", IdempotencyKey: tenancytest.NewKey()}); err != nil {
+	if _, err := env.Tenancy.DisablePrincipal(ctx, human, tenancy.DisablePrincipalInput{PrincipalID: service.PrincipalID, Reason: "R", IdempotencyKey: tenancytest.NewKey()}); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	return credSeed{ws: ws.ID.String(), human: human.PrincipalID.String(), other: other.PrincipalID.String(), agent: agent.PrincipalID.String(),
@@ -130,7 +117,7 @@ func credentialViolations(env tenancytest.Env) []pt.Violation {
 	return []pt.Violation{
 		{Name: "the identity again", Constraint: "identities_pkey", Code: uv,
 			Setup: identity(func(s credSeed, r credRow) { r["principal_id"], r["subject"] = s.human, s.subject })},
-		{Name: "a second identity of the issuer", Constraint: "identities_principal_issuer", Code: uv, Setup: identity(func(s credSeed, r credRow) { r["principal_id"] = s.human })},
+		{Name: "a second identity of the issuer", Constraint: "identities_principal_id_issuer", Code: uv, Setup: identity(func(s credSeed, r credRow) { r["principal_id"] = s.human })},
 		{Name: "agent principal kind", Constraint: "identities_principal_kind_check", Code: ck, Setup: identity(credSet("principal_kind", "agent"))},
 		{Name: "agent creator kind", Constraint: "identities_creator_kind_check", Code: ck, Setup: identity(credSet("creator_kind", "agent"))},
 		{Name: "http issuer", Constraint: "identities_issuer_check", Code: ck, Setup: identity(credSet("issuer", "http://idp.example.com"))},

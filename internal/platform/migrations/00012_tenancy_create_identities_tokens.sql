@@ -14,7 +14,7 @@ CREATE TABLE identities (
   creator_kind    text        NOT NULL DEFAULT 'human',
   created_at      timestamptz NOT NULL,
   CONSTRAINT identities_pkey                PRIMARY KEY (workspace_id, issuer, subject),
-  CONSTRAINT identities_principal_issuer    UNIQUE (workspace_id, principal_id, issuer),
+  CONSTRAINT identities_principal_id_issuer UNIQUE (workspace_id, principal_id, issuer),
   CONSTRAINT identities_principal_kind_check CHECK (principal_kind = 'human'),
   CONSTRAINT identities_creator_kind_check  CHECK (creator_kind = 'human'),
   CONSTRAINT identities_issuer_check        CHECK (issuer ~ '^https://[^\s]+$' AND char_length(issuer) <= 2048),

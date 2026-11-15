@@ -25,7 +25,7 @@ Cohivela's core promise is that only humans accept, reject or validate decisions
 - People re-authenticate (`prompt=login`) before step-up operations after the window expires: a small, deliberate friction.
 - People need an OIDC provider that honors `max_age` and returns `auth_time`; a team without one can self-host Keycloak or Dex.
 - The server keeps no sessions, so there are no cookies and no CSRF surface.
-- New `tenancy` tables (`identities`, `tokens`, `token_revocations`), new commands and routes, and two module dependencies.
+- New `tenancy` tables (`identities`, `tokens`, `token_revocations`, and `principal_disablements`, which records who disabled a principal and why), new commands and routes, and two module dependencies.
 
 ## Alternatives considered
 

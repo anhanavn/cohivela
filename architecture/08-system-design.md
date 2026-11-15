@@ -357,6 +357,37 @@ classDiagram
     +ListPrincipals(ctx, actor) List~Principal~
     +ResolveActor(ctx, workspaceSlug, handle) Actor
     +PrincipalByHandle(ctx, actor, handle) Principal
+    +DisablePrincipal(ctx, actor, DisablePrincipalInput) Principal
+    +LinkIdentity(ctx, actor, LinkIdentityInput) Identity
+    +IssueToken(ctx, actor, IssueTokenInput) IssuedToken
+    +ListTokens(ctx, actor) List~Token~
+    +RevokeToken(ctx, actor, tokenID) Revocation
+    +AuthenticateToken(ctx, workspaceSlug, token) Actor
+    +AuthenticateIdentity(ctx, workspaceSlug, issuer, subject) Actor
+  }
+  class Identity {
+    +PrincipalID uuid
+    +Issuer string
+    +Subject string
+    +CreatedBy uuid
+  }
+  class Token {
+    +ID uuid
+    +PrincipalID uuid
+    +HolderKind Kind
+    +Label string
+    +ExpiresAt time
+    +Revocation *Revocation
+  }
+  class IssuedToken {
+    +Token
+    +Secret string
+    +SecretShown bool
+  }
+  class Revocation {
+    +TokenID uuid
+    +RevokedBy uuid
+    +RevokedAt time
   }
   Workspace "1" o-- "*" Principal
   Principal ..> Kind
@@ -754,7 +785,7 @@ sequenceDiagram
 | `task move` | READ COMMITTED | row: `tasks` (conditional UPDATE) | `tasks`, `task_transitions` | no (expected revision) |
 | `task subject add` | READ COMMITTED | — | `task_subjects` | yes |
 | `decision propose` | READ COMMITTED | row: `decision_records` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches` | yes |
-| `principal disable` | READ COMMITTED | `FOR UPDATE`: the workspace's active humans, in ID order (the last active human stays) | `principal_disablements`, `principals (disabled_at)` | yes |
+| `principal disable` | READ COMMITTED | `FOR NO KEY UPDATE`: the workspace's active humans, in ID order (the last active human stays; an actor disabled while waiting may not act) | `principal_disablements`, `principals (disabled_at)` | yes |
 | `identity link`, `token issue` | READ COMMITTED | — | `identities`; `tokens` | yes |
 | `token revoke` | READ COMMITTED | — | `token_revocations` (`ON CONFLICT DO NOTHING`) | no (naturally idempotent) |
 | authenticate a token or identity | `InUnscopedReadTx` for the slug, then REPEATABLE READ, READ ONLY | — | — | no |

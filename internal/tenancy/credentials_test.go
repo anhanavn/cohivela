@@ -23,6 +23,7 @@ type creds struct {
 	ws                           tenancy.Workspace
 	human, other, agent, service tenancy.Actor
 	foreign                      tenancy.Actor // a human of another workspace
+	foreignAgent                 tenancy.Actor
 }
 
 func newCreds(t testing.TB) creds {
@@ -31,46 +32,68 @@ func newCreds(t testing.TB) creds {
 	ws, human := env.Workspace(t)
 	_, foreign := env.Workspace(t)
 	return creds{env: env, ws: ws, human: human, other: env.Principal(t, human, tenancy.KindHuman),
-		agent: env.Principal(t, human, tenancy.KindAgent), service: env.Principal(t, human, tenancy.KindService), foreign: foreign}
+		agent: env.Principal(t, human, tenancy.KindAgent), service: env.Principal(t, human, tenancy.KindService),
+		foreign: foreign, foreignAgent: env.Principal(t, foreign, tenancy.KindAgent)}
 }
 
-func (c creds) handle(t testing.TB, a tenancy.Actor) string {
-	t.Helper()
-	ps, err := c.env.Tenancy.ListPrincipals(postgrestest.Context(t), c.human)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	for _, p := range ps {
-		if p.ID == a.PrincipalID {
-			return p.Handle
-		}
-	}
-	t.Fatalf("no principal %s", a.PrincipalID)
-	return ""
+func (c creds) issueInput(holder tenancy.Actor) tenancy.IssueTokenInput {
+	return tenancy.IssueTokenInput{PrincipalID: holder.PrincipalID, Label: "CI " + canary, IdempotencyKey: tenancytest.NewKey()}
 }
 
 func (c creds) issue(t testing.TB, holder tenancy.Actor) tenancy.IssuedToken {
 	t.Helper()
-	tk, err := c.env.Tenancy.IssueToken(postgrestest.Context(t), c.human, tenancy.IssueTokenInput{Handle: c.handle(t, holder),
-		Label: "CI " + canary, IdempotencyKey: tenancytest.NewKey()})
+	tk, err := c.env.Tenancy.IssueToken(postgrestest.Context(t), c.human, c.issueInput(holder))
 	if err != nil {
 		t.Fatalf("issue: %v", err)
 	}
 	return tk
 }
 
-// credentialRows sums up the credential tables and claims of the workspace (assertion-only SELECT).
-func (c creds) credentialRows(t testing.TB) string {
+func (c creds) linkInput(human tenancy.Actor) tenancy.LinkIdentityInput {
+	return tenancy.LinkIdentityInput{PrincipalID: human.PrincipalID, Issuer: issuer, Subject: canary + "-" + uuid.NewString(), IdempotencyKey: tenancytest.NewKey()}
+}
+
+func (c creds) disableInput(target tenancy.Actor) tenancy.DisablePrincipalInput {
+	return tenancy.DisablePrincipalInput{PrincipalID: target.PrincipalID, Reason: "Leaving " + canary, IdempotencyKey: tenancytest.NewKey()}
+}
+
+// rows sums up the credential tables and claims of a workspace (assertion-only SELECT).
+func (c creds) rows(t testing.TB, ws uuid.UUID) string {
 	t.Helper()
-	var ids, tokens, revs, dis, claims int
-	err := postgrestest.In(c.env.Pool, c.ws.ID).QueryRow(postgrestest.Context(t), `SELECT
+	var ids, tokens, revs, dis, disabled, claims int
+	err := postgrestest.In(c.env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM identities WHERE workspace_id = $1), (SELECT count(*) FROM tokens WHERE workspace_id = $1),
 		(SELECT count(*) FROM token_revocations WHERE workspace_id = $1), (SELECT count(*) FROM principal_disablements WHERE workspace_id = $1),
-		(SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1)`, c.ws.ID).Scan(&ids, &tokens, &revs, &dis, &claims)
+		(SELECT count(*) FROM principals WHERE workspace_id = $1 AND disabled_at IS NOT NULL),
+		(SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1)`, ws).Scan(&ids, &tokens, &revs, &dis, &disabled, &claims)
 	if err != nil {
 		t.Fatalf("count: %v", err)
 	}
-	return fmt.Sprintf("identities=%d tokens=%d revocations=%d disablements=%d claims=%d", ids, tokens, revs, dis, claims)
+	return fmt.Sprintf("identities=%d tokens=%d revocations=%d disablements=%d disabled=%d claims=%d", ids, tokens, revs, dis, disabled, claims)
+}
+
+// refused requires kind and detail, no content in the error (TEST-NEG-08), and
+// nothing written in either workspace (TEST-NEG-04).
+func (c creds) refused(t *testing.T, call func() error, kind errs.Kind, detail string) {
+	t.Helper()
+	mine, theirs := c.rows(t, c.ws.ID), c.rows(t, c.foreign.WorkspaceID)
+	err := call()
+	if errs.KindOf(err) != kind || (detail != "" && !strings.Contains(err.Error(), detail)) {
+		t.Fatalf("error = %v, want %s %s", err, kind, detail)
+	}
+	if e, ok := err.(*errs.Error); ok {
+		for _, v := range e.Detail {
+			if strings.Contains(v, canary) {
+				t.Errorf("detail %q leaks content", v)
+			}
+		}
+	}
+	if strings.Contains(err.Error(), canary) {
+		t.Errorf("error %v leaks content", err)
+	}
+	if m, o := c.rows(t, c.ws.ID), c.rows(t, c.foreign.WorkspaceID); m != mine || o != theirs {
+		t.Errorf("rows = %s / %s, want %s / %s", m, o, mine, theirs)
+	}
 }
 
 func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) {
@@ -82,14 +105,12 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 		tk.CreatedBy != c.human.PrincipalID || tk.ExpiresAt.Sub(tk.CreatedAt) != tenancy.DefaultTokenLife {
 		t.Fatalf("issued = %+v, want a 90-day agent token with its secret shown once", tk)
 	}
-	a, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret)
-	if err != nil || a != c.agent {
+	if a, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); err != nil || a != c.agent {
 		t.Fatalf("authenticate = (%+v, %v), want the agent", a, err)
 	}
-
-	// Every failure is the same unauthenticated, with no detail.
-	other := c.issue(t, c.service)
-	wrong := tk.Secret[:len(tk.Secret)-1] + map[bool]string{true: "a", false: "b"}[tk.Secret[len(tk.Secret)-1] != 'a']
+	last := tk.Secret[len(tk.Secret)-1]
+	wrong := tk.Secret[:len(tk.Secret)-1] + map[bool]string{true: "a", false: "b"}[last != 'a']
+	otherWS, _ := c.env.Workspace(t)
 	for name, call := range map[string]func() error{
 		"no token":        func() error { _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, ""); return err },
 		"malformed token": func() error { _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, "chv_nope"); return err },
@@ -98,23 +119,18 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 			_, err := c.env.Tenancy.AuthenticateToken(ctx, "no-such-"+uuid.NewString(), tk.Secret)
 			return err
 		},
-		"another workspace": func() error {
-			w, _ := c.env.Workspace(t)
-			_, err := c.env.Tenancy.AuthenticateToken(ctx, w.Slug, tk.Secret)
-			return err
-		},
+		"another workspace": func() error { _, err := c.env.Tenancy.AuthenticateToken(ctx, otherWS.Slug, tk.Secret); return err },
 		"unknown token id": func() error {
 			_, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tenancy.FormatToken(uuid.Must(uuid.NewV7()), [32]byte{1}))
 			return err
 		},
 	} {
-		err := call()
-		if errs.KindOf(err) != errs.Unauthenticated || err.Error() != "tenancy.AuthenticateToken: unauthenticated" {
+		if err := call(); errs.KindOf(err) != errs.Unauthenticated || err.Error() != "tenancy.AuthenticateToken: unauthenticated" {
 			t.Errorf("%s: error = %v, want a bare unauthenticated", name, err)
 		}
 	}
 
-	// Revocation is idempotent and stops the token; the other token still works.
+	other := c.issue(t, c.service)
 	r1, err := c.env.Tenancy.RevokeToken(ctx, c.human, tk.ID)
 	if err != nil {
 		t.Fatalf("revoke: %v", err)
@@ -128,8 +144,6 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 	if a, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, other.Secret); err != nil || a != c.service {
 		t.Errorf("other token = (%+v, %v), want the service", a, err)
 	}
-
-	// Expiry: a service whose clock is past expires_at refuses the token.
 	later := tenancy.NewService(c.env.Pool, clocktest.NewStepping(other.ExpiresAt, time.Millisecond), c.env.IDs)
 	if _, err := later.AuthenticateToken(ctx, c.ws.Slug, other.Secret); errs.KindOf(err) != errs.Unauthenticated {
 		t.Errorf("expired token: %v, want unauthenticated", err)
@@ -140,134 +154,292 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 	}
 }
 
-func TestIntegrationIssueTokenIsIdempotentWithoutShowingTheSecretTwice(t *testing.T) {
-	t.Parallel()
-	c := newCreds(t)
-	in := tenancy.IssueTokenInput{Handle: c.handle(t, c.agent), Label: "Bot", ExpiresIn: 30 * 24 * time.Hour, IdempotencyKey: tenancytest.NewKey()}
-	var mu sync.Mutex
-	var got []tenancy.IssuedToken
-	call := func() error {
-		tk, err := c.env.Tenancy.IssueToken(postgrestest.Context(t), c.human, in)
-		mu.Lock()
-		got = append(got, tk)
-		mu.Unlock()
-		return err
-	}
-	if errA, errB := postgrestest.Race(call, call); errA != nil || errB != nil {
-		t.Fatalf("errors = (%v, %v)", errA, errB)
-	}
-	shown := 0
-	for _, tk := range got {
-		if tk.SecretShown {
-			shown++
-		}
-	}
-	if got[0].ID != got[1].ID || shown != 1 || (got[0].Secret == "") == (got[1].Secret == "") {
-		t.Errorf("results = %+v / %+v, want one token, its secret shown exactly once", got[0], got[1])
-	}
-	changed := in
-	changed.Label = "Other"
-	if _, err := c.env.Tenancy.IssueToken(postgrestest.Context(t), c.human, changed); errs.KindOf(err) != errs.IdempotencyConflict {
-		t.Errorf("same key, other label: %v, want idempotency_conflict", err)
-	}
-}
-
+// TestIntegrationCredentialOperationsRefuseAndWriteNothing covers the cells
+// §3.7 denies to agents and services (TEST-NEG-02), cross-workspace targets
+// (TEST-NEG-01) and every other error kind (TEST-NEG-03).
 func TestIntegrationCredentialOperationsRefuseAndWriteNothing(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t)
 	ctx := postgrestest.Context(t)
 	tk := c.issue(t, c.agent)
-	human, agent := c.handle(t, c.human), c.handle(t, c.agent)
-	key := tenancytest.NewKey
+	ops := map[string]func(actor tenancy.Actor) error{
+		"issue": func(a tenancy.Actor) error {
+			_, err := c.env.Tenancy.IssueToken(ctx, a, c.issueInput(c.agent))
+			return err
+		},
+		"link": func(a tenancy.Actor) error {
+			_, err := c.env.Tenancy.LinkIdentity(ctx, a, c.linkInput(c.other))
+			return err
+		},
+		"revoke": func(a tenancy.Actor) error { _, err := c.env.Tenancy.RevokeToken(ctx, a, tk.ID); return err },
+		"list":   func(a tenancy.Actor) error { _, err := c.env.Tenancy.ListTokens(ctx, a); return err },
+		"disable": func(a tenancy.Actor) error {
+			_, err := c.env.Tenancy.DisablePrincipal(ctx, a, c.disableInput(c.other))
+			return err
+		},
+	}
+	for name, op := range ops {
+		for _, actor := range []tenancy.Actor{c.agent, c.service} {
+			t.Run(string(actor.Kind)+" may not "+name, func(t *testing.T) { c.refused(t, func() error { return op(actor) }, errs.Forbidden, "") })
+		}
+	}
+	with := func(in tenancy.IssueTokenInput, change func(*tenancy.IssueTokenInput)) tenancy.IssueTokenInput {
+		change(&in)
+		return in
+	}
 	tests := []struct {
 		name   string
 		call   func() error
 		kind   errs.Kind
 		detail string
 	}{
-		{"agent issues a token", func() error {
-			_, err := c.env.Tenancy.IssueToken(ctx, c.agent, tenancy.IssueTokenInput{Handle: agent, Label: "x", IdempotencyKey: key()})
-			return err
-		}, errs.Forbidden, ""},
-		{"service links an identity", func() error {
-			_, err := c.env.Tenancy.LinkIdentity(ctx, c.service, tenancy.LinkIdentityInput{Handle: human, Issuer: issuer, Subject: "s", IdempotencyKey: key()})
-			return err
-		}, errs.Forbidden, ""},
-		{"agent revokes", func() error { _, err := c.env.Tenancy.RevokeToken(ctx, c.agent, tk.ID); return err }, errs.Forbidden, ""},
-		{"agent lists", func() error { _, err := c.env.Tenancy.ListTokens(ctx, c.agent); return err }, errs.Forbidden, ""},
-		{"agent disables", func() error {
-			_, err := c.env.Tenancy.DisablePrincipal(ctx, c.agent, tenancy.DisablePrincipalInput{Handle: human, Reason: "x", IdempotencyKey: key()})
-			return err
-		}, errs.Forbidden, ""},
 		{"token for a human", func() error {
-			_, err := c.env.Tenancy.IssueToken(ctx, c.human, tenancy.IssueTokenInput{Handle: human, Label: "x", IdempotencyKey: key()})
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, c.issueInput(c.other))
 			return err
 		}, errs.Invalid, "rule=agent_or_service_principal"},
-		{"token for an unknown handle", func() error {
-			_, err := c.env.Tenancy.IssueToken(ctx, c.human, tenancy.IssueTokenInput{Handle: "nobody", Label: "x", IdempotencyKey: key()})
+		{"token for a principal of another workspace", func() error {
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, c.issueInput(c.foreignAgent))
 			return err
-		}, errs.NotFound, ""},
-		{"token for a day too short", func() error {
-			_, err := c.env.Tenancy.IssueToken(ctx, c.human, tenancy.IssueTokenInput{Handle: agent, Label: "x", ExpiresIn: time.Hour, IdempotencyKey: key()})
+		}, errs.NotFound, "rule=no_such_principal"},
+		{"token for a non-whole number of seconds", func() error {
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, with(c.issueInput(c.agent), func(in *tenancy.IssueTokenInput) { in.ExpiresIn = 48*time.Hour + time.Millisecond }))
 			return err
-		}, errs.Invalid, "rule=min_1_day"},
-		{"token for more than a year", func() error {
-			_, err := c.env.Tenancy.IssueToken(ctx, c.human, tenancy.IssueTokenInput{Handle: agent, Label: "x", ExpiresIn: 366 * 24 * time.Hour, IdempotencyKey: key()})
-			return err
-		}, errs.Invalid, "rule=max_365_days"},
+		}, errs.Invalid, "rule=whole_seconds"},
 		{"identity for an agent", func() error {
-			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, tenancy.LinkIdentityInput{Handle: agent, Issuer: issuer, Subject: "s", IdempotencyKey: key()})
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, c.linkInput(c.agent))
 			return err
 		}, errs.Invalid, "rule=human_principal"},
-		{"http issuer", func() error {
-			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, tenancy.LinkIdentityInput{Handle: human, Issuer: "http://idp", Subject: "s", IdempotencyKey: key()})
+		{"identity for a human of another workspace", func() error {
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, c.linkInput(c.foreign))
 			return err
-		}, errs.Invalid, "field=issuer"},
+		}, errs.NotFound, "rule=no_such_principal"},
+		{"identity for an unknown principal", func() error {
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, c.linkInput(tenancy.Actor{PrincipalID: uuid.Must(uuid.NewV7())}))
+			return err
+		}, errs.NotFound, ""},
+		{"disable a principal of another workspace", func() error {
+			_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.foreignAgent))
+			return err
+		}, errs.NotFound, "rule=no_such_principal"},
+		{"disable an unknown principal", func() error {
+			_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(tenancy.Actor{PrincipalID: uuid.Must(uuid.NewV7())}))
+			return err
+		}, errs.NotFound, ""},
 		{"revoke a token of another workspace", func() error { _, err := c.env.Tenancy.RevokeToken(ctx, c.foreign, tk.ID); return err }, errs.NotFound, ""},
-		{"disable without a reason", func() error {
-			_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, tenancy.DisablePrincipalInput{Handle: agent, IdempotencyKey: key()})
-			return err
-		}, errs.Invalid, "field=reason"},
+		{"revoke the nil token", func() error { _, err := c.env.Tenancy.RevokeToken(ctx, c.human, uuid.Nil); return err }, errs.Invalid, "field=token_id"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			before := c.credentialRows(t)
-			err := tt.call()
-			if errs.KindOf(err) != tt.kind || (tt.detail != "" && !strings.Contains(err.Error(), tt.detail)) {
-				t.Fatalf("error = %v, want %s %s", err, tt.kind, tt.detail)
-			}
-			if after := c.credentialRows(t); after != before {
-				t.Errorf("rows = %s, want %s", after, before)
-			}
-		})
+		t.Run(tt.name, func(t *testing.T) { c.refused(t, tt.call, tt.kind, tt.detail) })
 	}
 }
 
-func TestIntegrationLinkIdentityAuthenticatesTheHuman(t *testing.T) {
+// TestIntegrationCredentialLimitsAtTheBoundary checks the limits of 09 §9.3
+// through the services, at the limit and one past it, with multi-byte text
+// (TEST-UNIT-07).
+func TestIntegrationCredentialLimitsAtTheBoundary(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t)
 	ctx := postgrestest.Context(t)
-	in := tenancy.LinkIdentityInput{Handle: c.handle(t, c.other), Issuer: issuer, Subject: "sub-" + uuid.NewString(), IdempotencyKey: tenancytest.NewKey()}
-	id, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in)
-	if err != nil || id.PrincipalID != c.other.PrincipalID || id.CreatedBy != c.human.PrincipalID {
-		t.Fatalf("link = (%+v, %v)", id, err)
+	chars := func(n int) string { return strings.Repeat("é", n) }
+	bytes := func(n int) string { return strings.Repeat("é", n/2) + strings.Repeat("a", n%2) }
+	pick := func(at bool, n int) int {
+		if at {
+			return n
+		}
+		return n + 1
 	}
-	if replay, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in); err != nil || replay != id {
-		t.Errorf("replay = (%+v, %v), want %+v", replay, err, id)
+	day := 24 * time.Hour
+	tests := []struct {
+		name   string
+		run    func(at bool) error
+		detail string
+	}{
+		{"label", func(at bool) error {
+			in := c.issueInput(c.agent)
+			in.Label = chars(pick(at, tenancy.MaxTokenLabelChars))
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, in)
+			return err
+		}, "field=label"},
+		{"shortest lifetime", func(at bool) error {
+			in := c.issueInput(c.agent)
+			in.ExpiresIn = day
+			if !at {
+				in.ExpiresIn = day - time.Second
+			}
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, in)
+			return err
+		}, "rule=min_1_day"},
+		{"longest lifetime", func(at bool) error {
+			in := c.issueInput(c.agent)
+			in.ExpiresIn = 365 * day
+			if !at {
+				in.ExpiresIn += time.Second
+			}
+			_, err := c.env.Tenancy.IssueToken(ctx, c.human, in)
+			return err
+		}, "rule=max_365_days"},
+		{"issuer", func(at bool) error {
+			h := c.env.Principal(t, c.human, tenancy.KindHuman)
+			in := c.linkInput(h)
+			in.Issuer = "https://" + strings.Repeat("i", pick(at, tenancy.MaxIssuerChars)-len("https://"))
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in)
+			return err
+		}, "field=issuer"},
+		{"subject", func(at bool) error {
+			h := c.env.Principal(t, c.human, tenancy.KindHuman)
+			in := c.linkInput(h)
+			in.Subject = chars(pick(at, tenancy.MaxSubjectChars))
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in)
+			return err
+		}, "field=subject"},
+		{"reason", func(at bool) error {
+			in := c.disableInput(c.env.Principal(t, c.human, tenancy.KindAgent))
+			in.Reason = bytes(pick(at, tenancy.MaxReasonBytes))
+			_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, in)
+			return err
+		}, "field=reason"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.run(true); err != nil {
+				t.Errorf("at the limit: %v, want nil", err)
+			}
+			if err := tt.run(false); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), tt.detail) {
+				t.Errorf("past the limit: %v, want invalid %s", err, tt.detail)
+			}
+		})
+	}
+	for _, bad := range []string{"a\x00b", "\xff"} {
+		in := c.issueInput(c.agent)
+		in.Label = bad
+		if _, err := c.env.Tenancy.IssueToken(ctx, c.human, in); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), "rule=utf8_without_nul") {
+			t.Errorf("label %q: %v, want invalid utf8_without_nul", bad, err)
+		}
+	}
+}
+
+// TestIntegrationCredentialOperationsAreIdempotent covers every keyed
+// operation (TEST-CONC-03): a replay, a different request with the key, and
+// the key's scope (a second human).
+func TestIntegrationCredentialOperationsAreIdempotent(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t)
+	ctx := postgrestest.Context(t)
+
+	issue := c.issueInput(c.agent)
+	var mu sync.Mutex
+	var got []tenancy.IssuedToken
+	call := func() error {
+		tk, err := c.env.Tenancy.IssueToken(ctx, c.human, issue)
+		mu.Lock()
+		got = append(got, tk)
+		mu.Unlock()
+		return err
+	}
+	if errA, errB := postgrestest.Race(call, call); errA != nil || errB != nil {
+		t.Fatalf("issue errors = (%v, %v)", errA, errB)
+	}
+	if got[0].ID != got[1].ID || got[0].SecretShown == got[1].SecretShown || (got[0].Secret == "") == (got[1].Secret == "") {
+		t.Errorf("issue results = %+v / %+v, want one token, its secret shown exactly once", got[0], got[1])
+	}
+
+	link := c.linkInput(c.other)
+	first, err := c.env.Tenancy.LinkIdentity(ctx, c.human, link)
+	if err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if replay, err := c.env.Tenancy.LinkIdentity(ctx, c.human, link); err != nil || replay != first {
+		t.Errorf("link replay = (%+v, %v), want %+v", replay, err, first)
+	}
+
+	target := c.env.Principal(t, c.human, tenancy.KindAgent)
+	disable := c.disableInput(target)
+	p, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, disable)
+	if err != nil || p.DisabledAt == nil {
+		t.Fatalf("disable = (%+v, %v)", p, err)
+	}
+	if replay, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, disable); err != nil || replay.ID != p.ID {
+		t.Errorf("disable replay = (%+v, %v)", replay, err)
+	}
+
+	// The same key with a different request: idempotency_conflict, nothing written.
+	changedIssue := issue
+	changedIssue.Label = "Other " + canary
+	c.refused(t, func() error { _, err := c.env.Tenancy.IssueToken(ctx, c.human, changedIssue); return err }, errs.IdempotencyConflict, "")
+	changedLink := link
+	changedLink.Subject = "other-" + uuid.NewString()
+	c.refused(t, func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, changedLink); return err }, errs.IdempotencyConflict, "")
+	changedDisable := disable
+	changedDisable.Reason = "Other " + canary
+	c.refused(t, func() error { _, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, changedDisable); return err }, errs.IdempotencyConflict, "")
+
+	// The key is scoped to the principal: a second human reusing it gets their own effects.
+	second := issue
+	if tk, err := c.env.Tenancy.IssueToken(ctx, c.other, second); err != nil || tk.ID == got[0].ID || !tk.SecretShown || tk.CreatedBy != c.other.PrincipalID {
+		t.Errorf("same key, second human, issue = (%+v, %v), want a new token", tk, err)
+	}
+	link2 := c.linkInput(c.env.Principal(t, c.human, tenancy.KindHuman))
+	link2.IdempotencyKey = link.IdempotencyKey
+	if id, err := c.env.Tenancy.LinkIdentity(ctx, c.other, link2); err != nil || id.CreatedBy != c.other.PrincipalID {
+		t.Errorf("same key, second human, link = (%+v, %v), want a new identity", id, err)
+	}
+	disable2 := c.disableInput(c.env.Principal(t, c.human, tenancy.KindService))
+	disable2.IdempotencyKey = disable.IdempotencyKey
+	if p2, err := c.env.Tenancy.DisablePrincipal(ctx, c.other, disable2); err != nil || p2.ID == p.ID {
+		t.Errorf("same key, second human, disable = (%+v, %v), want another principal disabled", p2, err)
+	}
+}
+
+// TestIntegrationConcurrentCredentialWritesHaveOneEffect races the guards of
+// revoke (ON CONFLICT DO NOTHING) and link (the identity key) (TEST-CONC-01).
+func TestIntegrationConcurrentCredentialWritesHaveOneEffect(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t)
+	ctx := postgrestest.Context(t)
+	tk := c.issue(t, c.agent)
+	var r [2]tenancy.Revocation
+	errA, errB := postgrestest.Race(
+		func() error { var err error; r[0], err = c.env.Tenancy.RevokeToken(ctx, c.human, tk.ID); return err },
+		func() error { var err error; r[1], err = c.env.Tenancy.RevokeToken(ctx, c.other, tk.ID); return err })
+	if errA != nil || errB != nil || r[0] != r[1] {
+		t.Errorf("revokes = (%+v, %v) / (%+v, %v), want both to return the one revocation", r[0], errA, r[1], errB)
+	}
+	a, b := c.linkInput(c.other), c.linkInput(c.other)
+	b.Subject = a.Subject
+	errA, errB = postgrestest.Race(
+		func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, a); return err },
+		func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, b); return err })
+	if (errA == nil) == (errB == nil) {
+		t.Fatalf("links = (%v, %v), want exactly one winner", errA, errB)
+	}
+	if errA == nil {
+		errA = errB
+	}
+	if errs.KindOf(errA) != errs.Conflict || !strings.Contains(errA.Error(), "rule=identity_linked") {
+		t.Errorf("losing link: %v, want conflict identity_linked", errA)
+	}
+	if got := c.rows(t, c.ws.ID); !strings.HasPrefix(got, "identities=1 tokens=1 revocations=1 ") {
+		t.Errorf("rows = %s, want one identity, one token, one revocation", got)
+	}
+}
+
+func TestIntegrationLinkedIdentitiesAuthenticateActiveHumansOnly(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t)
+	ctx := postgrestest.Context(t)
+	in := c.linkInput(c.other)
+	if _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in); err != nil {
+		t.Fatalf("link: %v", err)
 	}
 	if a, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, issuer, in.Subject); err != nil || a != c.other {
 		t.Errorf("authenticate = (%+v, %v), want the linked human", a, err)
 	}
 	again := in
 	again.IdempotencyKey = tenancytest.NewKey()
-	if _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, again); errs.KindOf(err) != errs.Conflict {
-		t.Errorf("link the same identity again: %v, want conflict", err)
-	}
-	second := in
-	second.Subject, second.IdempotencyKey = "other-"+uuid.NewString(), tenancytest.NewKey()
-	if _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, second); errs.KindOf(err) != errs.Conflict || !strings.Contains(err.Error(), "principal_has_identity_of_issuer") {
-		t.Errorf("a second identity of the issuer: %v, want conflict", err)
-	}
+	c.refused(t, func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, again); return err }, errs.Conflict, "rule=identity_linked")
+	second := c.linkInput(c.other)
+	c.refused(t, func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, second); return err }, errs.Conflict, "rule=principal_has_identity_of_issuer")
+	otherWS, _ := c.env.Workspace(t)
 	for name, call := range map[string]func() error{
 		"unknown subject": func() error {
 			_, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, issuer, "nobody")
@@ -278,8 +450,11 @@ func TestIntegrationLinkIdentityAuthenticatesTheHuman(t *testing.T) {
 			return err
 		},
 		"other workspace": func() error {
-			w, _ := c.env.Workspace(t)
-			_, err := c.env.Tenancy.AuthenticateIdentity(ctx, w.Slug, issuer, in.Subject)
+			_, err := c.env.Tenancy.AuthenticateIdentity(ctx, otherWS.Slug, issuer, in.Subject)
+			return err
+		},
+		"unknown slug": func() error {
+			_, err := c.env.Tenancy.AuthenticateIdentity(ctx, "no-such-"+uuid.NewString(), issuer, in.Subject)
 			return err
 		},
 	} {
@@ -287,6 +462,16 @@ func TestIntegrationLinkIdentityAuthenticatesTheHuman(t *testing.T) {
 			t.Errorf("%s: %v, want unauthenticated", name, err)
 		}
 	}
+	// A disabled human's identity no longer authenticates, and none can be linked to them.
+	if _, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.other)); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if _, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, issuer, in.Subject); errs.KindOf(err) != errs.Unauthenticated {
+		t.Errorf("identity of a disabled human: %v, want unauthenticated", err)
+	}
+	late := c.linkInput(c.other)
+	late.Issuer = "https://other.example.com"
+	c.refused(t, func() error { _, err := c.env.Tenancy.LinkIdentity(ctx, c.human, late); return err }, errs.Invalid, "rule=principal_disabled")
 }
 
 func TestIntegrationDisablePrincipalStopsItEverywhere(t *testing.T) {
@@ -294,39 +479,39 @@ func TestIntegrationDisablePrincipalStopsItEverywhere(t *testing.T) {
 	c := newCreds(t)
 	ctx := postgrestest.Context(t)
 	tk := c.issue(t, c.agent)
-	in := tenancy.DisablePrincipalInput{Handle: c.handle(t, c.agent), Reason: "Rotated " + canary, IdempotencyKey: tenancytest.NewKey()}
-	p, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, in)
-	if err != nil || p.DisabledAt == nil {
-		t.Fatalf("disable = (%+v, %v)", p, err)
+	if _, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.agent)); err != nil {
+		t.Fatalf("disable: %v", err)
 	}
-	if replay, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, in); err != nil || replay.ID != p.ID {
-		t.Errorf("replay = (%+v, %v)", replay, err)
-	}
-	again := in
-	again.IdempotencyKey = tenancytest.NewKey()
-	if _, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, again); errs.KindOf(err) != errs.Conflict || !strings.Contains(err.Error(), "already_disabled") {
-		t.Errorf("disable twice: %v, want conflict", err)
-	}
+	c.refused(t, func() error {
+		_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.agent))
+		return err
+	}, errs.Conflict, "rule=already_disabled")
 	if _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); errs.KindOf(err) != errs.Unauthenticated {
 		t.Errorf("token of a disabled agent: %v, want unauthenticated", err)
 	}
-	if _, err := c.env.Tenancy.ResolveActor(ctx, c.ws.Slug, in.Handle); errs.KindOf(err) != errs.NotFound {
-		t.Errorf("local resolution of a disabled agent: %v, want not_found", err)
+	ps, err := c.env.Tenancy.ListPrincipals(ctx, c.human)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := c.env.Tenancy.IssueToken(ctx, c.human, tenancy.IssueTokenInput{Handle: in.Handle, Label: "x", IdempotencyKey: tenancytest.NewKey()}); errs.KindOf(err) != errs.Invalid {
-		t.Errorf("token for a disabled agent: %v, want invalid", err)
+	for _, p := range ps {
+		if p.ID == c.agent.PrincipalID {
+			if _, err := c.env.Tenancy.ResolveActor(ctx, c.ws.Slug, p.Handle); errs.KindOf(err) != errs.NotFound {
+				t.Errorf("local resolution of a disabled agent: %v, want not_found", err)
+			}
+		}
 	}
+	c.refused(t, func() error { _, err := c.env.Tenancy.IssueToken(ctx, c.human, c.issueInput(c.agent)); return err }, errs.Invalid, "rule=principal_disabled")
 }
 
 // TestIntegrationTheLastActiveHumanStays races two humans disabling each
-// other (TEST-CONC-01): one wins, and the workspace keeps an active human.
+// other (TEST-CONC-01): one wins; the loser, disabled while it waited, may no
+// longer act; and the last human cannot disable themselves.
 func TestIntegrationTheLastActiveHumanStays(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t)
 	disable := func(actor, target tenancy.Actor) func() error {
 		return func() error {
-			_, err := c.env.Tenancy.DisablePrincipal(postgrestest.Context(t), actor, tenancy.DisablePrincipalInput{Handle: c.handle(t, target),
-				Reason: "Leaving", IdempotencyKey: tenancytest.NewKey()})
+			_, err := c.env.Tenancy.DisablePrincipal(postgrestest.Context(t), actor, c.disableInput(target))
 			return err
 		}
 	}
@@ -334,37 +519,24 @@ func TestIntegrationTheLastActiveHumanStays(t *testing.T) {
 	if (errA == nil) == (errB == nil) {
 		t.Fatalf("errors = (%v, %v), want exactly one winner", errA, errB)
 	}
-	if errA == nil {
-		errA = errB
-	}
-	if errs.KindOf(errA) != errs.Conflict || !strings.Contains(errA.Error(), "last_active_human") && !strings.Contains(errA.Error(), "no_active_principal") {
-		t.Errorf("loser: %v, want conflict last_active_human", errA)
-	}
-	ps, err := c.env.Tenancy.ListPrincipals(postgrestest.Context(t), c.agent)
-	active := 0
-	for _, p := range ps {
-		if p.Kind == tenancy.KindHuman && p.DisabledAt == nil {
-			active++
-		}
-	}
-	if err != nil || active != 1 {
-		t.Errorf("active humans = (%d, %v), want 1", active, err)
-	}
-	// The remaining human cannot disable themselves.
 	last := c.human
-	if errB == nil {
-		last = c.other
+	if errA != nil {
+		last, errB = c.other, errA
 	}
-	if err := disable(last, last)(); errs.KindOf(err) != errs.Conflict || !strings.Contains(err.Error(), "last_active_human") {
+	if errs.KindOf(errB) != errs.Forbidden || !strings.Contains(errB.Error(), "rule=actor_disabled") {
+		t.Errorf("loser: %v, want forbidden actor_disabled", errB)
+	}
+	if err := disable(last, last)(); errs.KindOf(err) != errs.Conflict || !strings.Contains(err.Error(), "rule=last_active_human") {
 		t.Errorf("disable the last human: %v, want conflict last_active_human", err)
 	}
 }
 
 // TestIntegrationDisableWaitsForAConcurrentDisable forces the interleaving the
 // active-human lock exists for (TEST-CONC-04): a test-held transaction
-// disables one of two humans and stays open; the other human's disable of the
-// first must wait on its FOR UPDATE, then see the first as the last active
-// human. Without that lock both disables would commit and leave none.
+// disables one of two humans with only the row lock of its UPDATE, which the
+// key-share locks of foreign-key checks do not wait for; the other human's
+// disable must wait on its FOR NO KEY UPDATE and then refuse to act. Without
+// the lock both disables commit and leave no human.
 func TestIntegrationDisableWaitsForAConcurrentDisable(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t)
@@ -378,9 +550,6 @@ func TestIntegrationDisableWaitsForAConcurrentDisable(t *testing.T) {
 	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	// A disable of c.other held open. It takes only the row lock of its UPDATE
-	// (FOR NO KEY UPDATE), which the key-share locks of foreign-key checks do not
-	// wait for: only DisablePrincipal's own FOR UPDATE on the active humans does.
 	now := c.env.Clock.Now()
 	if _, err := holder.Exec(ctx, `INSERT INTO principal_disablements (workspace_id, principal_id, reason, disabled_by, disabled_at) VALUES ($1, $2, 'Leaving', $3, $4)`,
 		c.ws.ID, c.other.PrincipalID, c.human.PrincipalID, now); err != nil {
@@ -391,7 +560,7 @@ func TestIntegrationDisableWaitsForAConcurrentDisable(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.env.Tenancy.DisablePrincipal(ctx, c.other, tenancy.DisablePrincipalInput{Handle: c.handle(t, c.human), Reason: "Leaving", IdempotencyKey: tenancytest.NewKey()})
+		_, err := c.env.Tenancy.DisablePrincipal(ctx, c.other, c.disableInput(c.human))
 		done <- err
 	}()
 	for blocked := 0; blocked == 0; {
@@ -407,8 +576,7 @@ func TestIntegrationDisableWaitsForAConcurrentDisable(t *testing.T) {
 	if err := holder.Commit(ctx); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	// The waiting call was made by c.other, who is now disabled; either way no human may be left without a peer.
-	if err := <-done; errs.KindOf(err) != errs.Conflict || !strings.Contains(err.Error(), "last_active_human") {
-		t.Errorf("waiting disable: %v, want conflict last_active_human", err)
+	if err := <-done; errs.KindOf(err) != errs.Forbidden || !strings.Contains(err.Error(), "rule=actor_disabled") {
+		t.Errorf("waiting disable: %v, want forbidden actor_disabled", err)
 	}
 }

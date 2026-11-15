@@ -26,8 +26,12 @@ func principalDisable(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
+	id, err := c.principalID(s, actor, pos[0])
+	if err != nil {
+		return err
+	}
 	key := c.key()
-	p, err := s.Tenancy.DisablePrincipal(c.ctx, actor, tenancy.DisablePrincipalInput{Handle: pos[0], Reason: *reason, IdempotencyKey: key})
+	p, err := s.Tenancy.DisablePrincipal(c.ctx, actor, tenancy.DisablePrincipalInput{PrincipalID: id, Reason: *reason, IdempotencyKey: key})
 	if err != nil {
 		return err
 	}
@@ -49,19 +53,26 @@ func identityLink(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	key := c.key()
-	i, err := s.Tenancy.LinkIdentity(c.ctx, actor, tenancy.LinkIdentityInput{Handle: pos[0], Issuer: *issuer, Subject: *subject, IdempotencyKey: key})
+	id, err := c.principalID(s, actor, pos[0])
 	if err != nil {
 		return err
 	}
-	return c.print(wire.NewIdentity(i, key), func(w io.Writer) { fmt.Fprintf(w, "%s linked to %s %s\n", pos[0], i.Issuer, i.Subject) })
+	key := c.key()
+	i, err := s.Tenancy.LinkIdentity(c.ctx, actor, tenancy.LinkIdentityInput{PrincipalID: id, Issuer: *issuer, Subject: *subject, IdempotencyKey: key})
+	if err != nil {
+		return err
+	}
+	return c.print(wire.NewIdentity(i, key), func(w io.Writer) {
+		fmt.Fprintf(w, "%s linked to %s %s\n", pos[0], escape(i.Issuer), escape(i.Subject))
+	})
 }
 
-// parseLifetime reads "90d" or a Go duration such as "720h".
+// parseLifetime reads "90d" or a Go duration such as "720h". Day counts
+// above 365 are refused here, before they could overflow a duration.
 func parseLifetime(v string) (time.Duration, error) {
 	if days, ok := strings.CutSuffix(v, "d"); ok {
 		n, err := strconv.Atoi(days)
-		if err == nil && n > 0 {
+		if err == nil && n > 0 && n <= 365 {
 			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	} else if d, err := time.ParseDuration(v); err == nil {
@@ -81,7 +92,7 @@ func tokenIssue(c *cmd, args []string) error {
 	if err := required("token issue", map[string]string{"label": *label}); err != nil {
 		return err
 	}
-	in := tenancy.IssueTokenInput{Handle: pos[0], Label: *label}
+	in := tenancy.IssueTokenInput{Label: *label}
 	if *expires != "" {
 		if in.ExpiresIn, err = parseLifetime(*expires); err != nil {
 			return err
@@ -89,6 +100,9 @@ func tokenIssue(c *cmd, args []string) error {
 	}
 	s, actor, err := c.actor()
 	if err != nil {
+		return err
+	}
+	if in.PrincipalID, err = c.principalID(s, actor, pos[0]); err != nil {
 		return err
 	}
 	in.IdempotencyKey = c.key()
