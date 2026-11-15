@@ -20,6 +20,7 @@
 - One contract to version, test and freeze; the CLI's remote mode tests the API as a side effect.
 - An agent machine never needs a database URL, which is the condition for the guarantee of [ADR-0014](0014-server-mode-identity.md).
 - Every remote command costs an HTTP round trip; acceptable for interactive and agent use.
+- `serve` and `/readyz` check that the schema is current, so the application role gets `SELECT`, and only `SELECT`, on goose's `goose_db_version` (migration 00013); it still cannot change it or migrate.
 
 ## Alternatives considered
 

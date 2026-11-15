@@ -69,7 +69,7 @@ Public documentation repeats this table. The project never claims more than the 
 
 ## 7.7 Configuration
 
-All configuration comes from environment variables, validated once at start-up by `platform/config`.
+All configuration comes from environment variables, read once at start-up by `platform/config`. Each command validates the settings it uses before any work; the server settings are validated by `httpapi.ParseSettings` when `serve` starts.
 
 | Variable | Used by | Notes |
 |---|---|---|

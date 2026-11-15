@@ -228,6 +228,7 @@ flowchart TB
   cmd["cmd/cohivela"]
   cli["internal/adapter/cli"]
   wire["internal/adapter/wire"]
+  http["internal/adapter/httpapi"]
   mcp["internal/adapter/mcp"]
   app["internal/app"]
   tenancy["internal/tenancy"]
@@ -250,6 +251,8 @@ flowchart TB
   app & config & migr --> errs
   cli & mcp --> tenancy & task & decision & validity & brief
   cli & mcp --> wire
+  cli --> http
+  http --> app & wire & tenancy & errs & config & clock & ids
   wire --> tenancy & task & decision & validity & brief & errs
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
@@ -760,7 +763,7 @@ sequenceDiagram
   Run->>CLI: dispatch "decision accept"
   CLI->>CLI: parse flags → DecideInput (no I/O)
   CLI->>App: build services (config, pool, clock, ids)
-  App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (a logger built by run joins with the server, planned)
+  App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (only `serve` builds a logger)
   CLI->>Ten: ResolveActor(ctx, workspace, --as)
   Ten->>DB: InUnscopedReadTx: SELECT workspace id by slug
   Ten->>DB: InReadTx(workspace): SELECT principal (handle, not disabled)
