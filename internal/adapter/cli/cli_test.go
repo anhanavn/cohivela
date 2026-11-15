@@ -19,6 +19,7 @@ func TestExitCodeMapsEveryKind(t *testing.T) {
 	}{
 		{"invalid is a usage error", errs.Invalid, ExitUsage},
 		{"not_found", errs.NotFound, ExitNotFound},
+		{"unauthenticated", errs.Unauthenticated, ExitUnauthenticated},
 		{"forbidden", errs.Forbidden, ExitForbidden},
 		{"revision_conflict", errs.RevisionConflict, ExitConflict},
 		{"idempotency_conflict", errs.IdempotencyConflict, ExitConflict},

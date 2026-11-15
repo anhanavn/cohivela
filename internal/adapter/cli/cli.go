@@ -25,12 +25,13 @@ import (
 // Exit codes (architecture/06-interfaces.md §6.1). Scripts rely on these
 // values, so a released code never changes meaning.
 const (
-	ExitOK        = 0 // success
-	ExitFailure   = 1 // unavailable or an unexpected error
-	ExitUsage     = 2 // usage or configuration error, including invalid
-	ExitConflict  = 3 // revision_conflict, idempotency_conflict, conflict
-	ExitForbidden = 4 // forbidden
-	ExitNotFound  = 5 // not_found
+	ExitOK              = 0 // success
+	ExitFailure         = 1 // unavailable or an unexpected error
+	ExitUsage           = 2 // usage or configuration error, including invalid
+	ExitConflict        = 3 // revision_conflict, idempotency_conflict, conflict
+	ExitForbidden       = 4 // forbidden
+	ExitNotFound        = 5 // not_found
+	ExitUnauthenticated = 6 // unauthenticated (server mode)
 )
 
 // Usage is the help text printed for -h and for usage errors.
@@ -45,6 +46,11 @@ setup:
 	workspace create <slug> --name --first-human <handle> [--first-human-name]
 	principal add <handle> --kind human|agent|service [--name]
 	principal list
+	principal disable <handle> --reason
+	identity link <handle> --issuer <url> --subject <sub>
+	token issue <agent-or-service-handle> --label [--expires-in 90d]
+	token list
+	token revoke <token-id>
 tasks:
 	task create --title --objective --owner <handle> [--kind] [--assignee <handle>]
 	task show <task-id>
@@ -78,6 +84,11 @@ var commands = map[string]func(*cmd, []string) error{
 	"workspace create":   workspaceCreate,
 	"principal add":      principalAdd,
 	"principal list":     principalList,
+	"principal disable":  principalDisable,
+	"identity link":      identityLink,
+	"token issue":        tokenIssue,
+	"token list":         tokenList,
+	"token revoke":       tokenRevoke,
 	"task create":        taskCreate,
 	"task show":          taskShow,
 	"task move":          taskMove,
@@ -233,6 +244,8 @@ func exitCode(k errs.Kind) int {
 		return ExitForbidden
 	case errs.NotFound:
 		return ExitNotFound
+	case errs.Unauthenticated:
+		return ExitUnauthenticated
 	default: // errs.Unavailable and any unknown kind
 		return ExitFailure
 	}

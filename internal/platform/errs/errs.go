@@ -24,6 +24,9 @@ const (
 	IdempotencyConflict Kind = "idempotency_conflict"
 	Conflict            Kind = "conflict"
 	Unavailable         Kind = "unavailable"
+	// Unauthenticated: no valid credential for the workspace, or a step-up
+	// operation without a recent login (ADR-0016). Never says which case.
+	Unauthenticated Kind = "unauthenticated"
 )
 
 // Error is a domain error: one kind, the operation that failed, identifiers or
