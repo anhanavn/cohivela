@@ -1,8 +1,8 @@
 # ADR-0016: An `unauthenticated` error kind
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-14
-- **Deciders:** maintainers
+- **Deciders:** maintainers (accepted 2026-11-15)
 
 ## Context
 

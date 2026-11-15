@@ -1,8 +1,8 @@
 # ADR-0014: Server mode: OIDC with step-up for people, issued tokens for agents, credentials on the server
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-14
-- **Deciders:** maintainers
+- **Deciders:** maintainers (accepted 2026-11-15)
 
 ## Context
 
