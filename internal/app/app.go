@@ -54,6 +54,34 @@ func New(ctx context.Context, cfg config.Config) (*Services, error) {
 	return newWithPool(pool, clock.System{}, ids.UUIDv7{}), nil
 }
 
+// NewServer is New for `cohivela serve`: it also refuses a database role that
+// would bypass row-level security and a schema that is not at this binary's
+// latest migration (architecture/09-server-mode.md §9.2).
+func NewServer(ctx context.Context, cfg config.Config) (*Services, error) {
+	s, err := New(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := postgres.CheckAppRole(ctx, s.pool); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err := migrations.CheckCurrent(ctx, s.pool); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Ready reports whether the database answers and the schema is current; it
+// backs GET /readyz.
+func (s *Services) Ready(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return errs.E(errs.Unavailable, "app.Ready", nil, err)
+	}
+	return migrations.CheckCurrent(ctx, s.pool)
+}
+
 // newWithPool builds the services over an existing pool with the given clock
 // and identifiers. Close closes pool.
 func newWithPool(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Services {

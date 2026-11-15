@@ -14,6 +14,14 @@ const (
 	EnvMigrateDatabaseURL = "COHIVELA_MIGRATE_DATABASE_URL"
 	EnvWorkspace          = "COHIVELA_WORKSPACE" // CLI default for --workspace
 	EnvActor              = "COHIVELA_ACTOR"     // CLI default for --as (local trust only)
+
+	// Server mode (architecture/09-server-mode.md §9.7); read by `cohivela serve`.
+	EnvHTTPAddr           = "COHIVELA_HTTP_ADDR"
+	EnvHTTPAllowPlaintext = "COHIVELA_HTTP_ALLOW_PLAINTEXT"
+	EnvTLSCertFile        = "COHIVELA_TLS_CERT_FILE"
+	EnvTLSKeyFile         = "COHIVELA_TLS_KEY_FILE"
+	EnvTrustedProxies     = "COHIVELA_TRUSTED_PROXIES"
+	EnvLogLevel           = "COHIVELA_LOG_LEVEL"
 )
 
 // Config holds the settings read from the environment. A field is empty when
@@ -23,6 +31,14 @@ type Config struct {
 	MigrateDatabaseURL string // owner role; migrate only
 	Workspace          string // default workspace slug of the CLI
 	Actor              string // default actor handle of the CLI
+
+	// Server mode, as raw text; `serve` validates them at start.
+	HTTPAddr           string // listen address, default 127.0.0.1:8080
+	HTTPAllowPlaintext string // "1" allows plain HTTP on a non-loopback address
+	TLSCertFile        string
+	TLSKeyFile         string
+	TrustedProxies     string // comma-separated IPs or CIDR prefixes
+	LogLevel           string // debug, info (default), warn or error
 }
 
 // Load reads the settings through getenv, which is os.Getenv in production and
@@ -33,6 +49,12 @@ func Load(getenv func(string) string) Config {
 		MigrateDatabaseURL: getenv(EnvMigrateDatabaseURL),
 		Workspace:          getenv(EnvWorkspace),
 		Actor:              getenv(EnvActor),
+		HTTPAddr:           getenv(EnvHTTPAddr),
+		HTTPAllowPlaintext: getenv(EnvHTTPAllowPlaintext),
+		TLSCertFile:        getenv(EnvTLSCertFile),
+		TLSKeyFile:         getenv(EnvTLSKeyFile),
+		TrustedProxies:     getenv(EnvTrustedProxies),
+		LogLevel:           getenv(EnvLogLevel),
 	}
 }
 
