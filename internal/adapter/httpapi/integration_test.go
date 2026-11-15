@@ -210,20 +210,36 @@ func TestIntegrationDisablingThePrincipalStopsTheNextRequest(t *testing.T) {
 func TestIntegrationAuthenticatedRequestsAreLimitedPerPrincipal(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	srv, _ := f.server(t)
+	srv, logs := f.server(t)
 	me := "/v1/workspaces/" + f.ws.Slug + "/me"
 	statuses := map[int]int{}
-	for range perPrincipalBurst + 3 {
+	for range perPrincipalBurst + perClientRate + 2 {
 		resp, _ := get(t, srv, me, f.token.Secret)
 		statuses[resp.StatusCode]++
 		if resp.StatusCode == 429 && resp.Header.Get("Retry-After") != "1" {
 			t.Errorf("429 without Retry-After")
 		}
 	}
-	// 43 authenticated requests from one address pass the per-client limit
-	// of 10, because each authenticated request is refunded there.
-	if statuses[200] != perPrincipalBurst || statuses[429] != 3 {
-		t.Errorf("statuses = %v, want %d x 200 then 3 x 429", statuses, perPrincipalBurst)
+	// The first 40 pass the per-address limit of 10 because each admitted
+	// request is refunded there. The principal's next 10 are refused and not
+	// refunded, which empties the address bucket, so the last 2 are refused
+	// before any authentication work.
+	if statuses[200] != perPrincipalBurst || statuses[429] != perClientRate+2 {
+		t.Errorf("statuses = %v, want %d x 200 then %d x 429", statuses, perPrincipalBurst, perClientRate+2)
+	}
+	var authenticated429, preAuth429 int
+	for _, l := range logs.lines(t) {
+		if l["status"] != float64(429) {
+			continue
+		}
+		if l["actor_id"] != nil {
+			authenticated429++
+		} else if l["token_id"] == nil {
+			preAuth429++
+		}
+	}
+	if authenticated429 != perClientRate || preAuth429 != 2 {
+		t.Errorf("429s: %d after authentication, %d before, want %d and 2", authenticated429, preAuth429, perClientRate)
 	}
 }
 

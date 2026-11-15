@@ -12,14 +12,15 @@ import (
 func TestBrokenRuleNamesTheFirstDisqualifyingFact(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		facts [4]bool
+		facts [5]bool
 		want  string
 	}{
-		{[4]bool{}, ""},
-		{[4]bool{true, true, true, true}, "role_is_superuser"},
-		{[4]bool{false, true, true, true}, "role_bypasses_rls"},
-		{[4]bool{false, false, true, true}, "role_is_owner_member"},
-		{[4]bool{false, false, false, true}, "role_owns_tables"},
+		{[5]bool{}, ""},
+		{[5]bool{true, true, true, true, true}, "role_is_superuser"},
+		{[5]bool{false, true, true, true, true}, "role_bypasses_rls"},
+		{[5]bool{false, false, true, true, true}, "role_writes_all_data"},
+		{[5]bool{false, false, false, true, true}, "role_is_owner_member"},
+		{[5]bool{false, false, false, false, true}, "role_owns_tables"},
 	}
 	for _, tt := range tests {
 		if got := postgres.BrokenRule(tt.facts); got != tt.want {
@@ -30,8 +31,9 @@ func TestBrokenRuleNamesTheFirstDisqualifyingFact(t *testing.T) {
 
 // TestIntegrationCheckAppRole accepts the application role and refuses the
 // owner role, and proves the catalog query sees the owner's tables and
-// membership. Superuser and BYPASSRLS roles cannot be created from a test
-// (SQL-GRANT-06); their branch is covered by the pure test above.
+// membership. Superuser, BYPASSRLS and pg_write_all_data roles cannot be
+// created from a test (SQL-GRANT-06); their branches are covered by the pure
+// test above.
 func TestIntegrationCheckAppRole(t *testing.T) {
 	t.Parallel()
 	ctx := postgrestest.Context(t)
@@ -41,12 +43,12 @@ func TestIntegrationCheckAppRole(t *testing.T) {
 	if err := postgres.CheckAppRole(ctx, app); err != nil {
 		t.Errorf("CheckAppRole(application role) = %v, want nil", err)
 	}
-	if f, err := postgres.RoleFacts(ctx, app); err != nil || f != [4]bool{} {
+	if f, err := postgres.RoleFacts(ctx, app); err != nil || f != [5]bool{} {
 		t.Errorf("RoleFacts(application role) = (%v, %v), want all false", f, err)
 	}
 
 	f, err := postgres.RoleFacts(ctx, owner)
-	if want := [4]bool{false, false, true, true}; err != nil || f != want {
+	if want := [5]bool{false, false, false, true, true}; err != nil || f != want {
 		t.Errorf("RoleFacts(owner role) = (%v, %v), want %v", f, err, want)
 	}
 	err = postgres.CheckAppRole(ctx, owner)

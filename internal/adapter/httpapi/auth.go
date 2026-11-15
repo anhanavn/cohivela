@@ -15,8 +15,10 @@ type workspaceHandler func(w http.ResponseWriter, r *http.Request, actor tenancy
 // authed authenticates the bearer credential within the workspace named in
 // the path before next runs (§9.4). Every failure, including an unknown slug,
 // is the same 401; the internal reason goes only to the log. A request that
-// authenticates gets its pre-authentication token back and is charged to its
-// principal's limiter instead.
+// authenticates is charged to its principal's limiter; only when that admits
+// it does it get its pre-authentication token back, so a principal over its
+// limit also spends its address's tokens and cannot drive authentication work
+// without bound.
 func (a *api) authed(next workspaceHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := recordOf(r.Context())
@@ -43,11 +45,11 @@ func (a *api) authed(next workspaceHandler) http.Handler {
 			return
 		}
 		rec.workspace, rec.actor, rec.actorKind = actor.WorkspaceID, actor.PrincipalID, actor.Kind
-		a.perClient.refund(rec.clientKey)
 		if !a.perPrincipal.take(actor.PrincipalID.String()) {
 			fail(w, r, errRateLimited())
 			return
 		}
+		a.perClient.refund(rec.clientKey)
 		next(w, r, actor)
 	})
 }

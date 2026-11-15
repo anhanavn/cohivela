@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -94,6 +95,9 @@ func TestIntegrationServeRunsAndStopsOnSignal(t *testing.T) {
 			t.Fatal("no log line within 10s")
 			return nil
 		}
+	}
+	if warn := next(); warn["level"] != "WARN" || !strings.Contains(fmt.Sprint(warn["msg"]), "COHIVELA_TRUSTED_PROXIES") {
+		t.Errorf("first log line = %v, want the shared-address warning", warn)
 	}
 	start := next()
 	addr, _ := start["addr"].(string)

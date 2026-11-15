@@ -13,12 +13,15 @@ import (
 const OwnerRole = "cohivela_owner"
 
 // roleQuery reads, for the role the pool connects as, every property that
-// would let it bypass row-level security without an error: superuser,
-// BYPASSRLS, membership of the owner role, or ownership (direct or through a
-// role it belongs to) of a table that has row-level security enabled.
+// would let it bypass row-level security or the grants without an error:
+// superuser, BYPASSRLS, membership of pg_write_all_data (which writes every
+// table past the grants, so immutable rows could change), membership of the
+// owner role, or ownership (direct or through a role it belongs to) of a
+// table that has row-level security enabled.
 const roleQuery = `
 SELECT r.rolsuper,
        r.rolbypassrls,
+       pg_has_role(current_user, 'pg_write_all_data', 'MEMBER'),
        CASE WHEN to_regrole($1) IS NULL THEN false
             ELSE pg_has_role(current_user, to_regrole($1), 'MEMBER') END,
        EXISTS (SELECT 1 FROM pg_class c
@@ -28,8 +31,9 @@ FROM pg_roles r
 WHERE r.rolname = current_user`
 
 // CheckAppRole returns errs.Invalid with the broken rule in Detail unless the
-// pool's role is subject to row-level security: not a superuser, no BYPASSRLS,
-// not a member of the owner role and owner of no row-level-secured table.
+// pool's role is subject to row-level security and the grants: not a
+// superuser, no BYPASSRLS, not a member of pg_write_all_data or of the owner
+// role, and owner of no row-level-secured table.
 // `serve` refuses to start otherwise, because the policies would be bypassed
 // silently (architecture/09-server-mode.md §9.2).
 func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
@@ -46,12 +50,12 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 
 // roleFacts are the answers of roleQuery.
 type roleFacts struct {
-	super, bypassRLS, ownerMember, ownsTable bool
+	super, bypassRLS, writesAll, ownerMember, ownsTable bool
 }
 
 func readRoleFacts(ctx context.Context, pool *pgxpool.Pool) (roleFacts, error) {
 	var f roleFacts
-	err := pool.QueryRow(ctx, roleQuery, OwnerRole).Scan(&f.super, &f.bypassRLS, &f.ownerMember, &f.ownsTable)
+	err := pool.QueryRow(ctx, roleQuery, OwnerRole).Scan(&f.super, &f.bypassRLS, &f.writesAll, &f.ownerMember, &f.ownsTable)
 	if err != nil {
 		return roleFacts{}, fmt.Errorf("read role facts: %w", err)
 	}
@@ -65,6 +69,8 @@ func (f roleFacts) brokenRule() string {
 		return "role_is_superuser"
 	case f.bypassRLS:
 		return "role_bypasses_rls"
+	case f.writesAll:
+		return "role_writes_all_data"
 	case f.ownerMember:
 		return "role_is_owner_member"
 	case f.ownsTable:

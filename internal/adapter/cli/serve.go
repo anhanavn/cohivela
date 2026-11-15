@@ -48,6 +48,9 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 	if settings.PlaintextOptIn {
 		logger.Warn("serving plain HTTP on a non-loopback address (COHIVELA_HTTP_ALLOW_PLAINTEXT=1): credentials cross the network unencrypted unless a proxy terminates TLS")
 	}
+	if settings.TLS == nil && !settings.PlaintextOptIn && len(settings.TrustedProxies) == 0 {
+		logger.Warn("plain HTTP on loopback without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy every client shares one rate-limit address")
+	}
 	logger.Info("serving", "addr", ln.Addr().String(), "tls", settings.TLS != nil)
 	h := httpapi.NewHandler(httpapi.Options{
 		Services: svc, Ready: svc.Ready, Logger: logger,

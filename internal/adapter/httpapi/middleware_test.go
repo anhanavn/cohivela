@@ -229,6 +229,26 @@ func TestObserveGivesEachRequestAnIDAndRecoversPanics(t *testing.T) {
 	}
 }
 
+func TestLogFieldsStayClasses(t *testing.T) {
+	t.Parallel()
+	a, logs, _ := newTestAPI(func(context.Context) error { return nil })
+	h := a.handler()
+	r := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	r.Method = "CHV_CANARY_METHOD"
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	// The mux redirects a non-canonical workspace path itself.
+	if w := do(h, http.MethodGet, "/v1/workspaces/acme", nil, nil); w.Code/100 != 3 {
+		t.Errorf("GET /v1/workspaces/acme = %d, want a redirect from the mux", w.Code)
+	}
+	lines := logs.lines(t)
+	if lines[0]["method"] != "other" || strings.Contains(logs.String(), "CANARY") {
+		t.Errorf("log line = %v, want method other and no client token", lines[0])
+	}
+	if lines[1]["route"] != "unrouted" || lines[1]["method"] != "GET" {
+		t.Errorf("redirect log line = %v, want route unrouted", lines[1])
+	}
+}
+
 func TestAbortHandlerPanicIsNotSwallowed(t *testing.T) {
 	t.Parallel()
 	a, _, _ := newTestAPI(nil)

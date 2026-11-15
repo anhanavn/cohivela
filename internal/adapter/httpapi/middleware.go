@@ -103,10 +103,14 @@ func (a *api) logRequest(r *http.Request, id uuid.UUID, rec *record, status int,
 	if status == 0 {
 		status = http.StatusOK // the handler wrote nothing
 	}
+	route := rec.route
+	if route == "" {
+		route = "unrouted" // a redirect or 400 that net/http wrote itself
+	}
 	attrs := []slog.Attr{
 		slog.String("request_id", id.String()),
-		slog.String("method", r.Method),
-		slog.String("route", rec.route),
+		slog.String("method", logMethod(r.Method)),
+		slog.String("route", route),
 		slog.Int("status", status),
 		slog.Int64("duration_ms", took.Milliseconds()),
 	}
@@ -136,6 +140,18 @@ func (a *api) logRequest(r *http.Request, id uuid.UUID, rec *record, status int,
 		level = slog.LevelWarn
 	}
 	a.log.LogAttrs(r.Context(), level, "request", attrs...)
+}
+
+// logMethod keeps the method field a class: a client may send any token as
+// the method, so anything but a standard method is logged as "other".
+func logMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return m
+	default:
+		return "other"
+	}
 }
 
 // limit applies the in-flight cap, the request deadline, the body limit and

@@ -7,13 +7,14 @@ import (
 )
 
 // RoleFacts exposes roleQuery's answers to the external tests: superuser,
-// BYPASSRLS, owner-role member, owns a row-level-secured table.
-func RoleFacts(ctx context.Context, pool *pgxpool.Pool) ([4]bool, error) {
+// BYPASSRLS, pg_write_all_data member, owner-role member, owns a
+// row-level-secured table.
+func RoleFacts(ctx context.Context, pool *pgxpool.Pool) ([5]bool, error) {
 	f, err := readRoleFacts(ctx, pool)
-	return [4]bool{f.super, f.bypassRLS, f.ownerMember, f.ownsTable}, err
+	return [5]bool{f.super, f.bypassRLS, f.writesAll, f.ownerMember, f.ownsTable}, err
 }
 
 // BrokenRule exposes roleFacts.brokenRule for the facts in RoleFacts order.
-func BrokenRule(f [4]bool) string {
-	return roleFacts{super: f[0], bypassRLS: f[1], ownerMember: f[2], ownsTable: f[3]}.brokenRule()
+func BrokenRule(f [5]bool) string {
+	return roleFacts{super: f[0], bypassRLS: f[1], writesAll: f[2], ownerMember: f[3], ownsTable: f[4]}.brokenRule()
 }
