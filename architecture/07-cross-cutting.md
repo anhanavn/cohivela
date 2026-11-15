@@ -101,7 +101,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Workspace slug | 3–64 characters of `a-z 0-9 -` |
 | Workspace name, principal display name | 1–200 characters |
 | OIDC issuer, subject; token label; disable reason | `https://` URL of at most 2,048 characters; 1–255 characters; 1–200 characters; 1–8,192 bytes |
-| Token lifetime | 1 to 365 days (default 90) |
+| Token lifetime | 1 to 365 days (default 90), a whole number of seconds |
 | Principal handle | 1–64 characters of `a-z 0-9 . _ -`, starting with a letter or digit |
 | Subject key | 128 characters |
 | Option key | 64 characters |

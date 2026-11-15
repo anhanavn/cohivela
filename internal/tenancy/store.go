@@ -73,6 +73,14 @@ func principalByHandle(ctx context.Context, tx postgres.DBTX, workspaceID uuid.U
 
 // principalByID reads a principal of the workspace by ID, e.g. the one a
 // replayed AddPrincipal created.
+// principalForShare reads a principal and locks it FOR SHARE until the
+// transaction ends, so a concurrent disable (which updates the row) waits:
+// nothing is linked or issued to a principal disabled meanwhile.
+func principalForShare(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.UUID) (Principal, error) {
+	return scanPrincipal(tx.QueryRow(ctx, `SELECT `+principalColumns+` FROM principals
+		WHERE workspace_id = $1 AND id = $2 FOR SHARE`, workspaceID, id))
+}
+
 func principalByID(ctx context.Context, tx postgres.DBTX, workspaceID, id uuid.UUID) (Principal, error) {
 	return scanPrincipal(tx.QueryRow(ctx, `SELECT `+principalColumns+` FROM principals
 		WHERE workspace_id = $1 AND id = $2`, workspaceID, id))
@@ -122,9 +130,9 @@ func mapCredentialError(op string, err error) error {
 	case conIdentitiesIssuer:
 		return errs.E(errs.Conflict, op, map[string]string{"rule": "principal_has_identity_of_issuer"}, err)
 	case conIdentitiesHuman:
-		return errs.E(errs.Invalid, op, map[string]string{"field": "handle", "rule": "human_principal"}, err)
+		return errs.E(errs.Invalid, op, map[string]string{"field": "principal_id", "rule": "human_principal"}, err)
 	case conTokensHolder:
-		return errs.E(errs.Invalid, op, map[string]string{"field": "handle", "rule": "agent_or_service_principal"}, err)
+		return errs.E(errs.Invalid, op, map[string]string{"field": "principal_id", "rule": "agent_or_service_principal"}, err)
 	case conCreatorIdentities, conCreatorTokens, conRevokerKind, conDisablerKind:
 		return errs.E(errs.Invalid, op, map[string]string{"field": "actor", "rule": ruleHumanActor}, err)
 	case conDisablementsPK:

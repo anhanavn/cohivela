@@ -658,9 +658,10 @@ func (s *Service) workspaceBySlug(ctx context.Context, slug string) (uuid.UUID, 
 // noWorkspace scopes the lookup of an unknown slug; no row has this workspace.
 var noWorkspace = uuid.Max
 
-// target reads the principal an operation acts on, in the actor's workspace.
+// target reads the principal an operation acts on, in the actor's workspace,
+// and locks it FOR SHARE (see principalForShare).
 func (s *Service) target(ctx context.Context, tx pgx.Tx, op string, ws, id uuid.UUID) (Principal, error) {
-	p, err := principalByID(ctx, tx, ws, id)
+	p, err := principalForShare(ctx, tx, ws, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Principal{}, errs.E(errs.NotFound, op, map[string]string{"rule": "no_such_principal"}, err)
 	}

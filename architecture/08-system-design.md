@@ -786,7 +786,7 @@ sequenceDiagram
 | `task subject add` | READ COMMITTED | — | `task_subjects` | yes |
 | `decision propose` | READ COMMITTED | row: `decision_records` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `reproposal_matches` | yes |
 | `principal disable` | READ COMMITTED | `FOR NO KEY UPDATE`: the workspace's active humans, in ID order (the last active human stays; an actor disabled while waiting may not act) | `principal_disablements`, `principals (disabled_at)` | yes |
-| `identity link`, `token issue` | READ COMMITTED | — | `identities`; `tokens` | yes |
+| `identity link`, `token issue` | READ COMMITTED | `FOR SHARE`: the target principal, so a concurrent disable waits | `identities`; `tokens` | yes |
 | `token revoke` | READ COMMITTED | — | `token_revocations` (`ON CONFLICT DO NOTHING`) | no (naturally idempotent) |
 | authenticate a token or identity | `InUnscopedReadTx` for the slug, then REPEATABLE READ, READ ONLY | — | — | no |
 | `decision accept / reject` | READ COMMITTED | row: `decision_records`; deferred FK at commit | `decision_records`, `human_decisions` | yes |

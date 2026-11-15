@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
@@ -104,5 +105,20 @@ func TestGeneratedKeyIsReportedOnStderrInBothModes(t *testing.T) {
 	given := &cmd{stderr: &stderr, g: globals{key: "mine"}}
 	if k := given.key(); k != "mine" || stderr.Len() != 0 {
 		t.Errorf("given key = %q, stderr %q", k, stderr.String())
+	}
+}
+
+func TestParseLifetimeBoundsDays(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]time.Duration{"1d": 24 * time.Hour, "365d": 365 * 24 * time.Hour, "720h": 720 * time.Hour} {
+		if got, err := parseLifetime(in); err != nil || got != want {
+			t.Errorf("parseLifetime(%q) = (%v, %v), want %v", in, got, err, want)
+		}
+	}
+	for in, rule := range map[string]string{"366d": "rule=max_365_days", "9223372036854775807d": "rule=max_365_days", "0d": "rule=days_or_duration",
+		"-1d": "rule=days_or_duration", "soon": "rule=days_or_duration"} {
+		if _, err := parseLifetime(in); errs.KindOf(err) != errs.Invalid || !strings.Contains(err.Error(), rule) {
+			t.Errorf("parseLifetime(%q) = %v, want invalid %s", in, err, rule)
+		}
 	}
 }

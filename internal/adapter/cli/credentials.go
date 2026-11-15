@@ -72,7 +72,10 @@ func identityLink(c *cmd, args []string) error {
 func parseLifetime(v string) (time.Duration, error) {
 	if days, ok := strings.CutSuffix(v, "d"); ok {
 		n, err := strconv.Atoi(days)
-		if err == nil && n > 0 && n <= 365 {
+		if err == nil && n > 365 {
+			return 0, errs.InvalidField("cli.token", "expires_in", "max_365_days")
+		}
+		if err == nil && n > 0 {
 			return time.Duration(n) * 24 * time.Hour, nil
 		}
 	} else if d, err := time.ParseDuration(v); err == nil {
