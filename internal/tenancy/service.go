@@ -235,6 +235,8 @@ func (s *Service) PrincipalByHandle(ctx context.Context, actor Actor, handle str
 }
 
 // Self returns the actor's own principal; GET /me reads it (09 §9.4).
+//
+// Errors: errs.NotFound when the principal is not in the actor's workspace.
 func (s *Service) Self(ctx context.Context, actor Actor) (Principal, error) {
 	const op = "tenancy.Self"
 	var p Principal
@@ -574,20 +576,20 @@ func (s *Service) DisablePrincipal(ctx context.Context, actor Actor, in DisableP
 // errUnauthenticated is the one answer for every failed authentication; the
 // cause, kept for logs, says which case it was (ADR-0016).
 func errUnauthenticated(op, reason string) error {
-	return errs.E(errs.Unauthenticated, op, nil, authFailure{reason})
+	return errs.E(errs.Unauthenticated, op, nil, authFailureError{reason})
 }
 
-// authFailure is the cause of an Unauthenticated error: the internal reason,
+// authFailureError is the cause of an Unauthenticated error: the internal reason,
 // a fixed word such as "expired", never a credential or a value.
-type authFailure struct{ reason string }
+type authFailureError struct{ reason string }
 
-func (f authFailure) Error() string { return "authentication failed: " + f.reason }
+func (f authFailureError) Error() string { return "authentication failed: " + f.reason }
 
 // FailureReason returns the internal reason of a failed authentication, for
 // the server's log only (09 §9.7), or "" when err is not one. Callers never
 // show it to the client: every failure looks the same from outside.
 func FailureReason(err error) string {
-	if f, ok := errors.AsType[authFailure](err); ok {
+	if f, ok := errors.AsType[authFailureError](err); ok {
 		return f.reason
 	}
 	return ""

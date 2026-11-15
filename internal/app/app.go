@@ -35,6 +35,10 @@ type Services struct {
 	Validity  *validity.Service
 	Briefs    *brief.Service
 	pool      *pgxpool.Pool
+
+	// The start-up and readiness checks of `serve`; tests replace them.
+	checkRole   func(context.Context, *pgxpool.Pool) error
+	checkSchema func(context.Context, *pgxpool.Pool) error
 }
 
 // Close releases the database pool.
@@ -62,15 +66,19 @@ func NewServer(ctx context.Context, cfg config.Config) (*Services, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := postgres.CheckAppRole(ctx, s.pool); err != nil {
-		s.Close()
-		return nil, err
-	}
-	if err := migrations.CheckCurrent(ctx, s.pool); err != nil {
+	if err := s.checkServer(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// checkServer runs the role check, then the schema check.
+func (s *Services) checkServer(ctx context.Context) error {
+	if err := s.checkRole(ctx, s.pool); err != nil {
+		return err
+	}
+	return s.checkSchema(ctx, s.pool)
 }
 
 // Ready reports whether the database answers and the schema is current; it
@@ -79,7 +87,7 @@ func (s *Services) Ready(ctx context.Context) error {
 	if err := s.pool.Ping(ctx); err != nil {
 		return errs.E(errs.Unavailable, "app.Ready", nil, err)
 	}
-	return migrations.CheckCurrent(ctx, s.pool)
+	return s.checkSchema(ctx, s.pool)
 }
 
 // newWithPool builds the services over an existing pool with the given clock
@@ -92,6 +100,9 @@ func newWithPool(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Servic
 		Validity:  validity.NewService(pool, clk, gen),
 		Briefs:    brief.NewService(pool, clk),
 		pool:      pool,
+
+		checkRole:   postgres.CheckAppRole,
+		checkSchema: migrations.CheckCurrent,
 	}
 }
 

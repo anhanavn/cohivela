@@ -69,7 +69,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // observe is the outermost layer: it gives the request an ID, recovers a
-// panic as a 500, and writes one log line per request (§9.7). The request ID
+// panic as a 500, and writes one log line per request (§9.7). A panic after
+// the response has started aborts the connection, so the client never takes
+// a partial response for a complete one. The request ID
 // is generated, never taken from the client, so a log line cannot be forged.
 func (a *api) observe(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,9 +89,15 @@ func (a *api) observe(next http.Handler) http.Handler {
 				// The panic value may quote content; only the stack is logged.
 				a.log.Error("panic", "request_id", id.String(), "route", rec.route, "stack", string(debug.Stack()))
 				rec.internal = errPanic
-				if sw.status == 0 {
+				started := sw.status != 0
+				if !started {
 					fail(sw, r, errPanic)
 				}
+				a.logRequest(r, id, rec, sw.status, a.clock.Now().Sub(start))
+				if started {
+					panic(http.ErrAbortHandler)
+				}
+				return
 			}
 			a.logRequest(r, id, rec, sw.status, a.clock.Now().Sub(start))
 		}()
@@ -103,14 +111,10 @@ func (a *api) logRequest(r *http.Request, id uuid.UUID, rec *record, status int,
 	if status == 0 {
 		status = http.StatusOK // the handler wrote nothing
 	}
-	route := rec.route
-	if route == "" {
-		route = "unrouted" // a redirect or 400 that net/http wrote itself
-	}
 	attrs := []slog.Attr{
 		slog.String("request_id", id.String()),
 		slog.String("method", logMethod(r.Method)),
-		slog.String("route", route),
+		slog.String("route", rec.route),
 		slog.Int("status", status),
 		slog.Int64("duration_ms", took.Milliseconds()),
 	}
@@ -161,16 +165,18 @@ func logMethod(m string) string {
 func (a *api) limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" {
+			rec := recordOf(r.Context())
 			select {
 			case a.inFlight <- struct{}{}:
 				defer func() { <-a.inFlight }()
 			default:
+				rec.route = routeRefused
 				fail(w, r, errs.E(errs.Unavailable, "httpapi.limit", map[string]string{"rule": ruleOverloaded}, nil))
 				return
 			}
-			rec := recordOf(r.Context())
 			rec.clientKey = limitKey(clientAddr(r, a.trusted))
 			if !a.perClient.take(rec.clientKey) {
+				rec.route = routeRefused
 				fail(w, r, errRateLimited())
 				return
 			}
@@ -181,6 +187,9 @@ func (a *api) limit(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
+
+// routeRefused is the logged route of a request refused before routing.
+const routeRefused = "refused_before_routing"
 
 func errRateLimited() error {
 	return errs.E(errs.Unavailable, "httpapi.limit", map[string]string{"rule": ruleRateLimited}, nil)

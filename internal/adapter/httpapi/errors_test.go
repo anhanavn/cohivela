@@ -38,6 +38,7 @@ func TestFailMapsEveryKindToItsStatus(t *testing.T) {
 		{"overloaded", errs.E(errs.Unavailable, "op", map[string]string{"rule": ruleOverloaded}, nil), 503, "unavailable", map[string]string{"Retry-After": "1"}},
 		{"unavailable", errs.E(errs.Unavailable, "op", nil, cause), 503, "unavailable", map[string]string{"Retry-After": ""}},
 		{"deadline", fmt.Errorf("query: %w", context.DeadlineExceeded), 503, "unavailable", nil},
+		{"canceled", fmt.Errorf("query: %w", context.Canceled), 503, "unavailable", nil},
 		{"unknown kind", errs.E(errs.Kind("new_kind"), "op", nil, cause), 500, "internal", nil},
 		{"plain error", cause, 500, "internal", nil},
 	}

@@ -75,7 +75,7 @@ func ParseSettings(cfg config.Config) (Settings, error) {
 // ::1. A name such as localhost is not: it is resolved, so it may change.
 func isLoopbackLiteral(host string) bool {
 	a, err := netip.ParseAddr(host)
-	return err == nil && a.Unmap().IsLoopback()
+	return err == nil && a.IsLoopback() // IsLoopback also accepts ::ffff:127.0.0.0/104
 }
 
 func parseFlag(v, variable string) (bool, error) {
@@ -89,7 +89,10 @@ func parseFlag(v, variable string) (bool, error) {
 	}
 }
 
-// parseProxies reads comma-separated IP addresses and CIDR prefixes.
+// parseProxies reads comma-separated IP addresses and CIDR prefixes. An
+// IPv4-mapped IPv6 prefix (::ffff:10.0.0.0/104) is stored as its IPv4 prefix,
+// because peers are compared unmapped; a mapped prefix shorter than /96 is
+// malformed.
 func parseProxies(v string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for item := range strings.SplitSeq(v, ",") {
@@ -100,7 +103,12 @@ func parseProxies(v string) ([]netip.Prefix, error) {
 		var p netip.Prefix
 		var err error
 		if strings.Contains(item, "/") {
-			p, err = netip.ParsePrefix(item)
+			if p, err = netip.ParsePrefix(item); err == nil && p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, invalidSetting(config.EnvTrustedProxies, "malformed")
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 		} else {
 			var a netip.Addr
 			if a, err = netip.ParseAddr(item); err == nil {

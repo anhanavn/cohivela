@@ -69,7 +69,7 @@ func newAPI(o Options) *api {
 	}
 }
 
-func (a *api) handler() http.Handler { return a.observe(a.limit(a.routes())) }
+func (a *api) handler() http.Handler { return a.observe(a.limit(a.canonicalOnly(a.routes()))) }
 
 // Timeouts of §9.7, and the time in-flight requests get to finish at shutdown.
 const (
@@ -94,13 +94,10 @@ func NewServer(h http.Handler, tlsConfig *tls.Config, logger *slog.Logger) *Serv
 	return &Server{handler: h, tls: tlsConfig, log: logger, grace: shutdownGrace}
 }
 
-// Serve accepts connections on ln until ctx is done. Then it stops accepting,
-// lets in-flight requests finish for up to 25 seconds, closes what is left and
-// returns nil (§9.7). Requests do not inherit ctx's cancellation: a SIGTERM
-// must not abort the requests it lets finish.
-func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
-	base := context.WithoutCancel(ctx)
-	srv := &http.Server{
+// httpServer applies the timeouts and header cap of §9.7. Requests get
+// base as their parent context.
+func (s *Server) httpServer(base context.Context) *http.Server {
+	return &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
@@ -111,7 +108,17 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		BaseContext:       func(net.Listener) context.Context { return base },
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
+}
+
+// Serve accepts connections on ln until ctx is done. Then it stops accepting,
+// lets in-flight requests finish for up to 25 seconds, closes what is left and
+// returns nil (§9.7). Requests do not inherit ctx's cancellation: a SIGTERM
+// must not abort the requests it lets finish.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := s.httpServer(context.WithoutCancel(ctx))
 	done := make(chan error, 1)
+	// The accept loop; it ends when Shutdown or Close is called below, and
+	// done reports why.
 	go func() {
 		if s.tls != nil {
 			done <- srv.ServeTLS(ln, "", "")

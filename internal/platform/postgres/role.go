@@ -16,8 +16,10 @@ const OwnerRole = "cohivela_owner"
 // would let it bypass row-level security or the grants without an error:
 // superuser, BYPASSRLS, membership of pg_write_all_data (which writes every
 // table past the grants, so immutable rows could change), membership of the
-// owner role, or ownership (direct or through a role it belongs to) of a
-// table that has row-level security enabled.
+// owner role, or ownership (direct or through a role it belongs to) of any
+// table, view, sequence or other relation: the application role owns
+// nothing, and an owner bypasses row-level security. (System relations belong
+// to the bootstrap superuser, whose members are refused anyway.)
 const roleQuery = `
 SELECT r.rolsuper,
        r.rolbypassrls,
@@ -25,15 +27,14 @@ SELECT r.rolsuper,
        CASE WHEN to_regrole($1) IS NULL THEN false
             ELSE pg_has_role(current_user, to_regrole($1), 'MEMBER') END,
        EXISTS (SELECT 1 FROM pg_class c
-               WHERE c.relkind IN ('r', 'p') AND c.relrowsecurity
-                 AND pg_has_role(current_user, c.relowner, 'MEMBER'))
+               WHERE pg_has_role(current_user, c.relowner, 'MEMBER'))
 FROM pg_roles r
 WHERE r.rolname = current_user`
 
 // CheckAppRole returns errs.Invalid with the broken rule in Detail unless the
 // pool's role is subject to row-level security and the grants: not a
 // superuser, no BYPASSRLS, not a member of pg_write_all_data or of the owner
-// role, and owner of no row-level-secured table.
+// role, and owner of no relation.
 // `serve` refuses to start otherwise, because the policies would be bypassed
 // silently (architecture/09-server-mode.md §9.2).
 func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {

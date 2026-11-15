@@ -28,7 +28,7 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 		{"wrong content type", "text/plain", `{"title":"t"}`, "content_type"},
 		{"json suffix is not json", "application/merge-patch+json", `{"title":"t"}`, "content_type"},
 		{"other charset", "application/json; charset=latin1", `{"title":"t"}`, "content_type"},
-		{"unknown field", "application/json", `{"title":"t","canary":1}`, "unknown_field"},
+		{"unknown field", "application/json", `{"title":"t","canary":1}`, "malformed"},
 		{"trailing value", "application/json", `{"title":"t"}{"title":"u"}`, "trailing_data"},
 		{"trailing garbage", "application/json", `{"title":"t"} x`, "trailing_data"},
 		{"empty", "application/json", ``, "empty"},

@@ -194,9 +194,14 @@ func TestObserveGivesEachRequestAnIDAndRecoversPanics(t *testing.T) {
 	if w.Code != 500 || code(t, w) != "internal" {
 		t.Errorf("panic = %d %s, want a 500 internal document", w.Code, w.Body)
 	}
-	if w := do(h, http.MethodGet, "/late-panic", nil, nil); w.Code != http.StatusAccepted {
-		t.Errorf("panic after the header = %d, want the status already sent", w.Code)
-	}
+	func() {
+		defer func() {
+			if v := recover(); v != http.ErrAbortHandler {
+				t.Errorf("panic after the header: recovered %v, want http.ErrAbortHandler to abort the connection", v)
+			}
+		}()
+		do(h, http.MethodGet, "/late-panic", nil, nil)
+	}()
 	id1 := w.Header().Get("X-Request-Id")
 	id2 := do(h, http.MethodGet, "/panic", nil, nil).Header().Get("X-Request-Id")
 	if len(id1) != 36 || id1 == id2 {
@@ -236,16 +241,52 @@ func TestLogFieldsStayClasses(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	r.Method = "CHV_CANARY_METHOD"
 	h.ServeHTTP(httptest.NewRecorder(), r)
-	// The mux redirects a non-canonical workspace path itself.
-	if w := do(h, http.MethodGet, "/v1/workspaces/acme", nil, nil); w.Code/100 != 3 {
-		t.Errorf("GET /v1/workspaces/acme = %d, want a redirect from the mux", w.Code)
-	}
 	lines := logs.lines(t)
 	if lines[0]["method"] != "other" || strings.Contains(logs.String(), "CANARY") {
 		t.Errorf("log line = %v, want method other and no client token", lines[0])
 	}
-	if lines[1]["route"] != "unrouted" || lines[1]["method"] != "GET" {
-		t.Errorf("redirect log line = %v, want route unrouted", lines[1])
+}
+
+// TestNoPathIsRedirected: the mux would redirect a non-canonical path before
+// authentication and without the API's headers; the API answers instead.
+func TestNoPathIsRedirected(t *testing.T) {
+	t.Parallel()
+	a, logs, clk := newTestAPI(func(context.Context) error { return nil })
+	h := a.handler()
+	for _, target := range []string{
+		"/v1/workspaces/acme//me", "/v1/workspaces/acme/../other/me", "/v1/workspaces/acme/./me",
+		"//healthz", "/healthz/.", "/v1/workspaces/acme/me/..",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			clk.advance(time.Second) // stay under the per-address limit
+			w := do(h, method, target, nil, nil)
+			if w.Code != 404 || code(t, w) != "not_found" || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Location") != "" {
+				t.Errorf("%s %s = %d %v %s, want the JSON 404 without a redirect", method, target, w.Code, w.Header(), w.Body)
+			}
+		}
+	}
+	// Without the final slash, a workspace path authenticates like any other.
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		if w := do(h, method, "/v1/workspaces/acme", nil, nil); w.Code != 401 {
+			t.Errorf("%s /v1/workspaces/acme = %d, want 401", method, w.Code)
+		}
+	}
+	for _, l := range logs.lines(t) {
+		if l["route"] == "" {
+			t.Errorf("log line without a route: %v", l)
+		}
+	}
+}
+
+func TestIsCanonical(t *testing.T) {
+	t.Parallel()
+	for p, want := range map[string]bool{
+		"/": true, "/healthz": true, "/v1/workspaces/a/": true, "/v1/workspaces/a/me": true,
+		"": false, "healthz": false, "//": false, "/a//b": false, "/a/./b": false, "/a/../b": false, "/a/.": false, "/a/..": false,
+	} {
+		if got := isCanonical(p); got != want {
+			t.Errorf("isCanonical(%q) = %v, want %v", p, got, want)
+		}
 	}
 }
 
@@ -286,7 +327,7 @@ func TestLimitCapsInFlightRequestsButNotHealthz(t *testing.T) {
 
 func TestLimitRateLimitsEachClientBeforeAuthentication(t *testing.T) {
 	t.Parallel()
-	a, _, clk := newTestAPI(func(context.Context) error { return nil })
+	a, logs, clk := newTestAPI(func(context.Context) error { return nil })
 	h := a.handler()
 	codes := map[int]int{}
 	for range perClientRate + 5 {
@@ -298,6 +339,9 @@ func TestLimitRateLimitsEachClientBeforeAuthentication(t *testing.T) {
 	w := do(h, http.MethodGet, "/readyz", nil, nil)
 	if w.Code != 429 || w.Header().Get("Retry-After") != "1" || code(t, w) != "unavailable" {
 		t.Errorf("readyz over the limit = %d %s, want 429 with Retry-After", w.Code, w.Body)
+	}
+	if lines := logs.lines(t); lines[len(lines)-1]["route"] != routeRefused {
+		t.Errorf("refused request logged as %v", lines[len(lines)-1])
 	}
 	if w := do(h, http.MethodGet, "/healthz", nil, nil); w.Code != 200 {
 		t.Errorf("healthz over the limit = %d, want 200 (exempt)", w.Code)

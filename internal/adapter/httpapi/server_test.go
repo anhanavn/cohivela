@@ -39,14 +39,29 @@ func startServer(t *testing.T, s *Server) (string, context.CancelFunc, <-chan er
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewJSONHandler(io.Discard, nil)) }
 
+// within waits for ch with a deadline, so a hung server fails the test.
+func within[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+var testClient = &http.Client{Timeout: 10 * time.Second}
+
 func TestServeLetsInFlightRequestsFinishOnShutdown(t *testing.T) {
 	t.Parallel()
 	started, release := make(chan struct{}), make(chan struct{})
-	var reqCtxErr error
+	reqCtxErr := make(chan error, 1)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-release
-		reqCtxErr = r.Context().Err()
+		reqCtxErr <- r.Context().Err()
 		_, _ = io.WriteString(w, "finished")
 	})
 	addr, cancel, done := startServer(t, NewServer(h, nil, discardLogger()))
@@ -57,7 +72,7 @@ func TestServeLetsInFlightRequestsFinishOnShutdown(t *testing.T) {
 	}
 	got := make(chan result, 1)
 	go func() {
-		resp, err := http.Get("http://" + addr + "/")
+		resp, err := testClient.Get("http://" + addr + "/")
 		if err != nil {
 			got <- result{err: err}
 			return
@@ -66,54 +81,83 @@ func TestServeLetsInFlightRequestsFinishOnShutdown(t *testing.T) {
 		b, err := io.ReadAll(resp.Body)
 		got <- result{string(b), err}
 	}()
-	<-started
+	within(t, started, "the request to start")
 	cancel() // SIGTERM
+	// New connections are refused once shutdown has begun; poll until then.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			break
+		}
+		_ = c.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("new connections were still accepted 10s after the shutdown began")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	select {
 	case err := <-done:
 		t.Fatalf("Serve returned %v while a request was in flight", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	// New connections are refused once shutdown has begun.
-	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		_ = c.Close()
-		t.Error("a new connection was accepted during shutdown")
+	default:
 	}
 	close(release)
-	if r := <-got; r.err != nil || r.body != "finished" {
+	if r := within(t, got, "the in-flight response"); r.err != nil || r.body != "finished" {
 		t.Errorf("in-flight request = (%q, %v), want it finished", r.body, r.err)
 	}
-	if reqCtxErr != nil {
-		t.Errorf("request context was canceled by the shutdown signal: %v", reqCtxErr)
+	if err := within(t, reqCtxErr, "the handler"); err != nil {
+		t.Errorf("request context was canceled by the shutdown signal: %v", err)
 	}
-	if err := <-done; err != nil {
+	if err := within(t, done, "Serve to return"); err != nil {
 		t.Errorf("Serve = %v, want nil after a graceful shutdown", err)
 	}
 }
 
 func TestServeClosesWhatIsLeftAfterTheGracePeriod(t *testing.T) {
 	t.Parallel()
-	started := make(chan struct{})
+	started, canceled := make(chan struct{}), make(chan struct{})
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(started)
-		<-r.Context().Done() // canceled when the grace period is over
+		select {
+		case <-r.Context().Done(): // closing the connection cancels it
+			close(canceled)
+		case <-time.After(30 * time.Second):
+		}
 	})
 	s := NewServer(h, nil, discardLogger())
 	s.grace = 50 * time.Millisecond
 	addr, cancel, done := startServer(t, s)
+	// The client waits longer than the test, so only the server's Close can
+	// cancel the request.
+	clientCtx, clientCancel := context.WithTimeout(context.Background(), time.Minute)
+	defer clientCancel()
 	go func() {
-		if resp, err := http.Get("http://" + addr + "/"); err == nil {
+		req, err := http.NewRequestWithContext(clientCtx, http.MethodGet, "http://"+addr+"/", nil)
+		if err != nil {
+			return
+		}
+		if resp, err := http.DefaultClient.Do(req); err == nil {
 			_ = resp.Body.Close()
 		}
 	}()
-	<-started
+	within(t, started, "the request to start")
 	cancel()
+	if err := within(t, done, "Serve to return"); err != nil {
+		t.Errorf("Serve = %v, want nil", err)
+	}
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("Serve = %v, want nil", err)
-		}
+	case <-canceled:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Serve did not return after the grace period")
+		t.Fatal("the leftover request was not canceled after the grace period")
+	}
+}
+
+func TestServerAppliesTheLimitsOfSection97(t *testing.T) {
+	t.Parallel()
+	srv := NewServer(http.NotFoundHandler(), nil, discardLogger()).httpServer(context.Background())
+	if srv.ReadHeaderTimeout != 10*time.Second || srv.ReadTimeout != 30*time.Second || srv.WriteTimeout != 60*time.Second ||
+		srv.IdleTimeout != 120*time.Second || srv.MaxHeaderBytes != 64<<10 || srv.BaseContext == nil || srv.ErrorLog == nil {
+		t.Errorf("server = %+v, want the §9.7 timeouts, a 64 KiB header cap, a base context and an error log", srv)
 	}
 }
 
@@ -144,7 +188,7 @@ func TestServeSpeaksTLSWithTheConfiguredPair(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(pemBytes)
 	_, port, _ := net.SplitHostPort(addr)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 	resp, err := client.Get("https://localhost:" + port + "/")
 	if err != nil {
 		t.Fatalf("HTTPS request: %v", err)
@@ -155,7 +199,7 @@ func TestServeSpeaksTLSWithTheConfiguredPair(t *testing.T) {
 		t.Errorf("response = %q over TLS=%v", b, resp.TLS != nil)
 	}
 	// Plain HTTP to the TLS port is refused before any handler runs.
-	resp, err = http.Get("http://" + addr + "/")
+	resp, err = testClient.Get("http://" + addr + "/")
 	if err != nil {
 		t.Fatalf("plain HTTP to the TLS port: %v", err)
 	}

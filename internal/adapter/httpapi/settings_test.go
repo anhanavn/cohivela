@@ -73,6 +73,7 @@ func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 		{name: "default address", cfg: config.Config{}, plain: true, wantAddr: DefaultAddr},
 		{name: "IPv4 loopback", cfg: config.Config{HTTPAddr: "127.3.2.1:9000"}, plain: true},
 		{name: "IPv6 loopback", cfg: config.Config{HTTPAddr: "[::1]:9000"}, plain: true},
+		{name: "IPv4-mapped loopback", cfg: config.Config{HTTPAddr: "[::ffff:127.0.0.1]:9000"}, plain: true},
 		{name: "all interfaces needs TLS", cfg: config.Config{HTTPAddr: "0.0.0.0:9000"}, variable: config.EnvTLSCertFile, rule: "tls_required_off_loopback"},
 		{name: "empty host needs TLS", cfg: config.Config{HTTPAddr: ":9000"}, variable: config.EnvTLSCertFile, rule: "tls_required_off_loopback"},
 		{name: "localhost is a name, not a literal", cfg: config.Config{HTTPAddr: "localhost:9000"}, variable: config.EnvTLSCertFile, rule: "tls_required_off_loopback"},
@@ -92,6 +93,7 @@ func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 		{name: "port out of range", cfg: config.Config{HTTPAddr: "127.0.0.1:65536"}, variable: config.EnvHTTPAddr, rule: "malformed"},
 		{name: "port with leading zero", cfg: config.Config{HTTPAddr: "127.0.0.1:080"}, variable: config.EnvHTTPAddr, rule: "malformed"},
 		{name: "bad proxies", cfg: config.Config{TrustedProxies: "10.0.0.0/8, " + canaryValue}, variable: config.EnvTrustedProxies, rule: "malformed"},
+		{name: "mapped prefix too short", cfg: config.Config{TrustedProxies: "::ffff:0.0.0.0/90"}, variable: config.EnvTrustedProxies, rule: "malformed"},
 		{name: "bad level", cfg: config.Config{LogLevel: canaryValue}, variable: config.EnvLogLevel, rule: "want_debug_info_warn_or_error"},
 	}
 	for _, tt := range tests {
@@ -126,13 +128,14 @@ func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 
 func TestParseSettingsReadsProxiesAndLevels(t *testing.T) {
 	t.Parallel()
-	s, err := ParseSettings(config.Config{TrustedProxies: " 10.1.2.3/8 ,192.0.2.7,, ::ffff:198.51.100.1, 2001:db8::/32 ", LogLevel: "warn"})
+	s, err := ParseSettings(config.Config{TrustedProxies: " 10.1.2.3/8 ,192.0.2.7,, ::ffff:198.51.100.1, 2001:db8::/32, ::ffff:172.16.0.0/108 ", LogLevel: "warn"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []netip.Prefix{
 		netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.0.2.7/32"),
 		netip.MustParsePrefix("198.51.100.1/32"), netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("172.16.0.0/12"),
 	}
 	if !slices.Equal(s.TrustedProxies, want) || s.LogLevel != slog.LevelWarn {
 		t.Errorf("proxies, level = %v, %v, want %v, warn", s.TrustedProxies, s.LogLevel, want)

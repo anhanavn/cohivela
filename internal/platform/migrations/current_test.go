@@ -2,8 +2,12 @@ package migrations
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
@@ -37,6 +41,27 @@ func TestCompareVersions(t *testing.T) {
 			if !ok || e.Kind != errs.Unavailable || e.Detail["rule"] != tt.rule || e.Detail["have"] != tt.haveV ||
 				e.Detail["want"] != last(tt.want) {
 				t.Errorf("compareVersions = %v, want unavailable rule=%s have=%s want=%s", err, tt.rule, tt.haveV, last(tt.want))
+			}
+		})
+	}
+}
+
+func TestReadErrorMeansBehindWhenTheTableIsMissingOrUnreadable(t *testing.T) {
+	t.Parallel()
+	want := []int64{1, 2, 3}
+	for code, rule := range map[string]string{"42P01": "schema_behind", "42501": "schema_behind", "57P01": ""} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			err := readError("op", fmt.Errorf("read: %w", &pgconn.PgError{Code: code, Message: "canary"}), want)
+			e, ok := errors.AsType[*errs.Error](err)
+			if !ok || e.Kind != errs.Unavailable || e.Detail["sqlstate"] != code || e.Detail["rule"] != rule {
+				t.Fatalf("readError(%s) = %v, want unavailable sqlstate=%s rule=%q", code, err, code, rule)
+			}
+			if rule != "" && (e.Detail["have"] != "0" || e.Detail["want"] != "3") {
+				t.Errorf("detail = %v, want have=0 want=3", e.Detail)
+			}
+			if strings.Contains(e.Message(), "canary") {
+				t.Errorf("message %q carries PostgreSQL text", e.Message())
 			}
 		})
 	}

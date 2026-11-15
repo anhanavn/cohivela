@@ -29,8 +29,10 @@ ORDER BY version_id`
 
 // CheckCurrent returns nil when the database has applied exactly the embedded
 // migrations. Otherwise it returns errs.Unavailable with rule schema_behind
-// (a migration of this binary is pending) or schema_ahead (the database has a
-// migration this binary does not know), and the versions in Detail. It needs
+// (a migration of this binary is pending, also when the version table is
+// missing or unreadable) or schema_ahead (the database has a migration this
+// binary does not know), and the versions in Detail; any other failure to
+// read carries only the SQLSTATE. It needs
 // only SELECT on goose_db_version, so the application role can run it
 // (architecture/09-server-mode.md §9.2).
 func CheckCurrent(ctx context.Context, pool *pgxpool.Pool) error {
@@ -41,9 +43,20 @@ func CheckCurrent(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	have, err := appliedVersions(ctx, pool)
 	if err != nil {
-		return errs.E(errs.Unavailable, op, sqlStateDetail(err, nil), err)
+		return readError(op, err, want)
 	}
 	return compareVersions(op, have, want)
+}
+
+// readError classifies a failed read of the version table. A missing table
+// (42P01: no migration ever ran) or no grant on it (42501: the database stops
+// before 00013) means the schema is behind.
+func readError(op string, err error, want []int64) error {
+	detail := sqlStateDetail(err, nil)
+	if c := detail["sqlstate"]; c == "42P01" || c == "42501" {
+		detail["rule"], detail["have"], detail["want"] = "schema_behind", "0", last(want)
+	}
+	return errs.E(errs.Unavailable, op, detail, err)
 }
 
 // querier is what appliedVersions needs: a pool, or one connection in tests.

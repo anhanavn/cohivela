@@ -199,6 +199,9 @@ func TestClassifyMapsOnlyUnmappedErrors(t *testing.T) {
 		{"serialization failure is left for retry", &pgconn.PgError{Code: "40001"}, "", true},
 		{"insufficient privilege, also a row-level security refusal, is forbidden", &pgconn.PgError{Code: "42501"}, errs.Forbidden, false},
 		{"other PostgreSQL errors are a bug", &pgconn.PgError{Code: "42P01"}, "", true},
+		{"too many connections is unavailable", &pgconn.PgError{Code: "53300"}, errs.Unavailable, false},
+		{"administrator shutdown is unavailable", &pgconn.PgError{Code: "57P01"}, errs.Unavailable, false},
+		{"connection failure is unavailable", &pgconn.PgError{Code: "08006"}, errs.Unavailable, false},
 		{"anything else is unavailable", context.DeadlineExceeded, errs.Unavailable, false},
 	}
 	for _, tt := range tests {

@@ -31,7 +31,7 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: settings.LogLevel, ReplaceAttr: utcTime}))
+	logger := newLogger(stderr, settings.LogLevel)
 
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	svc, err := app.NewServer(startCtx, cfg)
@@ -45,11 +45,8 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 	if err != nil {
 		return errs.E(errs.Unavailable, "cli.serve", map[string]string{"variable": config.EnvHTTPAddr, "rule": "cannot_listen"}, err)
 	}
-	if settings.PlaintextOptIn {
-		logger.Warn("serving plain HTTP on a non-loopback address (COHIVELA_HTTP_ALLOW_PLAINTEXT=1): credentials cross the network unencrypted unless a proxy terminates TLS")
-	}
-	if settings.TLS == nil && !settings.PlaintextOptIn && len(settings.TrustedProxies) == 0 {
-		logger.Warn("plain HTTP on loopback without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy every client shares one rate-limit address")
+	for _, msg := range startupWarnings(settings) {
+		logger.Warn(msg)
 	}
 	logger.Info("serving", "addr", ln.Addr().String(), "tls", settings.TLS != nil)
 	h := httpapi.NewHandler(httpapi.Options{
@@ -61,6 +58,28 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// Warnings logged at every start (09 §9.2, §9.10).
+const (
+	warnPlaintext     = "serving plain HTTP on a non-loopback address (COHIVELA_HTTP_ALLOW_PLAINTEXT=1): credentials cross the network unencrypted unless a proxy terminates TLS"
+	warnSharedAddress = "plain HTTP on loopback without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy every client shares one rate-limit address"
+)
+
+func startupWarnings(s httpapi.Settings) []string {
+	switch {
+	case s.PlaintextOptIn:
+		return []string{warnPlaintext}
+	case s.TLS == nil && len(s.TrustedProxies) == 0:
+		return []string{warnSharedAddress}
+	default:
+		return nil
+	}
+}
+
+// newLogger is the server's one logger: JSON lines on w at level, in UTC.
+func newLogger(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: utcTime}))
 }
 
 // utcTime writes log timestamps in UTC, like every other instant (GO-TIME-02).

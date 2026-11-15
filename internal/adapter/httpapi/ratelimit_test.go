@@ -128,6 +128,8 @@ func TestClientAddrTrustsForwardedForOnlyFromTrustedProxies(t *testing.T) {
 		{"all trusted", "10.0.0.2:5000", []string{"10.0.0.7, 10.0.0.3"}, "10.0.0.7"},
 		{"garbage stops at the last trusted hop", "10.0.0.2:5000", []string{"198.51.100.9, nonsense, 10.0.0.3"}, "10.0.0.3"},
 		{"entry with a port", "10.0.0.2:5000", []string{"198.51.100.9:443"}, "198.51.100.9"},
+		{"bracketed IPv6 entry", "10.0.0.2:5000", []string{"[2001:db8::1]"}, "2001:db8::1"},
+		{"bracketed IPv6 entry with a port", "10.0.0.2:5000", []string{"[2001:db8::1]:443"}, "2001:db8::1"},
 		{"trusted peer without header", "10.0.0.2:5000", nil, "10.0.0.2"},
 		{"mapped peer", "[::ffff:192.0.2.1]:5000", nil, "192.0.2.1"},
 	}
@@ -154,9 +156,12 @@ func TestLimitKeyGroupsIPv6By64(t *testing.T) {
 		"2001:db8:1:2::9":      "2001:db8:1:2::/64",
 		"fe80::1%eth0":         "fe80::/64",
 	} {
-		if got := limitKey(netip.MustParseAddr(in)); got != want {
-			t.Errorf("limitKey(%s) = %s, want %s", in, got, want)
-		}
+		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+			if got := limitKey(netip.MustParseAddr(in)); got != want {
+				t.Errorf("limitKey(%s) = %s, want %s", in, got, want)
+			}
+		})
 	}
 }
 
@@ -179,12 +184,15 @@ func TestBearerAcceptsExactlyOneWellFormedHeader(t *testing.T) {
 		{"inner space", []string{"Bearer chv x"}, "", false},
 	}
 	for _, tt := range tests {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		for _, h := range tt.headers {
-			r.Header.Add("Authorization", h)
-		}
-		if got, ok := bearer(r); got != tt.want || ok != tt.ok {
-			t.Errorf("%s: bearer = (%q, %v), want (%q, %v)", tt.name, got, ok, tt.want, tt.ok)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, h := range tt.headers {
+				r.Header.Add("Authorization", h)
+			}
+			if got, ok := bearer(r); got != tt.want || ok != tt.ok {
+				t.Errorf("bearer = (%q, %v), want (%q, %v)", got, ok, tt.want, tt.ok)
+			}
+		})
 	}
 }

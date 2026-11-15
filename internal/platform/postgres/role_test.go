@@ -23,17 +23,20 @@ func TestBrokenRuleNamesTheFirstDisqualifyingFact(t *testing.T) {
 		{[5]bool{false, false, false, false, true}, "role_owns_tables"},
 	}
 	for _, tt := range tests {
-		if got := postgres.BrokenRule(tt.facts); got != tt.want {
-			t.Errorf("BrokenRule(%v) = %q, want %q", tt.facts, got, tt.want)
-		}
+		t.Run(tt.want, func(t *testing.T) {
+			t.Parallel()
+			if got := postgres.BrokenRule(tt.facts); got != tt.want {
+				t.Errorf("BrokenRule(%v) = %q, want %q", tt.facts, got, tt.want)
+			}
+		})
 	}
 }
 
 // TestIntegrationCheckAppRole accepts the application role and refuses the
 // owner role, and proves the catalog query sees the owner's tables and
-// membership. Superuser, BYPASSRLS and pg_write_all_data roles cannot be
-// created from a test (SQL-GRANT-06); their branches are covered by the pure
-// test above.
+// membership. The tests connect only as these two roles, neither of which may
+// create roles, so the superuser, BYPASSRLS and pg_write_all_data branches
+// are covered by the pure test above.
 func TestIntegrationCheckAppRole(t *testing.T) {
 	t.Parallel()
 	ctx := postgrestest.Context(t)

@@ -16,7 +16,8 @@ const maxBody = 1 << 20
 
 // decodeJSON reads the request body into v strictly (§9.4): the media type
 // must be application/json (UTF-8), the body one JSON value with no unknown
-// field and nothing after it. Every failure is errs.Invalid with field=body;
+// field and nothing after it. Every failure is errs.Invalid with field=body
+// and rule content_type, too_large, empty, trailing_data or malformed;
 // the detail never quotes the body.
 func decodeJSON(r *http.Request, v any) error {
 	const op = "httpapi.decodeJSON"
@@ -48,12 +49,10 @@ func decodeRule(err error) string {
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return "too_large"
 	}
-	switch {
-	case errors.Is(err, io.EOF):
+	if errors.Is(err, io.EOF) {
 		return "empty"
-	case strings.HasPrefix(err.Error(), "json: unknown field "):
-		return "unknown_field" // encoding/json has no typed error for it
-	default:
-		return "malformed"
 	}
+	// Syntax errors, wrong types and unknown fields alike: encoding/json has
+	// no typed error for an unknown field, and its message is not an API.
+	return "malformed"
 }

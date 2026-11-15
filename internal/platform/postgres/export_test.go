@@ -7,8 +7,7 @@ import (
 )
 
 // RoleFacts exposes roleQuery's answers to the external tests: superuser,
-// BYPASSRLS, pg_write_all_data member, owner-role member, owns a
-// row-level-secured table.
+// BYPASSRLS, pg_write_all_data member, owner-role member, owns a relation.
 func RoleFacts(ctx context.Context, pool *pgxpool.Pool) ([5]bool, error) {
 	f, err := readRoleFacts(ctx, pool)
 	return [5]bool{f.super, f.bypassRLS, f.writesAll, f.ownerMember, f.ownsTable}, err
