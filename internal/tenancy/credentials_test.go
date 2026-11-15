@@ -108,9 +108,14 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 	if a, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); err != nil || a != c.agent {
 		t.Fatalf("authenticate = (%+v, %v), want the agent", a, err)
 	}
-	last := tk.Secret[len(tk.Secret)-1]
-	wrong := tk.Secret[:len(tk.Secret)-1] + map[bool]string{true: "a", false: "b"}[last != 'a']
+	// Same ID, another secret, still well formed: changing a character could
+	// produce a non-canonical encoding, which is "malformed" instead.
+	id, secret, _ := tenancy.ParseToken(tk.Secret)
+	secret[0] ^= 1
+	wrong := tenancy.FormatToken(id, secret)
 	otherWS, _ := c.env.Workspace(t)
+	reasons := map[string]string{"no token": "malformed", "malformed token": "malformed", "wrong secret": "wrong_secret",
+		"unknown slug": "unknown_workspace", "another workspace": "unknown_token", "unknown token id": "unknown_token"}
 	for name, call := range map[string]func() error{
 		"no token":        func() error { _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, ""); return err },
 		"malformed token": func() error { _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, "chv_nope"); return err },
@@ -125,8 +130,12 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 			return err
 		},
 	} {
-		if err := call(); errs.KindOf(err) != errs.Unauthenticated || err.Error() != "tenancy.AuthenticateToken: unauthenticated" {
+		err := call()
+		if errs.KindOf(err) != errs.Unauthenticated || err.Error() != "tenancy.AuthenticateToken: unauthenticated" {
 			t.Errorf("%s: error = %v, want a bare unauthenticated", name, err)
+		}
+		if got := tenancy.FailureReason(err); got != reasons[name] {
+			t.Errorf("%s: reason = %q, want %q", name, got, reasons[name])
 		}
 	}
 
@@ -138,15 +147,18 @@ func TestIntegrationIssuedTokensAuthenticateUntilRevokedOrExpired(t *testing.T) 
 	if r2, err := c.env.Tenancy.RevokeToken(ctx, c.other, tk.ID); err != nil || r2 != r1 {
 		t.Errorf("second revoke = (%+v, %v), want the first revocation %+v", r2, err, r1)
 	}
-	if _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); errs.KindOf(err) != errs.Unauthenticated {
-		t.Errorf("revoked token: %v, want unauthenticated", err)
+	if _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); errs.KindOf(err) != errs.Unauthenticated || tenancy.FailureReason(err) != "revoked" {
+		t.Errorf("revoked token: %v (reason %q), want unauthenticated, revoked", err, tenancy.FailureReason(err))
 	}
 	if a, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, other.Secret); err != nil || a != c.service {
 		t.Errorf("other token = (%+v, %v), want the service", a, err)
 	}
 	later := tenancy.NewService(c.env.Pool, clocktest.NewStepping(other.ExpiresAt, time.Millisecond), c.env.IDs)
-	if _, err := later.AuthenticateToken(ctx, c.ws.Slug, other.Secret); errs.KindOf(err) != errs.Unauthenticated {
-		t.Errorf("expired token: %v, want unauthenticated", err)
+	if _, err := later.AuthenticateToken(ctx, c.ws.Slug, other.Secret); errs.KindOf(err) != errs.Unauthenticated || tenancy.FailureReason(err) != "expired" {
+		t.Errorf("expired token: %v (reason %q), want unauthenticated, expired", err, tenancy.FailureReason(err))
+	}
+	if got := tenancy.FailureReason(errs.E(errs.Invalid, "op", nil, nil)); got != "" {
+		t.Errorf("FailureReason(invalid) = %q, want empty", got)
 	}
 	listed, err := c.env.Tenancy.ListTokens(ctx, c.human)
 	if err != nil || len(listed) != 2 || listed[0].ID != other.ID || listed[1].Revocation == nil || listed[1].Revocation.RevokedBy != c.human.PrincipalID {
@@ -466,8 +478,8 @@ func TestIntegrationLinkedIdentitiesAuthenticateActiveHumansOnly(t *testing.T) {
 	if _, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.other)); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
-	if _, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, issuer, in.Subject); errs.KindOf(err) != errs.Unauthenticated {
-		t.Errorf("identity of a disabled human: %v, want unauthenticated", err)
+	if _, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, issuer, in.Subject); errs.KindOf(err) != errs.Unauthenticated || tenancy.FailureReason(err) != "no_active_identity" {
+		t.Errorf("identity of a disabled human: %v (reason %q), want unauthenticated, no_active_identity", err, tenancy.FailureReason(err))
 	}
 	late := c.linkInput(c.other)
 	late.Issuer = "https://other.example.com"
@@ -486,8 +498,8 @@ func TestIntegrationDisablePrincipalStopsItEverywhere(t *testing.T) {
 		_, err := c.env.Tenancy.DisablePrincipal(ctx, c.human, c.disableInput(c.agent))
 		return err
 	}, errs.Conflict, "rule=already_disabled")
-	if _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); errs.KindOf(err) != errs.Unauthenticated {
-		t.Errorf("token of a disabled agent: %v, want unauthenticated", err)
+	if _, err := c.env.Tenancy.AuthenticateToken(ctx, c.ws.Slug, tk.Secret); errs.KindOf(err) != errs.Unauthenticated || tenancy.FailureReason(err) != "principal_disabled" {
+		t.Errorf("token of a disabled agent: %v (reason %q), want unauthenticated, principal_disabled", err, tenancy.FailureReason(err))
 	}
 	ps, err := c.env.Tenancy.ListPrincipals(ctx, c.human)
 	if err != nil {
@@ -578,5 +590,21 @@ func TestIntegrationDisableWaitsForAConcurrentDisable(t *testing.T) {
 	}
 	if err := <-done; errs.KindOf(err) != errs.Forbidden || !strings.Contains(err.Error(), "rule=actor_disabled") {
 		t.Errorf("waiting disable: %v, want forbidden actor_disabled", err)
+	}
+}
+
+func TestIntegrationSelfReadsOnlyTheActorsOwnPrincipal(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t)
+	ctx := postgrestest.Context(t)
+	p, err := c.env.Tenancy.Self(ctx, c.agent)
+	if err != nil || p.ID != c.agent.PrincipalID || p.WorkspaceID != c.ws.ID || p.Kind != tenancy.KindAgent {
+		t.Fatalf("Self(agent) = (%+v, %v), want the agent", p, err)
+	}
+	// A principal of another workspace is not visible under this workspace.
+	_, otherHuman := c.env.Workspace(t)
+	stranger := tenancy.Actor{WorkspaceID: c.ws.ID, PrincipalID: otherHuman.PrincipalID, Kind: tenancy.KindHuman}
+	if _, err := c.env.Tenancy.Self(ctx, stranger); errs.KindOf(err) != errs.NotFound {
+		t.Errorf("Self(principal of another workspace) = %v, want not_found", err)
 	}
 }
