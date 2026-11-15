@@ -251,7 +251,7 @@ func TestIntegrationAppRoleCannotChangeTaskHistory(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, env)
-			pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			pt.InRollbackTx(t, pool, pt.WorkspaceOf(t, []any{w.ws1}), func(ctx context.Context, tx pgx.Tx) {
 				args := []any{w.ws1, w.task1}
 				if !strings.Contains(d.sql, "$1") {
 					args = nil
@@ -265,7 +265,7 @@ func TestIntegrationAppRoleCannotChangeTaskHistory(t *testing.T) {
 	t.Run("update the mutable task columns", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, env)
-		pt.InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+		pt.InRollbackTx(t, pool, pt.WorkspaceOf(t, []any{w.ws1}), func(ctx context.Context, tx pgx.Tx) {
 			tag, err := tx.Exec(ctx, `UPDATE tasks SET state = 'ready', assignee_id = $3, revision = revision + 1, updated_at = now()
 				WHERE workspace_id = $1 AND id = $2`, w.ws1, w.task1, w.agent1)
 			if err != nil || tag.RowsAffected() != 1 {

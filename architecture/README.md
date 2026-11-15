@@ -16,7 +16,7 @@ This folder is the design of the Cohivela core: what the parts are, what each pa
 | 6 | [Interfaces](06-interfaces.md) | CLI, MCP and HTTP surfaces, the error model and exit codes |
 | 7 | [Cross-cutting concerns](07-cross-cutting.md) | Trust model, tenancy, concurrency, idempotency, hashing, time, configuration, logging, testing |
 | 8 | [System design: high level to low level](08-system-design.md) | The system at four zoom levels (context, containers, components, deployment), plus low-level views: packages, types, request lifecycle, transactions, errors. State machines are linked from their defining pages |
-| 9 | [Server mode](09-server-mode.md) | How 1.0 enforces "only humans decide": the server, OIDC logins, agent tokens, row-level security, clients and operations *(designed, not built)* |
+| 9 | [Server mode](09-server-mode.md) | How 1.0 enforces "only humans decide": the server, OIDC logins, agent tokens, row-level security, clients and operations *(being built: row-level security exists)* |
 | — | [Glossary](glossary.md) | Every domain term, defined once |
 | — | [Decision records](decisions/README.md) | Why the design is the way it is, and what was rejected |
 
@@ -69,7 +69,7 @@ These rules are binding. Changing one requires a decision record, never just a c
 | Milestone | Scope in this design |
 |---|---|
 | M1 Walking skeleton (headless) | Tenancy, tasks, decision records, human decisions, validity and revalidation, briefs, CLI |
-| 1.0 Server mode *(designed)* | `cohivela serve`, HTTP API v1, OIDC with step-up, issued agent tokens, row-level security, CLI remote mode, MCP as an API client ([§9](09-server-mode.md)) |
+| 1.0 Server mode *(being built; row-level security exists)* | `cohivela serve`, HTTP API v1, OIDC with step-up, issued agent tokens, row-level security, CLI remote mode, MCP as an API client ([§9](09-server-mode.md)) |
 | M2 Agent access *(after 1.0)* | Lexical search, listing tools, Markdown import as candidates |
 | M3 Durable execution *(planned)* | Worker, leased jobs, outbox, schedules |
 | Web dashboard *(separate project)* | Built on the public API of 1.0 |

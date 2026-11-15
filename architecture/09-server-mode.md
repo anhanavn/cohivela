@@ -1,6 +1,6 @@
 # 9. Server mode (1.0)
 
-> **Status: designed for 1.0, not built.** Nothing on this page exists in the code yet. [ADR-0014](decisions/0014-server-mode-identity.md) to [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md) are proposed.
+> **Status: designed for 1.0, being built.** Row-level security (§9.5) is built; nothing else on this page exists in the code yet. [ADR-0015](decisions/0015-row-level-security-by-workspace.md) is accepted; [ADR-0014](decisions/0014-server-mode-identity.md), [ADR-0016](decisions/0016-unauthenticated-error-kind.md) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md) are proposed and are accepted with their work packages.
 
 Server mode is how a team runs Cohivela for real: one `cohivela serve` process holds the database credentials, people log in with their organization's OIDC provider, and agents hold only a token a person issued. It is the first mode that **enforces** "only humans decide" ([trust model](07-cross-cutting.md#71-trust-model)) under the condition stated in §9.1. Local mode stays for development, demos and single-user use, and keeps its warning.
 
@@ -117,7 +117,8 @@ Defense in depth for tenant isolation ([ADR-0015](decisions/0015-row-level-secur
 - The policies apply to the application role in **every** mode, so the local CLI, the test helpers and raw-SQL constraint tests set the workspace too.
 - The transaction helpers take the workspace explicitly, reject `uuid.Nil` at run time, and run `SELECT set_config('cohivela.workspace_id', $1, true)` first in every transaction (`true`: local to the transaction).
 - The owner role owns the tables and bypasses the policies; migrations and maintenance run as the owner. `serve` refuses a role that bypasses them (§9.2).
-- Tests, under the application role: for every tenant table, a row of another workspace is invisible and cannot be inserted; a transaction without the setting sees nothing, also on a connection reused after one with a setting; a schema test asserts that every tenant table has row-level security and its policy.
+- `workspaces` has no `UPDATE` policy, so a future `UPDATE` or row lock on it from the application role matches no row until a policy is added.
+- Tests, under the application role: for every tenant table, a row of another workspace is invisible; inserting into another workspace is refused (tested on `principals`; the catalog test proves every table has the same policy expression); a transaction without the setting sees nothing, also on a connection reused after one with a setting; a schema test asserts that every tenant table has row-level security and its policy.
 
 ## 9.6 Clients
 

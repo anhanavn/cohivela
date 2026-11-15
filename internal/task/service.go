@@ -87,7 +87,7 @@ func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInpu
 	hash := hashing.Sum(tagCreate, createRequest{Title: in.Title, Objective: in.Objective, Kind: in.Kind,
 		OwnerID: in.OwnerID, AssigneeID: in.AssigneeID})
 	var out Task
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			if err := insertTask(ctx, tx, actor.WorkspaceID, t); err != nil {
 				return uuid.Nil, mapWriteError(op, err)
@@ -115,7 +115,7 @@ func (s *Service) Create(ctx context.Context, actor tenancy.Actor, in CreateInpu
 // errs.NotFound. errs.Unavailable when the database cannot be reached.
 func (s *Service) Get(ctx context.Context, actor tenancy.Actor, id uuid.UUID) (Task, error) {
 	var t Task
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		t, err = GetTx(ctx, tx, actor.WorkspaceID, id)
 		return err
@@ -159,7 +159,7 @@ func (s *Service) Transition(ctx context.Context, actor tenancy.Actor, in Transi
 
 	now := s.clock.Now()
 	var out Task
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		current, err := GetTx(ctx, tx, actor.WorkspaceID, in.TaskID)
 		if err != nil {
 			return err
@@ -226,7 +226,7 @@ func (s *Service) AddSubject(ctx context.Context, actor tenancy.Actor, in AddSub
 	now := s.clock.Now()
 	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opAddSubject, Key: in.IdempotencyKey}
 	hash := hashing.Sum(tagAddSubject, addSubjectRequest{TaskID: in.TaskID, SubjectKey: in.SubjectKey})
-	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	return postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		_, _, err := idempotency.Do(ctx, tx, scope, hash, now, func() (string, error) {
 			return in.TaskID.String(), mapWriteError(op, insertSubject(ctx, tx, actor.WorkspaceID, in.TaskID, in.SubjectKey, actor.PrincipalID, now))
 		})

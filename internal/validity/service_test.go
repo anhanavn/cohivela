@@ -102,7 +102,7 @@ func validateInput(subject string, r decision.ProposeResult, checked ...validity
 func (f fixture) rows(t testing.TB, ws uuid.UUID) string {
 	t.Helper()
 	var deps, seqs, versions, decls, obs, checks, claims int
-	err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT
+	err := postgrestest.In(f.env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM dependencies WHERE workspace_id = $1),
 		(SELECT coalesce(sum(latest_seq), 0) FROM dependencies WHERE workspace_id = $1),
 		(SELECT count(*) FROM dependency_versions WHERE workspace_id = $1),
@@ -157,7 +157,7 @@ func TestIntegrationDeclareLinksARecordToADependency(t *testing.T) {
 	f.declare(t, f.human, open, dep)
 	var kind string
 	var latest int
-	if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT kind, latest_seq FROM dependencies WHERE workspace_id = $1 AND dependency_key = $2`,
+	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT kind, latest_seq FROM dependencies WHERE workspace_id = $1 AND dependency_key = $2`,
 		f.human.WorkspaceID, dep).Scan(&kind, &latest); err != nil || kind != "contract" || latest != 0 {
 		t.Errorf("catalog row = (%q, %d, %v), want a contract with latest_seq 0", kind, latest, err)
 	}
@@ -294,7 +294,7 @@ func TestIntegrationConcurrentRecordersGetDistinctSequences(t *testing.T) {
 				t.Errorf("sequences = %v, want %d and %d", seqs, base+1, base+2)
 			}
 			var latest, versions int
-			if err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT d.latest_seq, (SELECT count(*) FROM dependency_versions v
+			if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).QueryRow(postgrestest.Context(t), `SELECT d.latest_seq, (SELECT count(*) FROM dependency_versions v
 				WHERE v.workspace_id = d.workspace_id AND v.dependency_key = d.dependency_key)
 				FROM dependencies d WHERE d.workspace_id = $1 AND d.dependency_key = $2`, f.human.WorkspaceID, dep).Scan(&latest, &versions); err != nil ||
 				latest != base+2 || versions != base+2 {
@@ -664,7 +664,7 @@ func TestIntegrationValidateWaitsForWritersOnItsLocks(t *testing.T) {
 			f.record(t, f.human, dep, 1)
 			ctx := postgrestest.Context(t)
 
-			writer, err := f.env.Pool.Begin(ctx)
+			writer, err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).Begin(ctx)
 			if err != nil {
 				t.Fatalf("begin: %v", err)
 			}

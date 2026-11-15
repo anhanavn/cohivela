@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Row-level security on every tenant table: the application role sees and writes only the rows of the transaction's workspace, which the transaction helpers set first; without it, nothing is visible.
 - CLI for the M1 story: global flags (`--workspace`, `--as`, `--json`, `--idempotency-key`), and commands for principals, tasks, decisions (propose, show, accept, reject), dependencies, validations, the revalidation scan and list, and briefs; every `--json` result of a domain command, and every error, is a versioned document. An end-to-end test runs the story through the CLI, and a CI workflow runs `make check` and `make test-db` on PostgreSQL 18.
 - Task brief: one read-only snapshot per task with, for each subject, the accepted decision, the rejected options with their reasons and later reconsiderations, validity, the pending proposal (with the earlier rejection beside a re-proposal of a rejected option) and open revalidation items, plus explicit omissions; every free-text field that a proposer or task creator wrote names who wrote it and their kind.
 - Derived validity and the revalidation scan: validity is derived on read for the accepted revision (never stored); `Scan` opens one item per change fingerprint for the record owner and closes items by the ordered rules (new accepted revision, validated, fingerprint gone); it is idempotent and safe to run concurrently; items can be listed by state.

@@ -189,7 +189,7 @@ Everything not listed here is immutable after insert. Grants follow this list ex
 
 Constraint violations are translated **by constraint name** in the owning module's `store.go`, because the same SQLSTATE means different things in different places. For example, a `23505` unique violation on `decision_records_subject_key` during a first proposal is a `revision_conflict` ("someone created this subject first"), while `23505` on `principals_handle` is a `conflict`, and a `23503` on the content-hash foreign key of `human_decisions` is a `revision_conflict` ("content changed"). Constraints are therefore always named explicitly in migrations.
 
-`platform/postgres` provides only the fallback for unnamed cases: `23505` → `conflict`, `23503` / `23514` → `invalid`, `40001` / `40P01` → retry, connection errors → `unavailable`. A store reaching the fallback for a known constraint is a bug.
+`platform/postgres` provides only the fallback for unnamed cases: `23505` → `conflict`, `23503` / `23514` → `invalid`, `42501` (a grant or a row-level security policy refused the statement) → `forbidden`, `40001` / `40P01` → retry, connection errors → `unavailable`. A store reaching the fallback for a known constraint is a bug.
 
 A violation of a humans-only key (for example `decision_records_owner_kind_fk` when the named owner is an agent) maps to `invalid` ("owner must be a human principal").
 
@@ -204,7 +204,7 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 
 Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`.
 
-Row-level security policies keyed on `workspace_id` are added with server mode ([§9.5](09-server-mode.md#95-row-level-security)) and tested under the application role. The application role then also gets `SELECT` on `goose_db_version`, so `serve` can check the schema is current.
+Row-level security policies keyed on `workspace_id` are enabled on every tenant table (migrations 00007 to 00011, [§9.5](09-server-mode.md#95-row-level-security)) and tested under the application role. With server mode the application role will also get `SELECT` on `goose_db_version`, so `serve` can check the schema is current.
 
 ### Creating the roles
 

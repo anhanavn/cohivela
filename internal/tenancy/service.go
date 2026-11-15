@@ -67,7 +67,7 @@ func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) 
 	w := Workspace{ID: s.ids.New(), Slug: in.Slug, Name: in.Name, CreatedAt: now}
 	h := Principal{WorkspaceID: w.ID, ID: s.ids.New(), Kind: KindHuman, Handle: in.FirstHumanHandle,
 		DisplayName: in.FirstHumanDisplayName, CreatedAt: now}
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, w.ID, func(tx pgx.Tx) error {
 		if err := insertWorkspace(ctx, tx, w); err != nil {
 			return mapWriteError(op, err)
 		}
@@ -129,7 +129,7 @@ func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipal
 	scope := idempotency.Scope{WorkspaceID: actor.WorkspaceID, PrincipalID: actor.PrincipalID, Operation: opAddPrincipal, Key: in.IdempotencyKey}
 	hash := hashing.Sum(tagAddPrincipal, addPrincipalRequest{Handle: in.Handle, DisplayName: in.DisplayName, Kind: in.Kind})
 	var out Principal
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		id, replayed, err := idempotency.DoID(ctx, tx, scope, hash, now, func() (uuid.UUID, error) {
 			return p.ID, mapWriteError(op, insertPrincipal(ctx, tx, actor.WorkspaceID, p))
 		})
@@ -154,7 +154,7 @@ func (s *Service) AddPrincipal(ctx context.Context, actor Actor, in AddPrincipal
 func (s *Service) ListPrincipals(ctx context.Context, actor Actor) ([]Principal, error) {
 	const op = "tenancy.ListPrincipals"
 	var out []Principal
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		out, err = listPrincipals(ctx, tx, actor.WorkspaceID)
 		return postgres.Classify(op, err)
@@ -173,12 +173,29 @@ func (s *Service) ResolveActor(ctx context.Context, workspaceSlug, handle string
 	if err := firstErr(checkSlug(op, workspaceSlug), checkHandle(op, handle)); err != nil {
 		return Actor{}, err
 	}
-	var a Actor
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	// The same error for an unknown workspace, an unknown handle and a disabled principal.
+	notFound := func(err error) error {
+		return errs.E(errs.NotFound, op, map[string]string{"rule": "no_active_principal"}, err)
+	}
+	// The slug is resolved first, without a workspace; everything after runs inside it (09 §9.5).
+	var ws uuid.UUID
+	err := postgres.InUnscopedReadTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		a, err = actorBySlugAndHandle(ctx, tx, workspaceSlug, handle)
+		ws, err = workspaceIDBySlug(ctx, tx, workspaceSlug)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errs.E(errs.NotFound, op, map[string]string{"rule": "no_active_principal"}, err)
+			return notFound(err)
+		}
+		return postgres.Classify(op, err)
+	})
+	if err != nil {
+		return Actor{}, err
+	}
+	var a Actor
+	err = postgres.InReadTx(ctx, s.pool, ws, func(tx pgx.Tx) error {
+		var err error
+		a, err = activeActorByHandle(ctx, tx, ws, handle)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return notFound(err)
 		}
 		return postgres.Classify(op, err)
 	})
@@ -198,7 +215,7 @@ func (s *Service) PrincipalByHandle(ctx context.Context, actor Actor, handle str
 		return Principal{}, err
 	}
 	var p Principal
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		var err error
 		p, err = principalByHandle(ctx, tx, actor.WorkspaceID, handle)
 		if errors.Is(err, pgx.ErrNoRows) {

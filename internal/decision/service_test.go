@@ -68,7 +68,7 @@ func (f fixture) propose(t testing.TB, actor tenancy.Actor, in decision.ProposeI
 // rows counts decision rows and idempotency claims of a workspace: assertion-only SELECTs.
 func (f fixture) rows(t testing.TB, ws uuid.UUID) (records, revisions, claims int) {
 	t.Helper()
-	err := f.env.Pool.QueryRow(postgrestest.Context(t), `SELECT
+	err := postgrestest.In(f.env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT
 		(SELECT count(*) FROM decision_records WHERE workspace_id = $1),
 		(SELECT count(*) FROM decision_revisions WHERE workspace_id = $1),
 		(SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1)`, ws).Scan(&records, &revisions, &claims)

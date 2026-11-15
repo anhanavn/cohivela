@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	pt "github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
@@ -123,7 +124,7 @@ func decisionViolations(f fixture) []pt.Violation {
 		{Name: "duplicate subject", Constraint: "decision_records_subject_key", Code: uv, Setup: func(ctx context.Context, t testing.TB) (string, []any) {
 			s := f.seed(t)
 			return `INSERT INTO decision_records (workspace_id, id, subject_key, owner_id, latest_revision_no, created_by, created_at)
-				SELECT workspace_id, $2, subject_key, owner_id, 1, created_by, created_at FROM decision_records WHERE id = $1`, []any{s.id, f.newID()}
+				SELECT workspace_id, $3, subject_key, owner_id, 1, created_by, created_at FROM decision_records WHERE workspace_id = $1 AND id = $2`, []any{s.ws, s.id, f.newID()}
 		}},
 		{Name: "upper-case subject", Constraint: "decision_records_subject_key_check", Code: ck, Setup: rec(set("subject_key", "Storage"))},
 		{Name: "agent owner kind", Constraint: "decision_records_owner_kind_check", Code: ck, Setup: rec(set("owner_kind", "agent"))},
@@ -276,7 +277,7 @@ func TestIntegrationAppRoleCannotChangeDecisionHistory(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			t.Parallel()
 			s := f.seed(t)
-			pt.InRollbackTx(t, f.env.Pool, func(ctx context.Context, tx pgx.Tx) {
+			pt.InRollbackTx(t, f.env.Pool, uuid.MustParse(s.ws), func(ctx context.Context, tx pgx.Tx) {
 				args := []any{s.ws, s.id}
 				if !strings.Contains(d.sql, "$1") {
 					args = nil

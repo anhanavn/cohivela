@@ -78,7 +78,7 @@ Later modules (`job`, `outbox`, `schedule`, `artifact`) are listed in the [overv
 
 | Package | Purpose |
 |---|---|
-| `platform/postgres` | Open a pool, run a function in a transaction (`InTx`, `InReadTx`, `InSnapshotTx`; see [system design §8.7](08-system-design.md#87-lld-2--types-per-module)), the `DBTX` interface, constraint-name helpers, and the **fallback** mapping of PostgreSQL error codes to `errs` (modules map their own named constraints first; see the [data model](04-data-model.md#49-mapping-database-errors)) |
+| `platform/postgres` | Open a pool, run a function in a transaction scoped to a workspace (`InTx`, `InReadTx`, `InSnapshotTx`; `InUnscopedReadTx` only to resolve a slug; see [system design §8.7](08-system-design.md#87-lld-2--types-per-module)), the `DBTX` interface, constraint-name helpers, and the **fallback** mapping of PostgreSQL error codes to `errs` (modules map their own named constraints first; see the [data model](04-data-model.md#49-mapping-database-errors)) |
 | `platform/errs` | The domain error kinds (`Invalid`, `NotFound`, `Forbidden`, `RevisionConflict`, `IdempotencyConflict`, `Conflict`, `Unavailable`) and helpers to wrap and test them |
 | `platform/ids` | `Generator` interface; UUIDv7 in production. Unit tests of pure code may use a deterministic sequence; database tests use real UUIDv7 because the shared test database is never truncated |
 | `platform/clock` | `Clock` interface; UTC, truncated to microseconds; a fixed or stepping clock in tests |
@@ -105,7 +105,7 @@ When an operation must be atomic across modules, the calling service opens the t
 ```go
 // decision module, inside Decide: one transaction for the human decision,
 // the record update and the idempotency row.
-err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     id, replayed, err := idempotency.DoID(ctx, tx, scope, reqHash, now, func() (uuid.UUID, error) {
         // ... decision's own SQL on its own tables; returns the new decision's ID ...
     })
@@ -115,7 +115,7 @@ err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 
 ```go
 // brief module: one read-only snapshot across three modules.
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     t, err := task.GetTx(ctx, tx, ws, taskID)
     // ...
     subjects, err := task.SubjectsOf(ctx, tx, ws, taskID)

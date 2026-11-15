@@ -36,7 +36,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock) *Service {
 // Errors: NotFound (no such task in the workspace), Unavailable.
 func (s *Service) Get(ctx context.Context, actor tenancy.Actor, taskID uuid.UUID) (Brief, error) {
 	var b Brief
-	err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
 		ws := actor.WorkspaceID
 		t, err := task.GetTx(ctx, tx, ws, taskID)
 		if err != nil {

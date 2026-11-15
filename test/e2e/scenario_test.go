@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/anhanavn/cohivela/internal/adapter/cli"
 	"github.com/anhanavn/cohivela/internal/platform/config"
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 )
 
@@ -49,15 +51,16 @@ func (s session) as(handle string, args ...string) result {
 	return run(s.cfg, append([]string{"--workspace", s.workspace, "--as", handle}, args...)...)
 }
 
-// bootstrap creates the session's workspace with alice as its first human and
-// checks all three streams (TEST-E2E-02).
-func (s session) bootstrap() {
+// bootstrap creates the session's workspace with alice as its first human,
+// checks all three streams (TEST-E2E-02) and returns the workspace ID.
+func (s session) bootstrap() string {
 	s.t.Helper()
 	r := run(s.cfg, "workspace", "create", s.workspace, "--name", "Scenario", "--first-human", "alice", "--json")
 	var doc map[string]any
 	if r.code != 0 || r.stderr != "" || json.Unmarshal([]byte(r.stdout), &doc) != nil || doc["schema"] != "cohivela.workspace.v1" || doc["slug"] != s.workspace {
 		s.t.Fatalf("workspace create: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
+	return doc["id"].(string)
 }
 
 // ok runs a command that must succeed and returns its stdout.
@@ -132,7 +135,7 @@ func TestIntegrationScenarioM1(t *testing.T) {
 	s := session{t: t, cfg: cfg, workspace: uuid.NewString()}
 
 	// Bootstrap: the workspace and its first human, then the agents and a service.
-	s.bootstrap()
+	wsID := s.bootstrap()
 	for _, p := range [][2]string{{"agent-a", "agent"}, {"agent-b", "agent"}, {"importer", "service"}} {
 		s.ok("alice", "principal", "add", p[0], "--kind", p[1])
 	}
@@ -142,7 +145,8 @@ func TestIntegrationScenarioM1(t *testing.T) {
 	// 1. Agent A proposes v2-async over v1-sync.
 	proposal := []string{"decision", "propose", "contract:reserve-ip", "--title", "Reservation call style", "--context", "Callers reserve IPs",
 		"--choose", "v2-async:Asynchronous reservation", "--rationale", "Callers do not block",
-		"--alt", "v1-sync:Synchronous reservation:callers time out under load", "--expected-latest-revision", "0", "--owner", "alice",
+		"--alt", "v1-sync:Synchronous reservation:callers time out under load", "--ref", "Load test=https://example.com/load",
+		"--expected-latest-revision", "0", "--owner", "alice",
 		"--idempotency-key", "propose-1"}
 	p1 := s.doc("cohivela.decision.proposed.v1", "agent-a", proposal...)
 	hash1 := field(t, p1, "content_hash").(string)
@@ -249,6 +253,79 @@ func TestIntegrationScenarioM1(t *testing.T) {
 	if strings.Join(statuses, ",") != "accepted,bypassed,proposed" || field(t, view, "accepted_revision_no") != float64(1) {
 		t.Errorf("statuses = %v (accepted %v), want revision 1 still accepted and 3 waiting", statuses, view["accepted_revision_no"])
 	}
+
+	requireIsolation(t, uuid.MustParse(wsID))
+}
+
+// requireIsolation checks row-level security on the data the scenario wrote
+// (architecture/09-server-mode.md §9.5): every tenant table has rows in the
+// workspace; another workspace sees none of them; a transaction without the
+// setting sees none, also on a connection reused after one with the setting;
+// and a row for this workspace cannot be written from another.
+func requireIsolation(t *testing.T, ws uuid.UUID) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool := postgrestest.Pool(t, postgrestest.URL(t))
+	conn, err := pool.Acquire(ctx) // one connection for every step, so the reuse case is real
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	count := func(setting *uuid.UUID, table string) (int, error) {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }() // no-op after the commit
+		if setting != nil {
+			if err := postgres.SetWorkspace(ctx, tx, *setting); err != nil {
+				return 0, err
+			}
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM `+pgx.Identifier{table}.Sanitize()+` WHERE workspace_id = $1`, ws).Scan(&n); err != nil {
+			return 0, err
+		}
+		// Commit, as the services do: a rollback would also undo a setting that leaked to the session.
+		return n, tx.Commit(ctx)
+	}
+	other := uuid.Must(uuid.NewV7())
+	// Every table with a workspace_id column, from the catalog, so a new tenant table is covered too.
+	rows, err := conn.Query(ctx, `SELECT c.relname FROM pg_class c
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'workspace_id' AND NOT a.attisdropped
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' ORDER BY c.relname`)
+	if err != nil {
+		t.Fatalf("list tenant tables: %v", err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(tables) < 18 {
+		t.Fatalf("tenant tables = %v (%v), want at least the 18 of today", tables, err)
+	}
+	for _, table := range tables {
+		if n, err := count(&ws, table); err != nil || n == 0 {
+			t.Errorf("%s in its own workspace = (%d, %v), want rows", table, n, err)
+		}
+		// Right after a transaction scoped to this very workspace, so a setting that
+		// outlived its transaction would show the rows here.
+		if n, err := count(nil, table); err != nil || n != 0 {
+			t.Errorf("%s without a workspace on a reused connection = (%d, %v), want none and no error", table, n, err)
+		}
+		if n, err := count(&other, table); err != nil || n != 0 {
+			t.Errorf("%s from another workspace = (%d, %v), want none", table, n, err)
+		}
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // the insert must fail
+	if err := postgres.SetWorkspace(ctx, tx, other); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO principals (workspace_id, id, kind, handle, display_name, created_at)
+		VALUES ($1, $2, 'human', 'intruder', 'Intruder', now())`, ws, uuid.Must(uuid.NewV7()))
+	postgrestest.RequirePgError(t, err, postgrestest.CodeInsufficientPrivilege, "")
 }
 
 // TestIntegrationCLIErrors checks exit codes and the JSON error document.

@@ -2,12 +2,16 @@ package postgrestest
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
 )
 
 // Violation is one statement that must fail with a PostgreSQL error naming a
@@ -19,7 +23,9 @@ type Violation struct {
 	Name       string // case name; what makes the statement invalid
 	Constraint string // expected PgError.ConstraintName
 	Code       string // expected SQLSTATE, e.g. "23514"
-	Setup      func(ctx context.Context, t testing.TB) (sql string, args []any)
+	// The first argument is the workspace ID the statement runs in, for
+	// row-level security (09 §9.5); RunViolations fails the test otherwise.
+	Setup func(ctx context.Context, t testing.TB) (sql string, args []any)
 	// Prelude runs first in the same transaction, e.g. SET CONSTRAINTS … IMMEDIATE
 	// so a deferred key fails at the statement instead of at the rolled-back commit.
 	Prelude string
@@ -28,7 +34,7 @@ type Violation struct {
 // Allowed is one statement that must succeed: a boundary value a constraint accepts.
 type Allowed struct {
 	Name  string
-	Setup func(ctx context.Context, t testing.TB) (sql string, args []any)
+	Setup func(ctx context.Context, t testing.TB) (sql string, args []any) // first argument: the workspace ID
 }
 
 // SQLSTATEs used by schema and role tests.
@@ -39,9 +45,28 @@ const (
 	CodeInsufficientPrivilege = "42501"
 )
 
-// InRollbackTx runs fn in a transaction that is always rolled back, so schema
-// tests leave no rows behind in the shared test database (TEST-DB-06).
-func InRollbackTx(t testing.TB, pool *pgxpool.Pool, fn func(ctx context.Context, tx pgx.Tx)) {
+// WorkspaceOf returns the workspace ID a schema-test statement passes as its
+// first argument, as a uuid.UUID or its string form.
+func WorkspaceOf(t testing.TB, args []any) uuid.UUID {
+	t.Helper()
+	if len(args) > 0 {
+		switch v := args[0].(type) {
+		case uuid.UUID:
+			return v
+		case string:
+			if id, err := uuid.Parse(v); err == nil {
+				return id
+			}
+		}
+	}
+	t.Fatalf("statement arguments %v: the first must be the workspace ID", args)
+	return uuid.Nil
+}
+
+// InRollbackTx runs fn in a transaction scoped to workspace ws that is always
+// rolled back, so schema tests leave no rows behind in the shared test
+// database (TEST-DB-06).
+func InRollbackTx(t testing.TB, pool *pgxpool.Pool, ws uuid.UUID, fn func(ctx context.Context, tx pgx.Tx)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -50,6 +75,9 @@ func InRollbackTx(t testing.TB, pool *pgxpool.Pool, fn func(ctx context.Context,
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() // the rollback is the point; its error changes nothing
+	if err := postgres.SetWorkspace(ctx, tx, ws); err != nil {
+		t.Fatalf("set workspace: %v", err)
+	}
 	fn(ctx, tx)
 }
 
@@ -61,7 +89,7 @@ func RunViolations(t *testing.T, pool *pgxpool.Pool, cases []Violation) {
 		t.Run(c.Constraint+"/"+c.Name, func(t *testing.T) {
 			t.Parallel()
 			sql, args := c.Setup(context.Background(), t)
-			InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			InRollbackTx(t, pool, WorkspaceOf(t, args), func(ctx context.Context, tx pgx.Tx) {
 				if c.Prelude != "" {
 					if _, err := tx.Exec(ctx, c.Prelude); err != nil {
 						t.Fatalf("prelude: %v", err)
@@ -81,9 +109,14 @@ func RunAllowed(t *testing.T, pool *pgxpool.Pool, cases []Allowed) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			sql, args := c.Setup(context.Background(), t)
-			InRollbackTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			InRollbackTx(t, pool, WorkspaceOf(t, args), func(ctx context.Context, tx pgx.Tx) {
+				tag, err := tx.Exec(ctx, sql, args...)
+				if err != nil {
 					t.Fatalf("exec = %v, want success", err)
+				}
+				// Row-level security can make an INSERT … SELECT find nothing; that is not success.
+				if tag.RowsAffected() == 0 {
+					t.Fatalf("exec affected no row, want at least one")
 				}
 			})
 		})
@@ -162,4 +195,63 @@ func RequireAppGrants(t *testing.T, pool *pgxpool.Pool, want map[string][]string
 			t.Errorf("cohivela_app privileges on %s = %v, want %v", table, got, w)
 		}
 	}
+}
+
+// Scoped runs single statements of a test inside workspace ws, each in its
+// own transaction with the row-level security setting (09 §9.5). Tests use it
+// for assertion SELECTs and the few writes the services do not offer.
+type Scoped struct {
+	pool *pgxpool.Pool
+	ws   uuid.UUID
+}
+
+// In returns a Scoped for workspace ws, a uuid.UUID or its string form; it
+// panics on anything else, which is a bug in the test.
+func In(pool *pgxpool.Pool, ws any) Scoped {
+	switch v := ws.(type) {
+	case uuid.UUID:
+		return Scoped{pool: pool, ws: v}
+	case string:
+		return Scoped{pool: pool, ws: uuid.MustParse(v)}
+	}
+	panic(fmt.Sprintf("postgrestest.In: workspace %v is not a UUID", ws))
+}
+
+// QueryRow returns a row whose Scan runs the query in a read-only transaction.
+func (s Scoped) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return scopedRow{s: s, ctx: ctx, sql: sql, args: args}
+}
+
+type scopedRow struct {
+	s    Scoped
+	ctx  context.Context
+	sql  string
+	args []any
+}
+
+func (r scopedRow) Scan(dest ...any) error {
+	return postgres.InReadTx(r.ctx, r.s.pool, r.s.ws, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.ctx, r.sql, r.args...).Scan(dest...)
+	})
+}
+
+// Exec runs one statement in the workspace and commits it.
+func (s Scoped) Exec(ctx context.Context, sql string, args ...any) error {
+	return postgres.InTx(ctx, s.pool, s.ws, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, sql, args...)
+		return err
+	})
+}
+
+// Begin starts a transaction the test holds itself, already scoped to the workspace.
+func (s Scoped) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := postgres.SetWorkspace(ctx, tx, s.ws); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
 }
