@@ -47,16 +47,29 @@ func TestIntegrationEveryTenantTableHasRowLevelSecurity(t *testing.T) {
 		if !tb.rls {
 			t.Errorf("%s: row-level security not enabled", tb.name)
 		}
-		var name, cmd, using, check string
-		var roles []string
-		err := pool.QueryRow(ctx, `SELECT policyname, cmd, roles::text[], coalesce(qual, ''), coalesce(with_check, '')
-			FROM pg_policies WHERE schemaname = 'public' AND tablename = $1`, tb.name).Scan(&name, &cmd, &roles, &using, &check)
+		// Every policy row, not the first: permissive policies are OR-ed, so a second one would widen access.
+		prows, err := pool.Query(ctx, `SELECT policyname, permissive, cmd, roles::text[], coalesce(qual, ''), coalesce(with_check, '')
+			FROM pg_policies WHERE schemaname = 'public' AND tablename = $1 ORDER BY policyname`, tb.name)
 		if err != nil {
-			t.Errorf("%s: want exactly one policy: %v", tb.name, err)
+			t.Fatalf("%s: list policies: %v", tb.name, err)
+		}
+		type policy struct {
+			name, permissive, cmd, using, check string
+			roles                               []string
+		}
+		policies, err := pgx.CollectRows(prows, func(r pgx.CollectableRow) (policy, error) {
+			var p policy
+			err := r.Scan(&p.name, &p.permissive, &p.cmd, &p.roles, &p.using, &p.check)
+			return p, err
+		})
+		if err != nil || len(policies) != 1 {
+			t.Errorf("%s: policies = %+v (%v), want exactly one", tb.name, policies, err)
 			continue
 		}
-		if name != tb.name+"_workspace" || cmd != "ALL" || !slices.Equal(roles, []string{"cohivela_app"}) || using != workspaceExpr || check != workspaceExpr {
-			t.Errorf("%s: policy %s %s %v using %s check %s, want %s_workspace ALL for cohivela_app on the workspace", tb.name, name, cmd, roles, using, check, tb.name)
+		p := policies[0]
+		if p.name != tb.name+"_workspace" || p.permissive != "PERMISSIVE" || p.cmd != "ALL" || !slices.Equal(p.roles, []string{"cohivela_app"}) ||
+			p.using != workspaceExpr || p.check != workspaceExpr {
+			t.Errorf("%s: policy %+v, want %s_workspace, permissive, ALL, for cohivela_app, on the workspace", tb.name, p, tb.name)
 		}
 	}
 

@@ -291,10 +291,18 @@ func requireIsolation(t *testing.T, ws uuid.UUID) {
 		return n, tx.Commit(ctx)
 	}
 	other := uuid.Must(uuid.NewV7())
-	for _, table := range []string{"principals", "tasks", "task_transitions", "task_subjects", "idempotency_keys",
-		"decision_records", "decision_revisions", "decision_alternatives", "revision_references", "human_decisions", "reproposal_matches",
-		"dependencies", "dependency_versions", "decision_dependencies", "validation_observations", "validation_checks",
-		"revalidation_items", "revalidation_item_transitions"} {
+	// Every table with a workspace_id column, from the catalog, so a new tenant table is covered too.
+	rows, err := conn.Query(ctx, `SELECT c.relname FROM pg_class c
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'workspace_id' AND NOT a.attisdropped
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' ORDER BY c.relname`)
+	if err != nil {
+		t.Fatalf("list tenant tables: %v", err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(tables) < 18 {
+		t.Fatalf("tenant tables = %v (%v), want at least the 18 of today", tables, err)
+	}
+	for _, table := range tables {
 		if n, err := count(&ws, table); err != nil || n == 0 {
 			t.Errorf("%s in its own workspace = (%d, %v), want rows", table, n, err)
 		}

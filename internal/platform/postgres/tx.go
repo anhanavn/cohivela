@@ -147,6 +147,10 @@ func Classify(op string, err error) error {
 			return errs.E(errs.Conflict, op, detail, err)
 		case "23503", "23514":
 			return errs.E(errs.Invalid, op, detail, err)
+		case "42501":
+			// A grant or a row-level security policy refused the statement: a write into
+			// another workspace, or a forbidden statement. A bug if a service reaches it.
+			return errs.E(errs.Forbidden, op, detail, err)
 		default:
 			return err
 		}

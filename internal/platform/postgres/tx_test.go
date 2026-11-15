@@ -26,6 +26,9 @@ func TestIntegrationTxHelpersRetrySerializationFailuresAndDeadlocks(t *testing.T
 		"InReadTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
 			return postgres.InReadTx(ctx, pool, someWorkspace, fn)
 		},
+		"InUnscopedReadTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return postgres.InUnscopedReadTx(ctx, pool, fn)
+		},
 		"InSnapshotTx": func(ctx context.Context, fn func(pgx.Tx) error) error {
 			return postgres.InSnapshotTx(ctx, pool, someWorkspace, fn)
 		},
@@ -194,7 +197,8 @@ func TestClassifyMapsOnlyUnmappedErrors(t *testing.T) {
 		{"foreign key violation is invalid", &pgconn.PgError{Code: "23503"}, errs.Invalid, false},
 		{"check violation is invalid", &pgconn.PgError{Code: "23514"}, errs.Invalid, false},
 		{"serialization failure is left for retry", &pgconn.PgError{Code: "40001"}, "", true},
-		{"other PostgreSQL errors are a bug", &pgconn.PgError{Code: "42501"}, "", true},
+		{"insufficient privilege, also a row-level security refusal, is forbidden", &pgconn.PgError{Code: "42501"}, errs.Forbidden, false},
+		{"other PostgreSQL errors are a bug", &pgconn.PgError{Code: "42P01"}, "", true},
 		{"anything else is unavailable", context.DeadlineExceeded, errs.Unavailable, false},
 	}
 	for _, tt := range tests {

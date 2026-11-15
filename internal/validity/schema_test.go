@@ -8,11 +8,11 @@ package validity_test
 
 import (
 	"context"
-	"github.com/google/uuid"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	pt "github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"

@@ -35,7 +35,7 @@ Cohivela is deliberately **not**:
 When two attributes conflict, the higher one wins.
 
 1. **Correctness of authority and history.** A wrong "accepted" or a lost rejection reason is worse than downtime.
-2. **Tenant isolation and confidentiality.** Cross-workspace links are impossible by schema; reads are filtered in code and, in server mode (1.0), by row-level security.
+2. **Tenant isolation and confidentiality.** Cross-workspace links are impossible by schema; reads are filtered in code and by row-level security, in every mode.
 3. **Explainability.** Every derived state can be traced to the rows it was derived from.
 4. **Operability for small teams.** One binary, one database, predictable migrations, no background magic in the headless core.
 5. **Evolvability.** Module boundaries allow later extraction, but nothing is extracted before a measured need.

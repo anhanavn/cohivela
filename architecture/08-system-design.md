@@ -290,7 +290,9 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.
 func InReadTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.Tx) error) error     // REPEATABLE READ, READ ONLY
 func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.Tx) error) error // REPEATABLE READ, read-write (scan)
 func InUnscopedReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error          // no workspace: resolving a slug only
-// All three run fn at most 3 times in total (first try + 2 retries), with jittered backoff, when the returned
+func SetWorkspace(ctx context.Context, tx DBTX, ws uuid.UUID) error                                       // what the scoped helpers run first; for test-held transactions
+const WorkspaceSetting = "cohivela.workspace_id"
+// All four run fn at most 3 times in total (first try + 2 retries), with jittered backoff, when the returned
 // error chain contains a *pgconn.PgError with SQLSTATE 40001 or 40P01 (found with errors.As,
 // also after a store has wrapped it in an errs.Error). After the last attempt they return
 // errs.Unavailable. fn must therefore be safe to re-run: no network calls, no outside writes.
@@ -728,7 +730,8 @@ sequenceDiagram
   CLI->>App: build services (config, pool, clock, ids)
   App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (a logger built by run joins with the server, planned)
   CLI->>Ten: ResolveActor(ctx, workspace, --as)
-  Ten->>DB: SELECT principal (workspace, handle, not disabled)
+  Ten->>DB: InUnscopedReadTx: SELECT workspace id by slug
+  Ten->>DB: InReadTx(workspace): SELECT principal (handle, not disabled)
   CLI->>Dec: Decide(ctx, actor, input)
   Dec->>Dec: validate shape, then RequireKind(actor, human)
   Dec->>PG: InTx(actor.WorkspaceID, fn): set_config first

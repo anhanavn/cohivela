@@ -149,7 +149,7 @@ Early and subject to change.
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1 Walking skeleton** | Headless core and CLI: workspaces, tasks, decision records with alternatives, exact-revision human decisions, validations, revalidation, briefs, re-proposal flags | Done (local mode) |
-| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for human-only actions, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | Designed |
+| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for human-only actions, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security done |
 | **Later: agent access** | Search and listing tools, import of existing ADR and spec Markdown | Planned |
 | **Later: durable execution** | Worker, durable jobs, schedules, governed automations | Planned |
 

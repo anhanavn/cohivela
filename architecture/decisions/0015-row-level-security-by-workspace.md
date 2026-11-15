@@ -17,7 +17,7 @@ Tenant isolation rests on composite keys ([ADR-0007](0007-tenant-isolation-compo
 
 ## Consequences
 
-- A query that forgets its workspace filter returns nothing instead of another workspace's rows; tests catch it as a missing result.
+- A query that forgets its workspace filter can no longer return another workspace's rows. Cross-workspace tests then pass on row-level security alone, so the filters themselves are checked by review (SQL-QRY-02); they remain the only layer for owner-role maintenance.
 - Every transaction costs one more statement. Every service call site of the helpers changes once.
 - Policies are schema objects, so they are created by migrations and tested under the application role. A policy is a declarative constraint built from expressions, not a trigger, rule or stored function, so SQL-SCHEMA-13 allows it; the conventions say so once this ADR is accepted.
 

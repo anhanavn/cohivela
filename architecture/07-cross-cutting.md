@@ -35,7 +35,7 @@ Public documentation repeats this table. The project never claims more than the 
 | Idempotent creates | Claim row first, effect second, one transaction (§7.4) |
 
 - The default isolation level is `READ COMMITTED`; the conditional updates above are correct under it. Briefs and other multi-module reads use `REPEATABLE READ, READ ONLY`.
-- `InTx`, `InReadTx` and `InSnapshotTx` retry a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 attempts in total (the first try and up to 2 retries) with jittered backoff, then return `unavailable`. They detect these codes with `errors.As` on `*pgconn.PgError`, so stores must keep the cause when they wrap an error. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
+- `InTx`, `InReadTx`, `InSnapshotTx` and `InUnscopedReadTx` retry a whole transaction function on `40001` (serialization failure) and `40P01` (deadlock), at most 3 attempts in total (the first try and up to 2 retries) with jittered backoff, then return `unavailable`. They detect these codes with `errors.As` on `*pgconn.PgError`, so stores must keep the cause when they wrap an error. Functions passed to `InTx` must therefore be safe to re-run: no network calls, no writes outside the transaction.
 - Every concurrency rule has a test with two real connections committing, not mocks.
 
 ## 7.4 Idempotency
@@ -133,7 +133,7 @@ Recorded here so they are designed, not discovered.
 | Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching. Hashes, fingerprints, request hashes and option-key normalization have **golden test vectors** (fixed input → fixed bytes), so an encoder or library change cannot alter them silently | `*_test.go` next to the rules; no database; table-driven |
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` |
-| Database roles | App role cannot run DDL or mutate immutable rows; in server mode, row-level security hides other workspaces and `serve` refuses a role that bypasses it | Integration tests under each role |
+| Database roles | App role cannot run DDL or mutate immutable rows; row-level security hides other workspaces in every mode (`serve` will also refuse a role that bypasses it) | Integration tests under each role |
 | End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes | `test/e2e` (`make test-e2e`) |
 
 Rules:
