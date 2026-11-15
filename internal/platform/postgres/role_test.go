@@ -1,0 +1,57 @@
+package postgres_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/postgres"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
+)
+
+func TestBrokenRuleNamesTheFirstDisqualifyingFact(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		facts [4]bool
+		want  string
+	}{
+		{[4]bool{}, ""},
+		{[4]bool{true, true, true, true}, "role_is_superuser"},
+		{[4]bool{false, true, true, true}, "role_bypasses_rls"},
+		{[4]bool{false, false, true, true}, "role_is_owner_member"},
+		{[4]bool{false, false, false, true}, "role_owns_tables"},
+	}
+	for _, tt := range tests {
+		if got := postgres.BrokenRule(tt.facts); got != tt.want {
+			t.Errorf("BrokenRule(%v) = %q, want %q", tt.facts, got, tt.want)
+		}
+	}
+}
+
+// TestIntegrationCheckAppRole accepts the application role and refuses the
+// owner role, and proves the catalog query sees the owner's tables and
+// membership. Superuser and BYPASSRLS roles cannot be created from a test
+// (SQL-GRANT-06); their branch is covered by the pure test above.
+func TestIntegrationCheckAppRole(t *testing.T) {
+	t.Parallel()
+	ctx := postgrestest.Context(t)
+	app := postgrestest.Pool(t, postgrestest.URL(t))
+	owner := postgrestest.Pool(t, postgrestest.OwnerURL(t))
+
+	if err := postgres.CheckAppRole(ctx, app); err != nil {
+		t.Errorf("CheckAppRole(application role) = %v, want nil", err)
+	}
+	if f, err := postgres.RoleFacts(ctx, app); err != nil || f != [4]bool{} {
+		t.Errorf("RoleFacts(application role) = (%v, %v), want all false", f, err)
+	}
+
+	f, err := postgres.RoleFacts(ctx, owner)
+	if want := [4]bool{false, false, true, true}; err != nil || f != want {
+		t.Errorf("RoleFacts(owner role) = (%v, %v), want %v", f, err, want)
+	}
+	err = postgres.CheckAppRole(ctx, owner)
+	e, ok := errors.AsType[*errs.Error](err)
+	if !ok || e.Kind != errs.Invalid || e.Detail["rule"] != "role_is_owner_member" {
+		t.Errorf("CheckAppRole(owner role) = %v, want invalid rule=role_is_owner_member", err)
+	}
+}
