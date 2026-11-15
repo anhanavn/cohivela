@@ -284,9 +284,12 @@ type DBTX interface {
     Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
     QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
-func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error         // READ COMMITTED
-func InReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error     // REPEATABLE READ, READ ONLY
-func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error // REPEATABLE READ, read-write (scan)
+// Each sets cohivela.workspace_id transaction-locally as its first statement
+// (row-level security, §9.5) and refuses uuid.Nil.
+func InTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.Tx) error) error         // READ COMMITTED
+func InReadTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.Tx) error) error     // REPEATABLE READ, READ ONLY
+func InSnapshotTx(ctx context.Context, pool *pgxpool.Pool, ws uuid.UUID, fn func(tx pgx.Tx) error) error // REPEATABLE READ, read-write (scan)
+func InUnscopedReadTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error          // no workspace: resolving a slug only
 // All three run fn at most 3 times in total (first try + 2 retries), with jittered backoff, when the returned
 // error chain contains a *pgconn.PgError with SQLSTATE 40001 or 40P01 (found with errors.As,
 // also after a store has wrapped it in an errs.Error). After the last attempt they return
@@ -728,7 +731,7 @@ sequenceDiagram
   Ten->>DB: SELECT principal (workspace, handle, not disabled)
   CLI->>Dec: Decide(ctx, actor, input)
   Dec->>Dec: validate shape, then RequireKind(actor, human)
-  Dec->>PG: InTx(fn)
+  Dec->>PG: InTx(actor.WorkspaceID, fn): set_config first
   PG->>DB: BEGIN … idempotency claim … UPDATE … INSERT … COMMIT
   PG-->>Dec: nil or *errs.Error
   Dec-->>CLI: DecideResult or error

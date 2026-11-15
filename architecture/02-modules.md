@@ -105,7 +105,7 @@ When an operation must be atomic across modules, the calling service opens the t
 ```go
 // decision module, inside Decide: one transaction for the human decision,
 // the record update and the idempotency row.
-err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     id, replayed, err := idempotency.DoID(ctx, tx, scope, reqHash, now, func() (uuid.UUID, error) {
         // ... decision's own SQL on its own tables; returns the new decision's ID ...
     })
@@ -115,7 +115,7 @@ err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 
 ```go
 // brief module: one read-only snapshot across three modules.
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     t, err := task.GetTx(ctx, tx, ws, taskID)
     // ...
     subjects, err := task.SubjectsOf(ctx, tx, ws, taskID)

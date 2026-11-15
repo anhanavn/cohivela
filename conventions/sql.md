@@ -2,7 +2,7 @@
 
 These rules cover the PostgreSQL schema, the SQL in each module's `store.go` and `read.go`, transactions, locking, error mapping, grants, migrations and indexes. They turn the [data model](../architecture/04-data-model.md), the [concurrency and idempotency design](../architecture/07-cross-cutting.md#73-concurrency) and the [transaction map](../architecture/08-system-design.md#89-lld-4--transaction-map) into checks a reviewer can apply to a diff. Where this page and the architecture disagree, the architecture wins and this page is fixed. Rule IDs, severities and the change process are defined in the [conventions README](README.md).
 
-**Status.** No linter or CI job checks these rules yet; review does, helped by tests: `internal/platform/migrations` tests file names and searches migrations for several forbidden patterns (enum types, function defaults, referential actions, table-level or destructive grants, role statements), and each module's `schema_test.go` fails when a constraint on one of the tables it lists has no violating case (or a stated exemption), or when the application role's grants on those tables differ from §4.8. A new table is added to its module's lists by hand; review checks that. Existing today: `platform/errs`, `platform/idempotency` with the `idempotency_keys` table, the transaction helpers `postgres.InTx`, `InReadTx` and `InSnapshotTx`, the `postgres.DBTX` interface, the fallback mapping `postgres.Classify`, the `cohivela migrate` command, `internal/platform/migrations` with embedded goose migrations, the owner and test-owner URLs (`COHIVELA_MIGRATE_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL`), the `cohivela_owner` and `cohivela_app` roles and the role-separated development URLs. Designed but not yet in the codebase: row-level security (server mode). Rules that depend on them apply from the change that introduces them.
+**Status.** No linter or CI job checks these rules yet; review does, helped by tests: `internal/platform/migrations` tests file names and searches migrations for several forbidden patterns (enum types, function defaults, referential actions, table-level or destructive grants, role statements), and each module's `schema_test.go` fails when a constraint on one of the tables it lists has no violating case (or a stated exemption), or when the application role's grants on those tables differ from §4.8. A new table is added to its module's lists by hand; review checks that. Existing today: `platform/errs`, `platform/idempotency` with the `idempotency_keys` table, the transaction helpers `postgres.InTx`, `InReadTx` and `InSnapshotTx`, the `postgres.DBTX` interface, the fallback mapping `postgres.Classify`, the `cohivela migrate` command, `internal/platform/migrations` with embedded goose migrations, the owner and test-owner URLs (`COHIVELA_MIGRATE_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL`), the `cohivela_owner` and `cohivela_app` roles and the role-separated development URLs. Rules that depend on them apply from the change that introduces them.
 
 ## SCHEMA — Tables, columns and constraints
 
@@ -20,7 +20,8 @@ These rules cover the PostgreSQL schema, the SQL in each module's `store.go` and
 | SQL-SCHEMA-10 | No non-constant column defaults: identifiers are UUIDv7 and timestamps come from Go; no `DEFAULT now()`, `CURRENT_TIMESTAMP`, `gen_random_uuid()`, `uuidv7()` or any other function call. Constant defaults (`DEFAULT 'human'`, `DEFAULT 0`) are allowed. | major | IDs and times come from the injected generator and clock ([ADR-0008](../architecture/decisions/0008-uuidv7-generated-in-go.md), §7.6), so tests are deterministic. |
 | SQL-SCHEMA-11 | `tasks.revision` is `bigint`; `latest_revision_no`, `accepted_revision_no`, `revision_no`, `seq` and `latest_seq` are `integer`, as the data model specifies. A column that stores one of these values in another table uses the same type. | minor | Matches §4.1, §4.4–§4.6 and the Go types (`int64` / `int`). |
 | SQL-SCHEMA-12 | Constraints are enforced: never declare one `NOT ENFORCED`, and a constraint added `NOT VALID` is validated by a later migration. | major | An unenforced constraint looks like a guarantee and is not one. |
-| SQL-SCHEMA-13 | No triggers, rules or stored functions. Behavior lives in Go services and in declarative constraints and grants; a need for one requires a decision record. | major | Every query and rule stays visible in review next to the invariant it implements ([ADR-0012](../architecture/decisions/0012-sql-without-orm.md)). |
+| SQL-SCHEMA-13 | No triggers, rules or stored functions. Row-level security policies are allowed: they are declarative expressions, like a `CHECK` ([ADR-0015](../architecture/decisions/0015-row-level-security-by-workspace.md)). Behavior lives in Go services and in declarative constraints and grants; a need for one requires a decision record. | major | Every query and rule stays visible in review next to the invariant it implements ([ADR-0012](../architecture/decisions/0012-sql-without-orm.md)). |
+| SQL-SCHEMA-15 | Every tenant table enables row-level security in the migration that creates it, with one policy `<table>_workspace` for `cohivela_app`: `USING` and `WITH CHECK (workspace_id = NULLIF(current_setting('cohivela.workspace_id', true), '')::uuid)`. Transactions use the `postgres` helpers, which set the workspace first. | blocker | A forgotten filter returns nothing instead of another workspace's rows ([ADR-0015](../architecture/decisions/0015-row-level-security-by-workspace.md)); `TestIntegrationEveryTenantTableHasRowLevelSecurity` checks the catalog. |
 | SQL-SCHEMA-14 | No column stores a state the [independent-states table](../architecture/03-domain-model.md#38-independent-states) marks derived (revision status, validity). The only cached pointer is `decision_records.accepted_revision_no`, with its structural binding to an `accept` decision ([§4.4](../architecture/04-data-model.md#44-decision-module)). | major | A stored copy of a derived state can disagree with its source; the binding makes the one cache impossible without its decision ([§3.2](../architecture/03-domain-model.md#32-decision-records-and-revisions), [§3.4](../architecture/03-domain-model.md#34-validity-and-revalidation)). |
 
 Name patterns (SQL-SCHEMA-03). The unique and foreign key forms follow the examples in [§4.9](../architecture/04-data-model.md#49-mapping-database-errors).
@@ -80,7 +81,7 @@ How to check: for each new table, find `workspace_id` first, the PK/unique pair 
 | ID | Rule | Severity | Why |
 |---|---|---|---|
 | SQL-QRY-01 | Values are passed only as parameters (`$1`, `$2`, …). SQL text is a constant; never built with `fmt.Sprintf`, `+` or `strings.Builder` from any value. | blocker | SQL injection; untrusted text is data ([§7.1](../architecture/07-cross-cutting.md#71-trust-model)). |
-| SQL-QRY-02 | Every statement that reads or updates a tenant table (`SELECT`, `UPDATE`, `INSERT … SELECT`, subqueries, each joined table) filters by `workspace_id = $n` from the actor, joins between tenant tables join on `workspace_id` too, and every `INSERT` sets `workspace_id` from the actor. The only exceptions are actor resolution (`tenancy.ResolveActor`), which finds the workspace by slug and then filters `principals` by that workspace's ID, and `workspace create`, which uses the workspace ID it just generated. | blocker | Until row-level security exists, read isolation depends on these filters ([§7.2](../architecture/07-cross-cutting.md#72-tenant-isolation)). |
+| SQL-QRY-02 | Every statement that reads or updates a tenant table (`SELECT`, `UPDATE`, `INSERT … SELECT`, subqueries, each joined table) filters by `workspace_id = $n` from the actor, joins between tenant tables join on `workspace_id` too, and every `INSERT` sets `workspace_id` from the actor. The only exceptions are the slug lookup of actor resolution (`tenancy.ResolveActor`, in `postgres.InUnscopedReadTx`, reading `workspaces` only), after which `principals` is filtered by that workspace's ID, and `workspace create`, which uses the workspace ID it just generated. | blocker | The first layer of isolation; row-level security is the second ([§7.2](../architecture/07-cross-cutting.md#72-tenant-isolation)), and a missing filter shows up as missing rows, not as another workspace's rows. |
 | SQL-QRY-03 | Store and read functions take the workspace ID as their first argument after the transaction, with the same two exceptions as SQL-QRY-02 (the lookup by slug during actor resolution, and `workspace create` passing the ID it generated). | major | Makes the filter hard to forget (§7.2). |
 | SQL-QRY-04 | A module's SQL touches only the tables it owns ([§2.2](../architecture/02-modules.md#22-domain-modules)), including read-only queries, joins and subqueries. Data of another module comes from its exported read functions. | major | Module boundaries; for example, `decision` must never read `validity` tables (invariant 3). |
 | SQL-QRY-05 | Application SQL on module tables lives only in the owning module's `store.go` and `read.go` (`idempotency_keys`: `platform/idempotency`). Exempt: migration files, session or server queries in `platform/postgres` that read no table (for example `SHOW server_version`, `SELECT current_user`), and `_test.go` files within what [testing](testing.md) TEST-DB-08 and TEST-CONC-04 allow. | minor | Every query is found in one place per module ([§2.5](../architecture/02-modules.md#25-inside-a-module)). |
@@ -111,7 +112,7 @@ Example (SQL-TX-04). A read uses `InReadTx` (SQL-TX-02), which retries like the 
 ```go
 // Bad: after a retry, items still holds rows appended by the failed attempt.
 var items []Item
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     for _, id := range ids {
         it, err := s.store.item(ctx, tx, ws, id)
         if err != nil {
@@ -126,7 +127,7 @@ err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
 ```go
 // Good: reset the captured variable at the start of each attempt.
 var items []Item
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     items = items[:0]
     // … same loop …
     return nil
@@ -136,7 +137,7 @@ err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
 ```go
 // Good: build a local result and assign it once at the end.
 var items []Item
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     got := make([]Item, 0, len(ids))
     // … same loop, appending to got …
     items = got

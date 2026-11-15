@@ -1,6 +1,6 @@
 # 9. Server mode (1.0)
 
-> **Status: designed for 1.0, not built.** Nothing on this page exists in the code yet. [ADR-0014](decisions/0014-server-mode-identity.md) to [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md) are proposed.
+> **Status: designed for 1.0, being built.** Row-level security (§9.5) is built; nothing else on this page exists in the code yet. [ADR-0014](decisions/0014-server-mode-identity.md) to [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md) are proposed.
 
 Server mode is how a team runs Cohivela for real: one `cohivela serve` process holds the database credentials, people log in with their organization's OIDC provider, and agents hold only a token a person issued. It is the first mode that **enforces** "only humans decide" ([trust model](07-cross-cutting.md#71-trust-model)) under the condition stated in §9.1. Local mode stays for development, demos and single-user use, and keeps its warning.
 

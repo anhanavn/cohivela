@@ -204,7 +204,7 @@ When a conditional update matches zero rows, the store re-reads the row inside t
 
 Tests prove the negative cases: the application role cannot run DDL, cannot update or delete an immutable row, and cannot change `principals.kind`.
 
-Row-level security policies keyed on `workspace_id` are added with server mode ([§9.5](09-server-mode.md#95-row-level-security)) and tested under the application role. The application role then also gets `SELECT` on `goose_db_version`, so `serve` can check the schema is current.
+Row-level security policies keyed on `workspace_id` are enabled on every tenant table (migrations 00007 to 00011, [§9.5](09-server-mode.md#95-row-level-security)) and tested under the application role. With server mode the application role will also get `SELECT` on `goose_db_version`, so `serve` can check the schema is current.
 
 ### Creating the roles
 

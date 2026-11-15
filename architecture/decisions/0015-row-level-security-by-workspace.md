@@ -1,8 +1,8 @@
 # ADR-0015: Row-level security keyed on the transaction's workspace
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-14
-- **Deciders:** maintainers
+- **Deciders:** maintainers (accepted with the server-mode design, 2026-11-14)
 
 ## Context
 

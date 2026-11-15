@@ -126,13 +126,13 @@ How to check: review the signatures of new I/O functions. Search the diff for `c
 
 ```go
 // Bad: a retried fn appends the same rows twice.
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     items = append(items, found...)
     return nil
 })
 
 // Good: build the result inside fn and assign it, so each attempt starts clean.
-err := postgres.InReadTx(ctx, s.pool, func(tx pgx.Tx) error {
+err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
     got, err := listOpenItems(ctx, tx, ws)
     if err != nil {
         return err
