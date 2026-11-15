@@ -77,7 +77,11 @@ All configuration comes from environment variables, validated once at start-up b
 | `COHIVELA_MIGRATE_DATABASE_URL` | `migrate` | Owner role |
 | `COHIVELA_WORKSPACE` | CLI | Default workspace |
 | `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only) |
-| `COHIVELA_LOG_LEVEL` | All *(planned; not read yet)* | `debug`, `info` (default), `warn`, `error` |
+| `COHIVELA_HTTP_ADDR` | `serve` | Listen address, default `127.0.0.1:8080` ([§9.2](09-server-mode.md#92-deployment)) |
+| `COHIVELA_HTTP_ALLOW_PLAINTEXT` | `serve` | `1` allows plain HTTP off loopback, with a warning at every start; `0` or unset does not |
+| `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE` | `serve` | PEM certificate and key, both or neither; required off loopback without the opt-in |
+| `COHIVELA_TRUSTED_PROXIES` | `serve` | Comma-separated IPs or CIDR prefixes whose `X-Forwarded-For` is believed ([§9.7](09-server-mode.md#97-operations)) |
+| `COHIVELA_LOG_LEVEL` | `serve` (the other commands do not log) | `debug`, `info` (default), `warn`, `error` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL` | Tests | A dedicated test database |
 | `COHIVELA_REQUIRE_DB` | Tests | `1` turns a skipped database test into a failure |
 
@@ -85,12 +89,12 @@ Connection URLs contain credentials. They are never printed, logged or included 
 
 ## 7.8 Logging and observability
 
-*Planned with server mode; nothing logs yet, and `app.New` takes no logger today.*
+*`cohivela serve` logs as described here and in [§9.7](09-server-mode.md#97-operations); the other commands do not log, and the services take no logger.*
 
 - `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in M2, the MCP protocol.
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
-- Every log line of one operation shares an `op_id`: a UUIDv7 that the adapter takes from the injected `ids.Generator` per command, MCP tool call or HTTP request and attaches to the logger it passes down.
-- The logger is built once by the entry point on stderr and injected through `app.New`; nothing logs through a global default logger.
+- Every log line of one HTTP request shares its `request_id`: a UUIDv7 from the injected `ids.Generator`, also returned as `X-Request-Id`. The same attribute will mark an MCP tool call.
+- The logger is built once by the `serve` command on the stderr writer it is given and passed to the HTTP adapter; nothing logs through a global default logger.
 - Metrics and tracing (OpenTelemetry) may follow the server; 1.0 has structured logs and health endpoints ([§9.7](09-server-mode.md#97-operations)). The CLI does not need them.
 - No telemetry is sent anywhere, ever, unless an operator explicitly enables it; content is never included.
 

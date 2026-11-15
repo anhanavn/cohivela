@@ -26,6 +26,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | Command | Service call | Notes |
 |---|---|---|
 | `doctor` | — | Configuration and database reachability *(exists)* |
+| `serve` | `app.NewServer`, `adapter/httpapi` | Runs the HTTP API until `SIGTERM` *(being built: health checks, `GET /me`, agent tokens; [§9](09-server-mode.md))*. Refuses a role that bypasses row-level security and a schema that is not current |
 | `migrate up \| status` | migrations | Owner role *(exists)*. `up` applies pending migrations and prints one `applied <file>` line each, or `schema is up to date`; `status` prints `applied <file> <time>` or `pending <file>` per migration. A failing migration is rolled back and reported as `unavailable` with the migration version and SQLSTATE; earlier migrations stay applied |
 | `workspace create <slug> --name --first-human <handle> [--first-human-name]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
 | `principal add <handle> --kind human\|agent\|service [--name]` | `tenancy.AddPrincipal` | |
@@ -87,7 +88,7 @@ Exit codes are stable. A value never changes meaning once released.
 
 There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions, and the server refuses those operations for an agent anyway. Tool descriptions are hints for the model, not controls. Search and listing tools arrive with search (M2). Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when the work package starts.
 
-## 6.3 HTTP API *(designed for 1.0, not built)*
+## 6.3 HTTP API *(designed for 1.0, being built: `/healthz`, `/readyz` and `GET /me` with agent tokens exist)*
 
 The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies with the CLI's fields, expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
 

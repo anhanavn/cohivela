@@ -91,7 +91,7 @@ flowchart LR
 | `cohivela migrate` | One command | PostgreSQL | `cohivela_owner` | M1 |
 | `cohivela mcp` | Life of the agent session | Agent (stdio), `cohivela serve` (HTTPS) | none | 1.0 (designed) |
 | `cohivela worker` | Long-running | PostgreSQL | `cohivela_app` | M3 |
-| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (designed) |
+| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (being built) |
 | PostgreSQL | Persistent | — | — | M1 |
 
 **There is no process-to-process communication.** Processes coordinate only through PostgreSQL rows, transactions and locks. That keeps every container stateless and restartable.
@@ -158,7 +158,8 @@ flowchart TB
 
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
-| `adapter/cli` | — | `app` services, `adapter/wire` | `cmd/cohivela` |
+| `adapter/cli` | — | `app` services, `adapter/wire`, `adapter/httpapi` (`serve`) | `cmd/cohivela` |
+| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
 | `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | `idempotency`, `postgres`, `hashing` | adapters (resolve actor), app |

@@ -75,7 +75,7 @@ Cohivela ships as **one binary**, `cohivela`, with subcommands. Each subcommand 
 | `cohivela <noun> <verb>` | Short-lived: one domain operation per invocation (see [interfaces](06-interfaces.md#61-cli)) | M1 |
 | `cohivela mcp` | Long-lived over stdio, bound to one agent token; a client of `cohivela serve` | 1.0 (designed) |
 | `cohivela worker` | Long-lived: leased jobs, schedules, outbox | M3 |
-| `cohivela serve` | Long-lived: HTTP API ([§9](09-server-mode.md)) | 1.0 (designed) |
+| `cohivela serve` | Long-lived: HTTP API ([§9](09-server-mode.md)) | 1.0 (being built) |
 
 **Why one binary:** a self-hosting team installs one artifact, versions cannot drift between processes, and the CLI used in development is the same code the server runs. Separate binaries can be produced later from the same packages if packaging requires it ([ADR-0002](decisions/0002-modular-monolith-single-binary.md)).
 
