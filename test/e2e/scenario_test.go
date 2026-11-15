@@ -254,6 +254,24 @@ func TestIntegrationScenarioM1(t *testing.T) {
 		t.Errorf("statuses = %v (accepted %v), want revision 1 still accepted and 3 waiting", statuses, view["accepted_revision_no"])
 	}
 
+	// Credentials for server mode, managed in local mode: only a human issues,
+	// links, revokes and disables.
+	s.fails(cli.ExitForbidden, "agent-a", "token", "issue", "agent-a", "--label", "self-issued")
+	issued := s.doc("cohivela.token.v1", "alice", "token", "issue", "agent-b", "--label", "CI agent", "--expires-in", "30d")
+	if issued["secret_shown"] != true || !strings.HasPrefix(issued["secret"].(string), "chv_") || issued["holder_kind"] != "agent" {
+		t.Errorf("issued token = %v, want an agent token with its secret shown once", issued)
+	}
+	if tokens := s.doc("cohivela.tokens.v1", "alice", "token", "list")["tokens"].([]any); len(tokens) != 1 || field(t, tokens[0].(map[string]any), "revocation") != nil {
+		t.Errorf("tokens = %v, want the one active token", tokens)
+	}
+	s.doc("cohivela.identity.v1", "alice", "identity", "link", "alice", "--issuer", "https://idp.example.com", "--subject", "alice-sub")
+	s.doc("cohivela.token.revocation.v1", "alice", "token", "revoke", issued["id"].(string))
+	s.ok("alice", "principal", "add", "temp", "--kind", "agent")
+	if p := s.doc("cohivela.principal.v1", "alice", "principal", "disable", "temp", "--reason", "One-off run"); p["disabled_at"] == nil {
+		t.Errorf("disabled principal = %v, want disabled_at set", p)
+	}
+	s.fails(cli.ExitNotFound, "temp", "principal", "list")
+
 	requireIsolation(t, uuid.MustParse(wsID))
 }
 

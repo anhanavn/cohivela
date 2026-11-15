@@ -58,7 +58,7 @@ flowchart TB
 
 | Module | Owns (tables) | Responsibility | Exports | Milestone |
 |---|---|---|---|---|
-| `tenancy` | `workspaces`, `principals` | Workspaces, principals (human / agent / service), resolving an `Actor`, kind-based authority checks | `Service`, `Actor`, `Kind`, `RequireKind` | M1 |
+| `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | Workspaces, principals (human / agent / service), resolving an `Actor`, kind-based authority checks; server-mode credentials: identities, issued tokens, revocations, disabling principals, and authenticating a token or an identity to an `Actor` | `Service`, `Actor`, `Kind`, `RequireKind` | M1 |
 | `task` | `tasks`, `task_transitions`, `task_subjects` | Native tasks, the task state machine, the subjects a task depends on | `Service`, `State`, `SubjectsOf(tx, …)`, `GetTx(tx, …)` | M1 |
 | `decision` | `decision_records`, `decision_revisions`, `decision_alternatives`, `revision_references`, `human_decisions`, `reproposal_matches` | Decision records, immutable revisions with alternatives, exact-revision human decisions, re-proposal detection, reconsideration | `Service`, `Revision`, `Status`, read functions taking a transaction | M1 |
 | `validity` | `dependencies`, `dependency_versions`, `decision_dependencies`, `validation_observations`, `validation_checks`, `revalidation_items`, `revalidation_item_transitions` | Declared dependencies, recorded versions, human validations, derived validity, the revalidation scan and routed items | `Service`, `State`, `Assess(tx, …)` | M1 |

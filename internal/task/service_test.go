@@ -444,10 +444,11 @@ func TestIntegrationDisabledPrincipalMayOwnAndBeAssigned(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	owner := f.env.Principal(t, f.human, tenancy.KindHuman)
-	// No tenancy operation disables a principal yet; TEST-DB-08 allows this UPDATE.
-	if err := postgrestest.In(f.env.Pool, f.human.WorkspaceID).Exec(postgrestest.Context(t), `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id IN ($2, $4)`,
-		f.human.WorkspaceID, owner.PrincipalID, f.env.Clock.Now(), f.agent.PrincipalID); err != nil {
-		t.Fatalf("disable: %v", err)
+	for _, p := range []uuid.UUID{owner.PrincipalID, f.agent.PrincipalID} {
+		if _, err := f.env.Tenancy.DisablePrincipal(postgrestest.Context(t), f.human, tenancy.DisablePrincipalInput{PrincipalID: p, Reason: "Left",
+			IdempotencyKey: tenancytest.NewKey()}); err != nil {
+			t.Fatalf("disable: %v", err)
+		}
 	}
 	assignee := f.agent.PrincipalID
 	tk, err := f.tasks.Create(postgrestest.Context(t), f.human, task.CreateInput{IdempotencyKey: tenancytest.NewKey(), Title: "T", Objective: "O",

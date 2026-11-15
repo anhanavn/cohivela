@@ -30,6 +30,10 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | `workspace create <slug> --name --first-human <handle> [--first-human-name]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
 | `principal add <handle> --kind human\|agent\|service [--name]` | `tenancy.AddPrincipal` | |
 | `principal list` | `tenancy.ListPrincipals` | |
+| `principal disable <handle> --reason` | `tenancy.DisablePrincipal` | Human only; once; the last active human cannot be disabled |
+| `identity link <handle> --issuer <url> --subject <sub>` | `tenancy.LinkIdentity` | Human only; for server-mode logins |
+| `token issue <handle> --label [--expires-in 90d]` | `tenancy.IssueToken` | Human only; for an agent or service; the secret is shown once |
+| `token list` / `token revoke <id>` | `tenancy.ListTokens` / `RevokeToken` | Human only; secrets are never listed; revoking twice returns the first revocation |
 | `task create --title --objective --owner [--kind] [--assignee]` | `task.Create` | `--kind` defaults to `engineering` |
 | `task show <id>` | `task.Get` | Shows the revision to use for `move` |
 | `task move <id> <state> --expected-revision [--reason]` | `task.Transition` | |
@@ -52,7 +56,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
 - Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), `usage` for a usage error that has no kind (an unknown command or a wrong argument count, followed by the usage text), or `internal` for an unexpected error that has no kind (a bug; exit 1). A missing or malformed setting is an `invalid` error naming the variable, never its value. The message is the operation and its details, for example `cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)`. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
 
-JSON documents (each carries `schema`): `cohivela.workspace.v1`, `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
+JSON documents (each carries `schema`): `cohivela.workspace.v1`, `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.identity.v1`, `cohivela.token.v1` (with `secret` only when `secret_shown` is true), `cohivela.tokens.v1`, `cohivela.token.revocation.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
 
 ### Exit codes
 

@@ -217,9 +217,8 @@ func TestIntegrationResolveActorRefusesUnknownAndDisabledPrincipals(t *testing.T
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	// No tenancy operation disables a principal yet; TEST-DB-08 allows this UPDATE.
-	if err := postgrestest.In(env.Pool, ws.ID).Exec(ctx, `UPDATE principals SET disabled_at = $3 WHERE workspace_id = $1 AND id = $2`,
-		ws.ID, p.ID, env.Clock.Now()); err != nil {
+	if _, err := env.Tenancy.DisablePrincipal(ctx, human, tenancy.DisablePrincipalInput{PrincipalID: p.ID, Reason: "Retired",
+		IdempotencyKey: tenancytest.NewKey()}); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 

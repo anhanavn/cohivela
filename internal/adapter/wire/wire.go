@@ -131,3 +131,89 @@ type Done struct {
 
 // NewDone renders a result without data.
 func NewDone(key string) Done { return Done{Schema: "cohivela.done.v1", IdempotencyKey: key} }
+
+// Identity is cohivela.identity.v1.
+type Identity struct {
+	Schema         string    `json:"schema"`
+	IdempotencyKey string    `json:"idempotency_key,omitempty"`
+	PrincipalID    uuid.UUID `json:"principal_id"`
+	Issuer         string    `json:"issuer"`
+	Subject        string    `json:"subject"`
+	CreatedBy      uuid.UUID `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// NewIdentity renders a linked identity.
+func NewIdentity(i tenancy.Identity, key string) Identity {
+	return Identity{Schema: "cohivela.identity.v1", IdempotencyKey: key, PrincipalID: i.PrincipalID, Issuer: i.Issuer, Subject: i.Subject,
+		CreatedBy: i.CreatedBy, CreatedAt: i.CreatedAt}
+}
+
+// Revocation is a token's revocation.
+type Revocation struct {
+	TokenID   uuid.UUID `json:"token_id"`
+	RevokedBy uuid.UUID `json:"revoked_by"`
+	RevokedAt time.Time `json:"revoked_at"`
+}
+
+// TokenInfo is a token without its secret.
+type TokenInfo struct {
+	ID          uuid.UUID   `json:"id"`
+	PrincipalID uuid.UUID   `json:"principal_id"`
+	HolderKind  string      `json:"holder_kind"`
+	Label       string      `json:"label"`
+	CreatedBy   uuid.UUID   `json:"created_by"`
+	CreatedAt   time.Time   `json:"created_at"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	Revocation  *Revocation `json:"revocation"`
+}
+
+func tokenInfo(t tenancy.Token) TokenInfo {
+	out := TokenInfo{ID: t.ID, PrincipalID: t.PrincipalID, HolderKind: string(t.HolderKind), Label: t.Label, CreatedBy: t.CreatedBy,
+		CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt}
+	if r := t.Revocation; r != nil {
+		out.Revocation = &Revocation{TokenID: r.TokenID, RevokedBy: r.RevokedBy, RevokedAt: r.RevokedAt}
+	}
+	return out
+}
+
+// IssuedToken is cohivela.token.v1: the secret is present only the first
+// time, with secret_shown true.
+type IssuedToken struct {
+	Schema         string `json:"schema"`
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	TokenInfo
+	Secret      string `json:"secret,omitempty"`
+	SecretShown bool   `json:"secret_shown"`
+}
+
+// NewIssuedToken renders an issued token.
+func NewIssuedToken(t tenancy.IssuedToken, key string) IssuedToken {
+	return IssuedToken{Schema: "cohivela.token.v1", IdempotencyKey: key, TokenInfo: tokenInfo(t.Token), Secret: t.Secret, SecretShown: t.SecretShown}
+}
+
+// Tokens is cohivela.tokens.v1.
+type Tokens struct {
+	Schema string      `json:"schema"`
+	Tokens []TokenInfo `json:"tokens"`
+}
+
+// NewTokens renders a token list.
+func NewTokens(ts []tenancy.Token) Tokens {
+	out := Tokens{Schema: "cohivela.tokens.v1", Tokens: []TokenInfo{}}
+	for _, t := range ts {
+		out.Tokens = append(out.Tokens, tokenInfo(t))
+	}
+	return out
+}
+
+// RevocationDoc is cohivela.token.revocation.v1.
+type RevocationDoc struct {
+	Schema string `json:"schema"`
+	Revocation
+}
+
+// NewRevocation renders a revocation.
+func NewRevocation(r tenancy.Revocation) RevocationDoc {
+	return RevocationDoc{Schema: "cohivela.token.revocation.v1", Revocation: Revocation{TokenID: r.TokenID, RevokedBy: r.RevokedBy, RevokedAt: r.RevokedAt}}
+}

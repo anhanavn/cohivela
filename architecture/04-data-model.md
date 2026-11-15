@@ -53,6 +53,13 @@ erDiagram
 - `PRIMARY KEY (id)`, `UNIQUE (workspace_id, id)`, `UNIQUE (workspace_id, handle)`.
 - `UNIQUE (workspace_id, id, kind)`: the target for "this column must reference a **human**" (below).
 
+**Server-mode credentials** (migration 00012; [§9.3](09-server-mode.md#93-identities-and-credentials)), all immutable, `INSERT` only:
+
+- **`identities`** — PK `(workspace_id, issuer, subject)`, `UNIQUE (workspace_id, principal_id, issuer)`; `issuer` `https://`, at most 2,048 characters; `subject` 1–255 characters; the principal and `created_by` are humans, structural.
+- **`tokens`** — PK `(id)`, `UNIQUE (workspace_id, id)`; `holder_kind` `agent` | `service` with a composite key to the principal's kind; `label` 1–200 characters; `secret_hash` 32 bytes (`SHA-256("cohivela.token.v1\n" ‖ secret)`); `expires_at` 1 to 365 days after `created_at`; `created_by` a human, structural.
+- **`token_revocations`** — PK `(workspace_id, token_id)`, so a token is revoked once and no update can clear it; `revoked_by` a human, structural.
+- **`principal_disablements`** — PK `(workspace_id, principal_id)`; `reason` 1–8,192 bytes; `disabled_by` a human, structural. Written in the same transaction that sets `principals.disabled_at`, which is what resolution and authentication read.
+
 ### Structural "humans only"
 
 Tables whose rows only a human may create carry a constant kind column and reference the principal with it:
@@ -64,7 +71,7 @@ FOREIGN KEY (workspace_id, decided_by, decider_kind)
   REFERENCES principals (workspace_id, id, kind)
 ```
 
-The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id`, `decision_records.owner_id` and `revalidation_items.owner_id`.
+The service already returns `forbidden` for agents. This constraint is defense in depth: a bug, a hand-written SQL script or a narrower database role still cannot attribute a human decision to an agent. It is used on `human_decisions`, `validation_observations`, `decision_dependencies.declared_by`, `tasks.owner_id`, `decision_records.owner_id`, `revalidation_items.owner_id`, and on the credential tables `identities.principal_id` and `.created_by`, `tokens.created_by`, `token_revocations.revoked_by` and `principal_disablements.disabled_by`.
 
 A principal's kind never changes after creation, so the constraint cannot be bypassed by changing the principal later. This is enforced by the service and by grants: the application role has **column-level** `UPDATE (display_name, disabled_at)` on `principals` and no table-level `UPDATE`. (Revoking `UPDATE (kind)` alone would have no effect while a table-level grant exists.)
 
