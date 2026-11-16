@@ -29,10 +29,12 @@ func (a *api) routes() *http.ServeMux {
 
 // canonicalOnly answers a non-canonical path ("//", ".", "..") with the JSON
 // not_found itself, the same for every slug, instead of letting the mux
-// redirect it without authentication or the API's headers.
+// redirect it without authentication or the API's headers. It reads the
+// escaped path, as the mux does: a percent-encoded key is one segment, so
+// "a%2F%2Fb" or "docs%2F..%2Fx" is canonical.
 func (a *api) canonicalOnly(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isCanonical(r.URL.Path) {
+		if !isCanonical(r.URL.EscapedPath()) {
 			a.notFound(w, r)
 			return
 		}

@@ -152,7 +152,8 @@ func Classify(op string, err error) error {
 			// another workspace, or a forbidden statement. A bug if a service reaches it.
 			return errs.E(errs.Forbidden, op, detail, err)
 		}
-		switch pgErr.Code[:2] {
+		class := pgErr.Code[:min(2, len(pgErr.Code))] // a non-conforming peer may send no code
+		switch class {
 		case "08", "53", "57":
 			// Connection exception, insufficient resources (too many connections,
 			// out of memory or disk), operator intervention (shutdown, a canceled

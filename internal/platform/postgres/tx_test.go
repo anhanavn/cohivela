@@ -202,6 +202,8 @@ func TestClassifyMapsOnlyUnmappedErrors(t *testing.T) {
 		{"too many connections is unavailable", &pgconn.PgError{Code: "53300"}, errs.Unavailable, false},
 		{"administrator shutdown is unavailable", &pgconn.PgError{Code: "57P01"}, errs.Unavailable, false},
 		{"connection failure is unavailable", &pgconn.PgError{Code: "08006"}, errs.Unavailable, false},
+		{"an error without a code is left as it is", &pgconn.PgError{}, "", true},
+		{"a one-character code is left as it is", &pgconn.PgError{Code: "5"}, "", true},
 		{"anything else is unavailable", context.DeadlineExceeded, errs.Unavailable, false},
 	}
 	for _, tt := range tests {

@@ -265,10 +265,19 @@ func TestNoPathIsRedirected(t *testing.T) {
 			}
 		}
 	}
-	// Without the final slash, a workspace path authenticates like any other.
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		if w := do(h, method, "/v1/workspaces/acme", nil, nil); w.Code != 401 {
-			t.Errorf("%s /v1/workspaces/acme = %d, want 401", method, w.Code)
+	// Without the final slash, a workspace path authenticates like any other,
+	// and so does a percent-encoded key, which is one segment whatever it holds.
+	for _, target := range []string{
+		"/v1/workspaces/acme",
+		"/v1/workspaces/acme/decisions/a%2F%2Fb", "/v1/workspaces/acme/decisions/docs%2F..%2Fx",
+		"/v1/workspaces/acme/decisions/a%2F/revisions", "/v1/workspaces/acme/decisions/%2Fabs",
+		"/v1/workspaces/acme/decisions/a%2Fb", "/v1/workspaces/acme/%2E%2E/other/me", "/v1/workspaces/%2E%2E/me",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			clk.advance(time.Second)
+			if w := do(h, method, target, nil, nil); w.Code != 401 || w.Header().Get("Location") != "" {
+				t.Errorf("%s %s = %d, want 401 without a redirect", method, target, w.Code)
+			}
 		}
 	}
 	for _, l := range logs.lines(t) {
@@ -304,7 +313,7 @@ func TestAbortHandlerPanicIsNotSwallowed(t *testing.T) {
 
 func TestLimitCapsInFlightRequestsButNotHealthz(t *testing.T) {
 	t.Parallel()
-	a, _, _ := newTestAPI(func(context.Context) error { return nil })
+	a, logs, _ := newTestAPI(func(context.Context) error { return nil })
 	h := a.handler()
 	for range maxInFlight {
 		a.inFlight <- struct{}{}
@@ -312,6 +321,9 @@ func TestLimitCapsInFlightRequestsButNotHealthz(t *testing.T) {
 	w := do(h, http.MethodGet, "/readyz", nil, nil)
 	if w.Code != 503 || w.Header().Get("Retry-After") != "1" {
 		t.Errorf("readyz at the cap = %d %s, want 503 with Retry-After", w.Code, w.Body)
+	}
+	if lines := logs.lines(t); lines[len(lines)-1]["route"] != routeRefused {
+		t.Errorf("refused request logged as %v", lines[len(lines)-1])
 	}
 	if w := do(h, http.MethodGet, "/healthz", nil, nil); w.Code != 200 {
 		t.Errorf("healthz at the cap = %d, want 200", w.Code)
