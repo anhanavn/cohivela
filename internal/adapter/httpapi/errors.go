@@ -23,7 +23,9 @@ var unauthenticatedDoc = wire.NewError(string(errs.Unauthenticated), "authentica
 // response maps an error to its HTTP status and cohivela.error.v1 document:
 // the single mapping of architecture/09-server-mode.md §9.4. An error that is
 // not an errs.Error is internal (500) unless the request deadline caused it.
-// The document never carries the cause chain (GO-ERR-06).
+// The document never carries the cause chain (GO-ERR-06), and a 503 that is
+// neither overloaded nor rate-limited carries no detail of the database
+// (unavailableDoc).
 func response(err error) (int, wire.Error) {
 	var e *errs.Error
 	if !errors.As(err, &e) {
@@ -44,21 +46,61 @@ func response(err error) (int, wire.Error) {
 	case errs.RevisionConflict, errs.IdempotencyConflict, errs.Conflict:
 		return http.StatusConflict, wire.FromErr(e)
 	case errs.Unavailable:
-		if e.Detail["rule"] == ruleRateLimited {
+		switch e.Detail["rule"] {
+		case ruleRateLimited:
 			return http.StatusTooManyRequests, wire.FromErr(e)
+		case ruleOverloaded:
+			return http.StatusServiceUnavailable, wire.FromErr(e)
 		}
-		return http.StatusServiceUnavailable, wire.FromErr(e)
+		return http.StatusServiceUnavailable, unavailableDoc(e)
 	default:
 		return http.StatusInternalServerError, wire.NewError("internal", "unexpected error", nil)
 	}
 }
 
+// unavailableDoc is the body of a 503 that has no meaning of its own for the
+// client. Its details hold the rule at most (a fixed word such as
+// schema_behind), never a SQLSTATE, constraint or any other key: the caller may
+// be unauthenticated, and the database's state is the operator's business. The
+// SQLSTATE goes to the log line instead (§9.4, §9.7).
+func unavailableDoc(e *errs.Error) wire.Error {
+	var details map[string]string
+	if rule := e.Detail["rule"]; rule != "" {
+		details = map[string]string{"rule": rule}
+	}
+	return wire.NewError(string(errs.Unavailable), "service unavailable", details)
+}
+
+// sqlStateOf returns the SQLSTATE in the Detail of err's errs.Error, or "" when
+// there is none or the value is not a SQLSTATE (five characters of 0-9 and
+// A-Z): only that class code reaches the log, never another text (GO-LOG-02).
+func sqlStateOf(err error) string {
+	e, ok := errors.AsType[*errs.Error](err)
+	if !ok {
+		return ""
+	}
+	code := e.Detail["sqlstate"]
+	if len(code) != 5 {
+		return ""
+	}
+	for i := range len(code) {
+		if c := code[i]; (c < '0' || c > '9') && (c < 'A' || c > 'Z') {
+			return ""
+		}
+	}
+	return code
+}
+
 // fail writes err as its status and document, with the headers §9.4 requires,
-// and records the error kind for the request's log line.
+// and records the error kind, and for a 5xx the SQLSTATE, for the request's
+// log line.
 func fail(w http.ResponseWriter, r *http.Request, err error) {
 	status, doc := response(err)
 	rec := recordOf(r.Context())
 	rec.errKind = doc.Error.Code
+	if status >= http.StatusInternalServerError {
+		rec.sqlstate = sqlStateOf(err)
+	}
 	if status == http.StatusInternalServerError {
 		rec.internal = err
 	}

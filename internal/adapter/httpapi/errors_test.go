@@ -72,6 +72,74 @@ func TestFailMapsEveryKindToItsStatus(t *testing.T) {
 	}
 }
 
+// TestUnavailableBodyNeverCarriesTheDatabaseState: an outside caller learns
+// from a 503 at most the rule, never a SQLSTATE or any other detail of the
+// database's state, also before authentication (the CLI still prints them).
+func TestUnavailableBodyNeverCarriesTheDatabaseState(t *testing.T) {
+	t.Parallel()
+	cause := errors.New(canaryCause)
+	const head = `{"schema":"cohivela.error.v1","error":`
+	tests := []struct {
+		name       string
+		err        error
+		status     int
+		body       string
+		retryAfter string
+	}{
+		{
+			"a SQLSTATE is not shown",
+			errs.E(errs.Unavailable, "postgres.Classify", map[string]string{"sqlstate": "53300"}, cause),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{}}}` + "\n", "",
+		},
+		{
+			"only the rule of a schema that is behind is shown",
+			errs.E(errs.Unavailable, "migrations.CheckCurrent", map[string]string{"rule": "schema_behind", "sqlstate": "42P01", "have": "0"}, cause),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{"rule":"schema_behind"}}}` + "\n", "",
+		},
+		{
+			"only the rule of exhausted retries is shown",
+			errs.E(errs.Unavailable, "postgres.InTx", map[string]string{"rule": "retries_exhausted", "sqlstate": "40001", "constraint": "decisions_pkey"}, cause),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{"rule":"retries_exhausted"}}}` + "\n", "",
+		},
+		{
+			"the details of an unavailable error without a rule are dropped",
+			errs.E(errs.Unavailable, "postgres.Classify", map[string]string{"constraint": "decisions_pkey", "latest_revision": "4"}, cause),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{}}}` + "\n", "",
+		},
+		{
+			"overloaded keeps its rule and Retry-After",
+			errs.E(errs.Unavailable, "httpapi.limit", map[string]string{"rule": ruleOverloaded}, nil),
+			503, head + `{"code":"unavailable","message":"httpapi.limit (rule=overloaded)","details":{"rule":"overloaded"}}}` + "\n", "1",
+		},
+		{
+			"rate limited stays a 429 with Retry-After",
+			errRateLimited(),
+			429, head + `{"code":"unavailable","message":"httpapi.limit (rule=rate_limited)","details":{"rule":"rate_limited"}}}` + "\n", "1",
+		},
+		{
+			"a deadline keeps its own message and rule",
+			fmt.Errorf("query: %w", context.DeadlineExceeded),
+			503, head + `{"code":"unavailable","message":"request deadline exceeded","details":{"rule":"deadline"}}}` + "\n", "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := httptest.NewRecorder()
+			fail(w, httptest.NewRequest(http.MethodGet, "/", nil), tt.err)
+			if w.Code != tt.status {
+				t.Errorf("status = %d, want %d", w.Code, tt.status)
+			}
+			if got := w.Body.String(); got != tt.body {
+				t.Errorf("body = %q, want %q", got, tt.body)
+			}
+			if got := w.Header().Get("Retry-After"); got != tt.retryAfter {
+				t.Errorf("Retry-After = %q, want %q", got, tt.retryAfter)
+			}
+		})
+	}
+}
+
 func TestEveryUnauthenticatedResponseIsTheSame(t *testing.T) {
 	t.Parallel()
 	var bodies []string

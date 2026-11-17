@@ -33,6 +33,7 @@ type record struct {
 	reason    string    // internal reason of a 401 or a failed readiness check
 	tokenID   uuid.UUID // the presented token's ID, which is not a secret
 	internal  error     // the cause of a 500; only its type is logged
+	sqlstate  string    // the SQLSTATE of a 5xx the database caused: a class code, not content
 }
 
 type recordKey struct{}
@@ -132,6 +133,9 @@ func (a *api) logRequest(r *http.Request, id uuid.UUID, rec *record, status int,
 	}
 	if rec.tokenID != uuid.Nil {
 		attrs = append(attrs, slog.String("token_id", rec.tokenID.String()))
+	}
+	if rec.sqlstate != "" {
+		attrs = append(attrs, slog.String("sqlstate", rec.sqlstate))
 	}
 	level := slog.LevelInfo
 	switch {

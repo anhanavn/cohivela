@@ -234,6 +234,85 @@ func TestObserveGivesEachRequestAnIDAndRecoversPanics(t *testing.T) {
 	}
 }
 
+// TestRequestLogCarriesTheSQLStateOfAServerError: the body of a 503 hides the
+// SQLSTATE from the caller, so the operator's log line has it (GO-LOG-02 allows
+// a SQLSTATE: it is a class code, never content).
+func TestRequestLogCarriesTheSQLStateOfAServerError(t *testing.T) {
+	t.Parallel()
+	cause := errors.New(canaryCause)
+	tests := []struct {
+		name     string
+		err      error
+		status   int
+		level    string
+		sqlstate string // empty when the line must not carry the attribute
+	}{
+		{
+			"a database outage logs its SQLSTATE",
+			errs.E(errs.Unavailable, "postgres.Classify", map[string]string{"sqlstate": "53300"}, cause),
+			503, "WARN", "53300",
+		},
+		{
+			"a SQLSTATE next to a rule is logged",
+			errs.E(errs.Unavailable, "migrations.CheckCurrent", map[string]string{"rule": "schema_behind", "sqlstate": "42P01"}, cause),
+			503, "WARN", "42P01",
+		},
+		{
+			"an internal error logs its SQLSTATE",
+			errs.E(errs.Kind("new_kind"), "op", map[string]string{"sqlstate": "XX000"}, cause),
+			500, "ERROR", "XX000",
+		},
+		{
+			"an unavailable error without a SQLSTATE logs none",
+			errs.E(errs.Unavailable, "op", map[string]string{"rule": "deadline"}, cause),
+			503, "WARN", "",
+		},
+		{
+			"a value that is not a SQLSTATE is never logged",
+			errs.E(errs.Unavailable, "op", map[string]string{"sqlstate": canaryCause}, nil),
+			503, "WARN", "",
+		},
+		{
+			"a client error logs no SQLSTATE",
+			errs.E(errs.Conflict, "op", map[string]string{"sqlstate": "23505"}, cause),
+			409, "INFO", "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			a, logs, _ := newTestAPI(nil)
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /fail", func(w http.ResponseWriter, r *http.Request) { fail(w, r, tt.err) })
+			w := do(a.observe(a.limit(mux)), http.MethodGet, "/fail", nil, nil)
+			if w.Code != tt.status {
+				t.Errorf("status = %d, want %d", w.Code, tt.status)
+			}
+			if body := w.Body.String(); tt.status >= 500 && strings.Contains(body, "sqlstate") {
+				t.Errorf("body %s carries the SQLSTATE", body)
+			}
+			if strings.Contains(logs.String(), canaryCause) {
+				t.Errorf("log holds a cause or a value that is not a SQLSTATE:\n%s", logs)
+			}
+			lines := logs.lines(t)
+			if len(lines) != 1 {
+				t.Fatalf("log has %d lines, want the one request line:\n%s", len(lines), logs)
+			}
+			line := lines[0]
+			if line["status"] != float64(tt.status) || line["level"] != tt.level {
+				t.Errorf("log line = %v, want status %d at level %s", line, tt.status, tt.level)
+			}
+			got, has := line["sqlstate"]
+			switch {
+			case tt.sqlstate == "" && has:
+				t.Errorf("log line has sqlstate %v, want none", got)
+			case tt.sqlstate != "" && got != tt.sqlstate:
+				t.Errorf("log line sqlstate = %v, want %q", got, tt.sqlstate)
+			}
+		})
+	}
+}
+
 func TestLogFieldsStayClasses(t *testing.T) {
 	t.Parallel()
 	a, logs, _ := newTestAPI(func(context.Context) error { return nil })
@@ -272,6 +351,7 @@ func TestNoPathIsRedirected(t *testing.T) {
 		"/v1/workspaces/acme/decisions/a%2F%2Fb", "/v1/workspaces/acme/decisions/docs%2F..%2Fx",
 		"/v1/workspaces/acme/decisions/a%2F/revisions", "/v1/workspaces/acme/decisions/%2Fabs",
 		"/v1/workspaces/acme/decisions/a%2Fb", "/v1/workspaces/acme/%2E%2E/other/me", "/v1/workspaces/%2E%2E/me",
+		"/v1/workspaces/acme/%2e%2E/other/me",
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			clk.advance(time.Second)
@@ -292,6 +372,8 @@ func TestIsCanonical(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/": true, "/healthz": true, "/v1/workspaces/a/": true, "/v1/workspaces/a/me": true,
 		"": false, "healthz": false, "//": false, "/a//b": false, "/a/./b": false, "/a/../b": false, "/a/.": false, "/a/..": false,
+		// The escaped path is checked, where an encoded dot or slash is part of one segment.
+		"/v1/workspaces/a/%2E%2E": true, "/a/%2F%2F/b": true, "/a%2F/": true,
 	} {
 		if got := isCanonical(p); got != want {
 			t.Errorf("isCanonical(%q) = %v, want %v", p, got, want)
