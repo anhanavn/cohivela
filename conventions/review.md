@@ -38,7 +38,7 @@ Role map:
 | `architect` agent | Nothing: it produces designs and does not review. Its output is reviewed by `solution-architect` | — | `.claude/agents/architect.md` |
 | `mentor` agent | Nothing that counts toward REV-PROC-01: it teaches and gives feedback, which never replaces a required review | — | `.claude/agents/mentor.md` |
 | `implementer` agent | Nothing: it writes the change, so it is the author, never a reviewer of it (REV-PROC-06) | — | `.claude/agents/implementer.md` |
-| `auditor` agent | Nothing: it runs the checks and reports their output, which is evidence (REV-EVID-) and never replaces a required review | — | `.claude/agents/auditor.md` |
+| `auditor` agent | Nothing: it runs checks for the author before a commit. Its report is neither the pull request evidence of [testing](testing.md) TEST-EVID- nor a reviewer's re-run (REV-EVID-03), and never replaces a required review | — | `.claude/agents/auditor.md` |
 | Documentation review | Every documentation change, including code comments and agent instruction files | All `DOC-` rules | `solution-architect` for `architecture/` and ADRs; `code-reviewer` otherwise |
 | Human maintainer | Every change merged into `develop` or `main`: final approval, and the merge or push | REV-VERDICT-02 | [GOVERNANCE.md](../GOVERNANCE.md) |
 
