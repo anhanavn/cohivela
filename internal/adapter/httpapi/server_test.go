@@ -174,7 +174,7 @@ func TestServeReportsAListenerFailure(t *testing.T) {
 func TestServeSpeaksTLSWithTheConfiguredPair(t *testing.T) {
 	t.Parallel()
 	certFile, keyFile := keyPair(t)
-	settings, err := ParseSettings(config.Config{HTTPAddr: "0.0.0.0:1", TLSCertFile: certFile, TLSKeyFile: keyFile})
+	settings, err := ParseSettings(withOIDC(config.Config{HTTPAddr: "0.0.0.0:1", TLSCertFile: certFile, TLSKeyFile: keyFile}))
 	if err != nil {
 		t.Fatal(err)
 	}

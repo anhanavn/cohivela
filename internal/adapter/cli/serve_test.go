@@ -21,6 +21,13 @@ import (
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 )
 
+// Valid values of the two OIDC variables `serve` requires (09 §9.3). Nothing
+// contacts the issuer yet, so it need not exist.
+const (
+	testIssuer   = "https://issuer.example.com"
+	testClientID = "cohivela-cli"
+)
+
 func TestServeChecksSettingsBeforeTheDatabase(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -31,9 +38,17 @@ func TestServeChecksSettingsBeforeTheDatabase(t *testing.T) {
 		want string
 	}{
 		{"arguments", config.Config{}, []string{"serve", "now"}, ExitUsage, "serve takes no arguments"},
-		{"no TLS off loopback", config.Config{HTTPAddr: "0.0.0.0:8080"}, []string{"serve"}, ExitUsage,
+		{"no issuer", config.Config{OIDCClientID: testClientID}, []string{"serve"}, ExitUsage,
+			"invalid: httpapi.ParseSettings (rule=required variable=COHIVELA_OIDC_ISSUER)"},
+		{"no client ID", config.Config{OIDCIssuer: testIssuer}, []string{"serve"}, ExitUsage,
+			"invalid: httpapi.ParseSettings (rule=required variable=COHIVELA_OIDC_CLIENT_ID)"},
+		{"issuer over plain http", config.Config{OIDCIssuer: "http://issuer.example.com", OIDCClientID: testClientID}, []string{"serve"}, ExitUsage,
+			"invalid: httpapi.ParseSettings (rule=malformed variable=COHIVELA_OIDC_ISSUER)"},
+		{"step-up window too short", config.Config{OIDCIssuer: testIssuer, OIDCClientID: testClientID, StepUpMaxAge: "30s"}, []string{"serve"}, ExitUsage,
+			"invalid: httpapi.ParseSettings (rule=out_of_range variable=COHIVELA_STEP_UP_MAX_AGE)"},
+		{"no TLS off loopback", config.Config{HTTPAddr: "0.0.0.0:8080", OIDCIssuer: testIssuer, OIDCClientID: testClientID}, []string{"serve"}, ExitUsage,
 			"invalid: httpapi.ParseSettings (rule=tls_required_off_loopback variable=COHIVELA_TLS_CERT_FILE)"},
-		{"no database URL", config.Config{}, []string{"serve"}, ExitUsage, "variable=COHIVELA_DATABASE_URL"},
+		{"no database URL", config.Config{OIDCIssuer: testIssuer, OIDCClientID: testClientID}, []string{"serve"}, ExitUsage, "variable=COHIVELA_DATABASE_URL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -54,7 +69,7 @@ func TestServeChecksSettingsBeforeTheDatabase(t *testing.T) {
 func TestIntegrationServeRefusesTheOwnerRole(t *testing.T) {
 	t.Parallel()
 	var stdout, stderr bytes.Buffer
-	cfg := config.Config{DatabaseURL: postgrestest.OwnerURL(t), HTTPAddr: "127.0.0.1:0"}
+	cfg := config.Config{DatabaseURL: postgrestest.OwnerURL(t), HTTPAddr: "127.0.0.1:0", OIDCIssuer: testIssuer, OIDCClientID: testClientID}
 	code := Run(postgrestest.Context(t), cfg, []string{"serve"}, &stdout, &stderr)
 	if code != ExitUsage || !strings.Contains(stderr.String(), "invalid: postgres.CheckAppRole (rule=role_is_owner_member)") {
 		t.Errorf("exit %d, stderr %q, want the owner role refused", code, stderr.String())
@@ -75,7 +90,8 @@ func TestIntegrationServeRunsAndStopsOnSignal(t *testing.T) {
 	defer cancel()
 	// Trusted proxies: each forwarded client then has its own rate-limit
 	// bucket, which proves the setting reaches the limiter.
-	cfg := config.Config{DatabaseURL: postgrestest.URL(t), HTTPAddr: "127.0.0.1:0", TrustedProxies: "127.0.0.1"}
+	cfg := config.Config{DatabaseURL: postgrestest.URL(t), HTTPAddr: "127.0.0.1:0", TrustedProxies: "127.0.0.1",
+		OIDCIssuer: testIssuer, OIDCClientID: testClientID}
 	logR, logW := io.Pipe()
 	var stdout bytes.Buffer
 	exit := make(chan int, 1)

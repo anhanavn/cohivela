@@ -57,6 +57,37 @@ func keyPair(t *testing.T) (certFile, keyFile string) {
 // canaryValue stands for a configuration value; no error may quote it.
 const canaryValue = "canary-setting-73"
 
+// Valid values of the two OIDC variables `serve` requires (09 §9.3).
+const (
+	testIssuer   = "https://issuer.example.com"
+	testClientID = "cohivela-cli"
+)
+
+// withOIDC returns cfg with a valid issuer and client ID where it sets none,
+// for tests of the other variables.
+func withOIDC(cfg config.Config) config.Config {
+	if cfg.OIDCIssuer == "" {
+		cfg.OIDCIssuer = testIssuer
+	}
+	if cfg.OIDCClientID == "" {
+		cfg.OIDCClientID = testClientID
+	}
+	return cfg
+}
+
+// wantInvalid fails unless err is an invalid error that names variable and
+// rule and quotes no configuration value.
+func wantInvalid(t *testing.T, err error, variable, rule string) {
+	t.Helper()
+	e, ok := errors.AsType[*errs.Error](err)
+	if !ok || e.Kind != errs.Invalid || e.Detail["variable"] != variable || e.Detail["rule"] != rule {
+		t.Fatalf("ParseSettings = %v, want invalid variable=%s rule=%s", err, variable, rule)
+	}
+	if strings.Contains(e.Message(), canaryValue) || strings.Contains(err.Error(), canaryValue) {
+		t.Errorf("error %q quotes the value", err)
+	}
+}
+
 func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 	t.Parallel()
 	cert, key := keyPair(t)
@@ -99,7 +130,7 @@ func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			s, err := ParseSettings(tt.cfg)
+			s, err := ParseSettings(withOIDC(tt.cfg))
 			if tt.variable != "" {
 				e, ok := errors.AsType[*errs.Error](err)
 				if !ok || e.Kind != errs.Invalid || e.Detail["variable"] != tt.variable || e.Detail["rule"] != tt.rule {
@@ -128,7 +159,7 @@ func TestParseSettingsAllowsPlainHTTPOnlyOnLoopbackOrWithOptIn(t *testing.T) {
 
 func TestParseSettingsReadsProxiesAndLevels(t *testing.T) {
 	t.Parallel()
-	s, err := ParseSettings(config.Config{TrustedProxies: " 10.1.2.3/8 ,192.0.2.7,, ::ffff:198.51.100.1, 2001:db8::/32, ::ffff:172.16.0.0/108 ", LogLevel: "warn"})
+	s, err := ParseSettings(withOIDC(config.Config{TrustedProxies: " 10.1.2.3/8 ,192.0.2.7,, ::ffff:198.51.100.1, 2001:db8::/32, ::ffff:172.16.0.0/108 ", LogLevel: "warn"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,4 +176,183 @@ func TestParseSettingsReadsProxiesAndLevels(t *testing.T) {
 			t.Errorf("parseLevel(%q) = %v, %v, want %v", in, got, err, want)
 		}
 	}
+}
+
+func TestParseSettingsChecksTheOIDCIssuer(t *testing.T) {
+	t.Parallel()
+	const host = "https://issuer.example.com"
+	tests := []struct {
+		name   string
+		issuer string
+		rule   string // "" means accepted
+	}{
+		{name: "missing", issuer: "", rule: "required"},
+		{name: "plain http", issuer: "http://issuer.example.com/" + canaryValue, rule: "malformed"},
+		{name: "upper-case scheme", issuer: "HTTPS://issuer.example.com/" + canaryValue, rule: "malformed"},
+		{name: "no scheme", issuer: "issuer.example.com/" + canaryValue, rule: "malformed"},
+		{name: "other scheme", issuer: "ftp://issuer.example.com/" + canaryValue, rule: "malformed"},
+		{name: "user information", issuer: "https://user:" + canaryValue + "@issuer.example.com", rule: "malformed"},
+		{name: "empty user information", issuer: "https://@issuer.example.com/" + canaryValue, rule: "malformed"},
+		{name: "query", issuer: host + "/?x=" + canaryValue, rule: "malformed"},
+		{name: "empty query", issuer: host + "/?", rule: "malformed"},
+		{name: "fragment", issuer: host + "/#" + canaryValue, rule: "malformed"},
+		{name: "empty fragment", issuer: host + "/#", rule: "malformed"},
+		{name: "no host", issuer: "https:///" + canaryValue, rule: "malformed"},
+		{name: "port without host", issuer: "https://:443/" + canaryValue, rule: "malformed"},
+		{name: "space in the host", issuer: "https://issuer .example.com/" + canaryValue, rule: "malformed"},
+		{name: "space in the path", issuer: host + "/a b/" + canaryValue, rule: "malformed"},
+		{name: "non-breaking space", issuer: host + "/\u00a0" + canaryValue, rule: "malformed"},
+		{name: "control character", issuer: host + "/\x00" + canaryValue, rule: "malformed"},
+		{name: "invalid UTF-8", issuer: host + "/\xff" + canaryValue, rule: "malformed"},
+		{name: "bad escape", issuer: host + "/%zz" + canaryValue, rule: "malformed"},
+		{name: "over 2,048 characters", issuer: host + "/" + strings.Repeat("a", 2048-len(host)), rule: "malformed"},
+		{name: "host only", issuer: host},
+		{name: "trailing slash is kept", issuer: host + "/"},
+		{name: "path", issuer: host + "/realms/team-a"},
+		{name: "port", issuer: "https://issuer.example.com:8443"},
+		{name: "IPv6 literal", issuer: "https://[2001:db8::1]:8443/"},
+		{name: "exactly 2,048 characters", issuer: host + "/" + strings.Repeat("a", 2048-len(host)-1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, err := ParseSettings(config.Config{OIDCIssuer: tt.issuer, OIDCClientID: testClientID})
+			if tt.rule != "" {
+				wantInvalid(t, err, config.EnvOIDCIssuer, tt.rule)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseSettings = %v, want nil", err)
+			}
+			if s.OIDCIssuer != tt.issuer {
+				t.Errorf("OIDCIssuer = %q, want the configured value unchanged", s.OIDCIssuer)
+			}
+		})
+	}
+}
+
+func TestParseSettingsChecksTheOIDCClientID(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		clientID string
+		rule     string // "" means accepted
+	}{
+		{name: "missing", clientID: "", rule: "required"},
+		{name: "space", clientID: "client " + canaryValue, rule: "malformed"},
+		{name: "leading space", clientID: " " + canaryValue, rule: "malformed"},
+		{name: "tab", clientID: "client\t" + canaryValue, rule: "malformed"},
+		{name: "newline", clientID: "client\n" + canaryValue, rule: "malformed"},
+		{name: "NUL", clientID: "client\x00" + canaryValue, rule: "malformed"},
+		{name: "DEL", clientID: "client\x7f" + canaryValue, rule: "malformed"},
+		{name: "C1 control", clientID: "client\u0085" + canaryValue, rule: "malformed"},
+		{name: "non-breaking space", clientID: "client\u00a0" + canaryValue, rule: "malformed"},
+		{name: "invalid UTF-8", clientID: "client\xff" + canaryValue, rule: "malformed"},
+		{name: "256 characters", clientID: strings.Repeat("a", 255) + "b", rule: "malformed"},
+		{name: "256 characters of one rune", clientID: strings.Repeat("é", 256), rule: "malformed"},
+		{name: "255 characters", clientID: strings.Repeat("a", 255)},
+		{name: "255 characters of one rune", clientID: strings.Repeat("é", 255)},
+		{name: "typical", clientID: "0oa1b2c3d4e5F6g7h8i9"},
+		{name: "punctuation", clientID: "cohivela@team.example/cli:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, err := ParseSettings(config.Config{OIDCIssuer: testIssuer, OIDCClientID: tt.clientID})
+			if tt.rule != "" {
+				wantInvalid(t, err, config.EnvOIDCClientID, tt.rule)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseSettings = %v, want nil", err)
+			}
+			if s.OIDCClientID != tt.clientID {
+				t.Errorf("OIDCClientID = %q, want the configured value unchanged", s.OIDCClientID)
+			}
+		})
+	}
+}
+
+func TestParseSettingsChecksTheStepUpMaxAge(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		maxAge string
+		rule   string // "" means accepted
+		want   time.Duration
+	}{
+		{name: "default", maxAge: "", want: 10 * time.Minute},
+		{name: "default is documented as 10m", maxAge: "10m", want: DefaultStepUpMaxAge},
+		{name: "minimum", maxAge: "1m", want: time.Minute},
+		{name: "60 seconds", maxAge: "60s", want: time.Minute},
+		{name: "ninety seconds", maxAge: "90s", want: 90 * time.Second},
+		{name: "whole seconds spelled with a fraction", maxAge: "1m30.0s", want: 90 * time.Second},
+		{name: "maximum", maxAge: "60m", want: time.Hour},
+		{name: "maximum in hours", maxAge: "1h", want: time.Hour},
+		{name: "maximum in seconds", maxAge: "3600s", want: time.Hour},
+		{name: "explicit plus sign", maxAge: "+15m", want: 15 * time.Minute},
+		{name: "one second short of the minimum", maxAge: "59s", rule: "out_of_range"},
+		{name: "one second over the maximum", maxAge: "3601s", rule: "out_of_range"},
+		{name: "over the maximum", maxAge: "61m", rule: "out_of_range"},
+		{name: "a day", maxAge: "24h", rule: "out_of_range"},
+		{name: "zero", maxAge: "0", rule: "out_of_range"},
+		{name: "zero seconds", maxAge: "0s", rule: "out_of_range"},
+		{name: "negative", maxAge: "-10m", rule: "out_of_range"},
+		{name: "no unit", maxAge: "10", rule: "malformed"},
+		{name: "fraction of a second", maxAge: "1m30.5s", rule: "malformed"},
+		{name: "fraction below the minimum", maxAge: "0.5s", rule: "malformed"},
+		{name: "milliseconds", maxAge: "120000ms", want: 2 * time.Minute},
+		{name: "fraction of a millisecond", maxAge: "120000.5ms", rule: "malformed"},
+		{name: "words", maxAge: canaryValue, rule: "malformed"},
+		{name: "unit only", maxAge: "m", rule: "malformed"},
+		{name: "spaces", maxAge: " 10m ", rule: "malformed"},
+		{name: "overflow", maxAge: "9999999999999h", rule: "malformed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, err := ParseSettings(config.Config{OIDCIssuer: testIssuer, OIDCClientID: testClientID, StepUpMaxAge: tt.maxAge})
+			if tt.rule != "" {
+				wantInvalid(t, err, config.EnvStepUpMaxAge, tt.rule)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseSettings = %v, want nil", err)
+			}
+			if s.StepUpMaxAge != tt.want {
+				t.Errorf("StepUpMaxAge = %v, want %v", s.StepUpMaxAge, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseSettingsReadsTheOIDCSettings(t *testing.T) {
+	t.Parallel()
+	s, err := ParseSettings(config.Config{OIDCIssuer: "https://login.example.org/tenant", OIDCClientID: "app-1", StepUpMaxAge: "15m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.OIDCIssuer != "https://login.example.org/tenant" || s.OIDCClientID != "app-1" || s.StepUpMaxAge != 15*time.Minute {
+		t.Errorf("settings = %q, %q, %v, want the configured issuer, client ID and 15m", s.OIDCIssuer, s.OIDCClientID, s.StepUpMaxAge)
+	}
+}
+
+// TestParseSettingsRequiresTheOIDCVariables: a server without an issuer and
+// client ID has nobody to authenticate (09 §9.3), so otherwise valid settings
+// are refused, and the issuer is named first.
+func TestParseSettingsRequiresTheOIDCVariables(t *testing.T) {
+	t.Parallel()
+	for name, cfg := range map[string]config.Config{
+		"nothing set":    {},
+		"client ID only": {OIDCClientID: testClientID},
+		"max age only":   {StepUpMaxAge: "10m"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseSettings(cfg)
+			wantInvalid(t, err, config.EnvOIDCIssuer, "required")
+		})
+	}
+	_, err := ParseSettings(config.Config{OIDCIssuer: testIssuer})
+	wantInvalid(t, err, config.EnvOIDCClientID, "required")
 }

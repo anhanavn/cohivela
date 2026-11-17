@@ -22,11 +22,14 @@ func TestLoadReadsTheDocumentedVariables(t *testing.T) {
 		"COHIVELA_TLS_KEY_FILE":         "key",
 		"COHIVELA_TRUSTED_PROXIES":      "proxies",
 		"COHIVELA_LOG_LEVEL":            "level",
+		"COHIVELA_OIDC_ISSUER":          "issuer",
+		"COHIVELA_OIDC_CLIENT_ID":       "client",
+		"COHIVELA_STEP_UP_MAX_AGE":      "age",
 	}
 	got := Load(func(k string) string { return env[k] })
 	want := Config{DatabaseURL: "app-url", MigrateDatabaseURL: "owner-url", Workspace: "ws", Actor: "actor",
 		HTTPAddr: "addr", HTTPAllowPlaintext: "plain", TLSCertFile: "cert", TLSKeyFile: "key",
-		TrustedProxies: "proxies", LogLevel: "level"}
+		TrustedProxies: "proxies", LogLevel: "level", OIDCIssuer: "issuer", OIDCClientID: "client", StepUpMaxAge: "age"}
 	if got != want {
 		t.Errorf("Load = %+v, want %+v", got, want)
 	}
