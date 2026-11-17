@@ -151,6 +151,14 @@ func Classify(op string, err error) error {
 			// A grant or a row-level security policy refused the statement: a write into
 			// another workspace, or a forbidden statement. A bug if a service reaches it.
 			return errs.E(errs.Forbidden, op, detail, err)
+		}
+		class := pgErr.Code[:min(2, len(pgErr.Code))] // a non-conforming peer may send no code
+		switch class {
+		case "08", "53", "57":
+			// Connection exception, insufficient resources (too many connections,
+			// out of memory or disk), operator intervention (shutdown, a canceled
+			// query): the database cannot serve now, not a bug.
+			return errs.E(errs.Unavailable, op, detail, err)
 		default:
 			return err
 		}

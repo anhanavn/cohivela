@@ -91,7 +91,7 @@ flowchart LR
 | `cohivela migrate` | One command | PostgreSQL | `cohivela_owner` | M1 |
 | `cohivela mcp` | Life of the agent session | Agent (stdio), `cohivela serve` (HTTPS) | none | 1.0 (designed) |
 | `cohivela worker` | Long-running | PostgreSQL | `cohivela_app` | M3 |
-| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (designed) |
+| `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (being built) |
 | PostgreSQL | Persistent | — | — | M1 |
 
 **There is no process-to-process communication.** Processes coordinate only through PostgreSQL rows, transactions and locks. That keeps every container stateless and restartable.
@@ -158,7 +158,8 @@ flowchart TB
 
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
-| `adapter/cli` | — | `app` services, `adapter/wire` | `cmd/cohivela` |
+| `adapter/cli` | — | `app` services, `adapter/wire`, `adapter/httpapi` (`serve`) | `cmd/cohivela` |
+| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
 | `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | `idempotency`, `postgres`, `hashing` | adapters (resolve actor), app |
@@ -227,6 +228,7 @@ flowchart TB
   cmd["cmd/cohivela"]
   cli["internal/adapter/cli"]
   wire["internal/adapter/wire"]
+  http["internal/adapter/httpapi"]
   mcp["internal/adapter/mcp"]
   app["internal/app"]
   tenancy["internal/tenancy"]
@@ -249,6 +251,8 @@ flowchart TB
   app & config & migr --> errs
   cli & mcp --> tenancy & task & decision & validity & brief
   cli & mcp --> wire
+  cli --> http
+  http --> app & wire & tenancy & errs & config & clock & ids
   wire --> tenancy & task & decision & validity & brief & errs
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
@@ -759,7 +763,7 @@ sequenceDiagram
   Run->>CLI: dispatch "decision accept"
   CLI->>CLI: parse flags → DecideInput (no I/O)
   CLI->>App: build services (config, pool, clock, ids)
-  App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (a logger built by run joins with the server, planned)
+  App->>PG: Open(ctx, COHIVELA_DATABASE_URL) (only `serve` builds a logger)
   CLI->>Ten: ResolveActor(ctx, workspace, --as)
   Ten->>DB: InUnscopedReadTx: SELECT workspace id by slug
   Ten->>DB: InReadTx(workspace): SELECT principal (handle, not disabled)

@@ -19,7 +19,8 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | Fresh-workspace helper ([02 §2.8](../architecture/02-modules.md#28-repository-layout) lists it under `tenancy/tenancytest`) | Exists as `tenancytest.NewEnv` and `Env.Workspace` / `Env.Principal` in `internal/tenancy/tenancytest`; it creates rows through `tenancy`'s service (TEST-DB-05) |
 | Row-level security (migrations 00007–00011; catalog test, isolation test in `test/e2e`); `postgrestest.In` for scoped assertion queries | Exists |
 | Server-mode credentials (identities, tokens, revocations, disablements; `tenancy` operations and CLI commands) | Exist |
-| Server mode (`serve`, OIDC verification, step-up, clients; [09](../architecture/09-server-mode.md)) | Designed, not built |
+| `cohivela serve` skeleton: settings and TLS rules, role and schema checks, routing, error mapping, limits, logging, shutdown, agent-token authentication, `GET /me` (`adapter/httpapi`; [09](../architecture/09-server-mode.md)) | Exists |
+| OIDC verification, step-up, the other routes, the clients | Designed, not built |
 | `platform/errs` (kinds, `errs.KindOf`) | Exists |
 | `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`, `principal disable`, `identity link` and `token issue` take keys |
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |

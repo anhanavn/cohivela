@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"time"
@@ -226,6 +225,26 @@ func (s *Service) PrincipalByHandle(ctx context.Context, actor Actor, handle str
 		p, err = principalByHandle(ctx, tx, actor.WorkspaceID, handle)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.E(errs.NotFound, op, map[string]string{"field": "handle", "rule": "no_such_principal"}, err)
+		}
+		return postgres.Classify(op, err)
+	})
+	if err != nil {
+		return Principal{}, err
+	}
+	return p, nil
+}
+
+// Self returns the actor's own principal; GET /me reads it (09 §9.4).
+//
+// Errors: errs.NotFound when the principal is not in the actor's workspace.
+func (s *Service) Self(ctx context.Context, actor Actor) (Principal, error) {
+	const op = "tenancy.Self"
+	var p Principal
+	err := postgres.InReadTx(ctx, s.pool, actor.WorkspaceID, func(tx pgx.Tx) error {
+		var err error
+		p, err = principalByID(ctx, tx, actor.WorkspaceID, actor.PrincipalID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.E(errs.NotFound, op, map[string]string{"rule": "no_such_principal"}, err)
 		}
 		return postgres.Classify(op, err)
 	})
@@ -557,7 +576,23 @@ func (s *Service) DisablePrincipal(ctx context.Context, actor Actor, in DisableP
 // errUnauthenticated is the one answer for every failed authentication; the
 // cause, kept for logs, says which case it was (ADR-0016).
 func errUnauthenticated(op, reason string) error {
-	return errs.E(errs.Unauthenticated, op, nil, fmt.Errorf("authentication failed: %s", reason))
+	return errs.E(errs.Unauthenticated, op, nil, authFailureError{reason})
+}
+
+// authFailureError is the cause of an Unauthenticated error: the internal reason,
+// a fixed word such as "expired", never a credential or a value.
+type authFailureError struct{ reason string }
+
+func (f authFailureError) Error() string { return "authentication failed: " + f.reason }
+
+// FailureReason returns the internal reason of a failed authentication, for
+// the server's log only (09 §9.7), or "" when err is not one. Callers never
+// show it to the client: every failure looks the same from outside.
+func FailureReason(err error) string {
+	if f, ok := errors.AsType[authFailureError](err); ok {
+		return f.reason
+	}
+	return ""
 }
 
 // AuthenticateToken turns a chv_ token into the actor of its principal in the

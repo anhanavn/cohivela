@@ -42,6 +42,7 @@ global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKS
 operator:
 	doctor				check that Cohivela can reach its database
 	migrate up | status		apply or list database migrations (owner role)
+	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*)
 setup:
 	workspace create <slug> --name --first-human <handle> [--first-human-name]
 	principal add <handle> --kind human|agent|service [--name]
@@ -139,6 +140,8 @@ func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 		err = doctor(ctx, cfg, args[1:], stdout)
 	case "migrate":
 		err = migrate(ctx, cfg, args[1:], stdout)
+	case "serve":
+		err = serve(ctx, cfg, args[1:], stderr)
 	case "brief":
 		err = briefGet(c, args[1:])
 	default:

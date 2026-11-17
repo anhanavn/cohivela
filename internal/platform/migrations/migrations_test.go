@@ -18,7 +18,7 @@ import (
 )
 
 // fileName is the SQL-MIG-01 pattern: NNNNN_<module>_<change>.sql.
-var fileName = regexp.MustCompile(`^(\d{5})_(tenancy|task|decision|validity|idempotency)_[a-z0-9_]+\.sql$`)
+var fileName = regexp.MustCompile(`^(\d{5})_(tenancy|task|decision|validity|idempotency|migrations)_[a-z0-9_]+\.sql$`)
 
 func embeddedFiles(t *testing.T) []string {
 	t.Helper()
@@ -113,32 +113,28 @@ func TestIntegrationStatusListsEveryMigrationAsApplied(t *testing.T) {
 	}
 }
 
-// TestIntegrationAppRoleCannotMigrate proves the application role has no DDL
-// rights: goose cannot even create or read its version table.
-func TestIntegrationAppRoleCannotMigrate(t *testing.T) {
+// TestIntegrationAppRoleOnlyReadsTheVersionTable proves the application role
+// can read goose's version table (00013) but not change it, so it can check the
+// schema but never record a migration. Its lack of DDL rights is proven by the
+// modules' schema tests.
+func TestIntegrationAppRoleOnlyReadsTheVersionTable(t *testing.T) {
 	t.Parallel()
 	pool := postgrestest.Pool(t, postgrestest.URL(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	tests := []struct {
-		name string
-		run  func(context.Context) ([]Migration, error)
-	}{
-		{"Up", func(ctx context.Context) ([]Migration, error) { return Up(ctx, pool) }},
-		{"Status", func(ctx context.Context) ([]Migration, error) { return Status(ctx, pool) }},
+	all, err := Status(ctx, pool)
+	if err != nil || len(all) != len(embeddedFiles(t)) {
+		t.Fatalf("Status as the application role = (%d migrations, %v), want all, nil", len(all), err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := tt.run(ctx)
-			if errs.KindOf(err) != errs.Unavailable {
-				t.Errorf("kind = %q, want %q", errs.KindOf(err), errs.Unavailable)
-			}
-			if e, ok := errors.AsType[*errs.Error](err); !ok || e.Detail["sqlstate"] != postgrestest.CodeInsufficientPrivilege {
-				t.Errorf("error = %v, want detail sqlstate=42501", err)
-			}
-			postgrestest.RequirePgError(t, err, postgrestest.CodeInsufficientPrivilege, "")
-		})
+	postgrestest.RequireAppGrants(t, pool, map[string][]string{"goose_db_version": {"SELECT"}})
+	for _, stmt := range []string{
+		"INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true)",
+		"UPDATE goose_db_version SET is_applied = false WHERE version_id = 1",
+		"DELETE FROM goose_db_version WHERE version_id = 1",
+	} {
+		_, err := pool.Exec(ctx, stmt)
+		postgrestest.RequirePgError(t, err, postgrestest.CodeInsufficientPrivilege, "")
 	}
 }
 

@@ -14,10 +14,21 @@ func TestLoadReadsTheDocumentedVariables(t *testing.T) {
 	env := map[string]string{
 		"COHIVELA_DATABASE_URL":         "app-url",
 		"COHIVELA_MIGRATE_DATABASE_URL": "owner-url",
+		"COHIVELA_WORKSPACE":            "ws",
+		"COHIVELA_ACTOR":                "actor",
+		"COHIVELA_HTTP_ADDR":            "addr",
+		"COHIVELA_HTTP_ALLOW_PLAINTEXT": "plain",
+		"COHIVELA_TLS_CERT_FILE":        "cert",
+		"COHIVELA_TLS_KEY_FILE":         "key",
+		"COHIVELA_TRUSTED_PROXIES":      "proxies",
+		"COHIVELA_LOG_LEVEL":            "level",
 	}
 	got := Load(func(k string) string { return env[k] })
-	if got.DatabaseURL != "app-url" || got.MigrateDatabaseURL != "owner-url" {
-		t.Errorf("Load = %+v, want both URLs read", got)
+	want := Config{DatabaseURL: "app-url", MigrateDatabaseURL: "owner-url", Workspace: "ws", Actor: "actor",
+		HTTPAddr: "addr", HTTPAllowPlaintext: "plain", TLSCertFile: "cert", TLSKeyFile: "key",
+		TrustedProxies: "proxies", LogLevel: "level"}
+	if got != want {
+		t.Errorf("Load = %+v, want %+v", got, want)
 	}
 }
 

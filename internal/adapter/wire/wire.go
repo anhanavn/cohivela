@@ -56,6 +56,19 @@ func principal(p tenancy.Principal) Principal {
 	return Principal{ID: p.ID, Kind: string(p.Kind), Handle: p.Handle, DisplayName: p.DisplayName, DisabledAt: p.DisabledAt, CreatedAt: p.CreatedAt}
 }
 
+// Me is cohivela.me.v1: the authenticated actor, the answer of GET /me.
+type Me struct {
+	Schema      string    `json:"schema"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Workspace   string    `json:"workspace"` // the slug the request named
+	Principal   Principal `json:"principal"`
+}
+
+// NewMe renders principal p as the actor of workspace slug.
+func NewMe(slug string, p tenancy.Principal) Me {
+	return Me{Schema: "cohivela.me.v1", WorkspaceID: p.WorkspaceID, Workspace: slug, Principal: principal(p)}
+}
+
 // WorkspaceCreated is cohivela.workspace.v1.
 type WorkspaceCreated struct {
 	Schema     string    `json:"schema"`

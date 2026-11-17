@@ -35,6 +35,10 @@ type Services struct {
 	Validity  *validity.Service
 	Briefs    *brief.Service
 	pool      *pgxpool.Pool
+
+	// The start-up and readiness checks of `serve`; tests replace them.
+	checkRole   func(context.Context, *pgxpool.Pool) error
+	checkSchema func(context.Context, *pgxpool.Pool) error
 }
 
 // Close releases the database pool.
@@ -54,6 +58,38 @@ func New(ctx context.Context, cfg config.Config) (*Services, error) {
 	return newWithPool(pool, clock.System{}, ids.UUIDv7{}), nil
 }
 
+// NewServer is New for `cohivela serve`: it also refuses a database role that
+// would bypass row-level security and a schema that is not at this binary's
+// latest migration (architecture/09-server-mode.md §9.2).
+func NewServer(ctx context.Context, cfg config.Config) (*Services, error) {
+	s, err := New(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkServer(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// checkServer runs the role check, then the schema check.
+func (s *Services) checkServer(ctx context.Context) error {
+	if err := s.checkRole(ctx, s.pool); err != nil {
+		return err
+	}
+	return s.checkSchema(ctx, s.pool)
+}
+
+// Ready reports whether the database answers and the schema is current; it
+// backs GET /readyz.
+func (s *Services) Ready(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return errs.E(errs.Unavailable, "app.Ready", nil, err)
+	}
+	return s.checkSchema(ctx, s.pool)
+}
+
 // newWithPool builds the services over an existing pool with the given clock
 // and identifiers. Close closes pool.
 func newWithPool(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Services {
@@ -64,6 +100,9 @@ func newWithPool(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Servic
 		Validity:  validity.NewService(pool, clk, gen),
 		Briefs:    brief.NewService(pool, clk),
 		pool:      pool,
+
+		checkRole:   postgres.CheckAppRole,
+		checkSchema: migrations.CheckCurrent,
 	}
 }
 
