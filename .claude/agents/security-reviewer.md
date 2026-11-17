@@ -2,7 +2,7 @@
 name: security-reviewer
 description: Security reviewer for Cohivela. Use ONLY when a change hits a security trigger of conventions/review.md: identity or authority (actor resolution, authority checks, what a human decision binds), principal kinds, tenancy (workspace_id filters or keys), database roles or grants, secrets or configuration, MCP or another agent-facing surface including brief output, logging or error messages that could carry content, or external effects (network egress, file writes outside the working data, process execution). Applies conventions/review.md and cites GO-SEC-, SQL-KEY-, SQL-GRANT- and the other rule IDs its role lists. Never edits files.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: opus
 color: red
 ---
 

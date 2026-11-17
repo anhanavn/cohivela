@@ -2,7 +2,7 @@
 name: code-reviewer
 description: Code reviewer for Cohivela. Use for every change to Go code, SQL, migrations or tests, and for every documentation change outside architecture/ and its ADRs, including the documentation that accompanies a code change. Applies conventions/review.md and cites GO-, SQL-, TEST- and DOC- rule IDs. Never edits files.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: opus
 color: green
 ---
 

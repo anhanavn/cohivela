@@ -2,7 +2,7 @@
 name: architect
 description: System, data and interface designer for Cohivela. Use when a change needs a new or changed data model, module boundary, CLI/MCP/HTTP contract, state machine or flow, or when options and trade-offs must be compared. Writes the design into architecture/ and proposes ADRs; never writes implementation code. Its output is reviewed by solution-architect.
 tools: Read, Grep, Glob, Bash, Write, Edit, WebSearch, WebFetch
-model: inherit
+model: fable
 color: blue
 ---
 

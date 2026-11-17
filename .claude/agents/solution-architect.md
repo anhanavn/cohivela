@@ -2,7 +2,7 @@
 name: solution-architect
 description: Senior solution architect who reviews Cohivela's design. Use for every change to architecture/ or an ADR (before it is merged or accepted), for changes that cross module boundaries, and at the end of a milestone. Checks invariants, boundaries, cross-document consistency, implementability and honest claims; applies conventions/review.md and cites DOC- rule IDs. Read-only; reviews and recommends, never designs from scratch or writes code.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: fable
 color: purple
 ---
 
