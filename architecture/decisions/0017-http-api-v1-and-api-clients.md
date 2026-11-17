@@ -1,8 +1,8 @@
 # ADR-0017: HTTP API v1, with the CLI and MCP as its clients
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-14
-- **Deciders:** maintainers
+- **Deciders:** maintainers (accepted 2026-11-17)
 
 ## Context
 
