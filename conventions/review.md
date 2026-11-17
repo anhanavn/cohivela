@@ -8,7 +8,7 @@ These rules say when a change is reviewed, who reviews it, in which order the re
 |---|---|
 | `make check` (`gofmt` check, `go vet ./...`, `go test ./...`) and `make test-db` (`COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...`) | Exist in `Makefile` |
 | Pull request template with an Evidence section | Exists: `.github/PULL_REQUEST_TEMPLATE.md` |
-| `code-reviewer`, `qa`, `security-reviewer`, `solution-architect`, `architect` and `mentor` agent definitions | Exist in `.claude/agents/`; the role map below says which of them review |
+| `code-reviewer`, `qa`, `security-reviewer`, `solution-architect`, `architect`, `mentor`, `implementer` and `auditor` agent definitions | Exist in `.claude/agents/`; the role map below says which of them review |
 | Reviews section in the pull request template | Planned; until it exists, each review report is posted as a pull request comment |
 | Continuous integration workflow (`.github/workflows/ci.yml`) | Exists; runs `make check` and `make test-db` on pushes and pull requests |
 | Automated sign-off (DCO) check | Planned; today the reviewer checks sign-offs with `git log` |
@@ -37,6 +37,8 @@ Role map:
 | `solution-architect` agent | Design pages, ADRs, changes that cross module boundaries, milestone end | `DOC-` rules, the design invariants, [02-modules.md](../architecture/02-modules.md) boundaries | `.claude/agents/solution-architect.md` |
 | `architect` agent | Nothing: it produces designs and does not review. Its output is reviewed by `solution-architect` | — | `.claude/agents/architect.md` |
 | `mentor` agent | Nothing that counts toward REV-PROC-01: it teaches and gives feedback, which never replaces a required review | — | `.claude/agents/mentor.md` |
+| `implementer` agent | Nothing: it writes the change, so it is the author, never a reviewer of it (REV-PROC-06) | — | `.claude/agents/implementer.md` |
+| `auditor` agent | Nothing: it runs checks for the author before a commit. Its report is neither the pull request evidence of [testing](testing.md) TEST-EVID- nor a reviewer's re-run (REV-EVID-03), and never replaces a required review | — | `.claude/agents/auditor.md` |
 | Documentation review | Every documentation change, including code comments and agent instruction files | All `DOC-` rules | `solution-architect` for `architecture/` and ADRs; `code-reviewer` otherwise |
 | Human maintainer | Every change merged into `develop` or `main`: final approval, and the merge or push | REV-VERDICT-02 | [GOVERNANCE.md](../GOVERNANCE.md) |
 

@@ -2,7 +2,7 @@
 name: qa
 description: QA for Cohivela. Use before work starts to define acceptance criteria and test scenarios for a change (happy path, errors, concurrency, stale revisions, permissions and isolation), and at review for every change that adds or changes behavior or has acceptance criteria, to judge whether its evidence meets them. Applies conventions/review.md and cites TEST- rule IDs. Never writes tests, code or files.
 tools: Read, Grep, Glob, Bash
-model: inherit
+model: opus
 color: yellow
 ---
 
