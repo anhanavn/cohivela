@@ -38,7 +38,7 @@ func TestDiscoverIssuerSeparatesAnIssuerThatIsDownFromADocumentThatCannotBeUsed(
 			t.Parallel()
 			iss := httpapitest.NewIssuer(t)
 			tt.setup(iss)
-			x := New(Options{
+			x := New(t.Context(), Options{
 				Logger: discardLogger(), Clock: newManualClock(), IDs: ids.UUIDv7{},
 				OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID, OIDCTransport: iss.Transport(),
 			})
@@ -70,7 +70,7 @@ func TestDiscoverIssuerSeparatesAnIssuerThatIsDownFromADocumentThatCannotBeUsed(
 
 func TestDiscoverIssuerWithoutAnIssuerIsAConfigurationError(t *testing.T) {
 	t.Parallel()
-	err := New(Options{Logger: discardLogger(), Clock: newManualClock(), IDs: ids.UUIDv7{}}).DiscoverIssuer(oidcCtx(t))
+	err := New(t.Context(), Options{Logger: discardLogger(), Clock: newManualClock(), IDs: ids.UUIDv7{}}).DiscoverIssuer(oidcCtx(t))
 	if e, ok := errors.AsType[*errs.Error](err); !ok || e.Kind != errs.Invalid || e.Detail["variable"] != "COHIVELA_OIDC_ISSUER" || e.Detail["rule"] != "required" {
 		t.Errorf("DiscoverIssuer = %v, want invalid: COHIVELA_OIDC_ISSUER required", err)
 	}
@@ -79,7 +79,7 @@ func TestDiscoverIssuerWithoutAnIssuerIsAConfigurationError(t *testing.T) {
 func TestDiscoveryAtStartMakesIDTokensVerifiable(t *testing.T) {
 	t.Parallel()
 	iss := httpapitest.NewIssuer(t)
-	x := New(Options{
+	x := New(t.Context(), Options{
 		Logger: discardLogger(), Clock: newManualClock(), IDs: ids.UUIDv7{},
 		OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID, OIDCTransport: iss.Transport(),
 	})

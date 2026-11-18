@@ -59,7 +59,8 @@ type Options struct {
 	// StepUpMaxAge is how old an ID token's auth_time may be for a step-up
 	// operation (§9.3); an age of exactly this passes. serve sets it from
 	// COHIVELA_STEP_UP_MAX_AGE, within 1m to 60m. Left at zero it admits only an
-	// auth_time equal to the current time: the handler fails closed.
+	// auth_time from now to 60 seconds ahead (the allowed clock skew), never a
+	// past login.
 	StepUpMaxAge time.Duration
 }
 
@@ -77,10 +78,11 @@ type api struct {
 	perPrincipal *limiter
 }
 
-// NewHandler returns the API's handler with every layer of §9.7 applied.
-func NewHandler(o Options) http.Handler { return newAPI(o).handler() }
+// NewHandler returns the API's handler with every layer of §9.7 applied. ctx is
+// the process's context, as for New.
+func NewHandler(ctx context.Context, o Options) http.Handler { return newAPI(ctx, o).handler() }
 
-func newAPI(o Options) *api {
+func newAPI(ctx context.Context, o Options) *api {
 	a := &api{
 		svc: o.Services, ready: o.Ready, log: o.Logger, clock: o.Clock, ids: o.IDs, trusted: o.TrustedProxies,
 		stepUpMaxAge: o.StepUpMaxAge,
@@ -89,7 +91,7 @@ func newAPI(o Options) *api {
 		perPrincipal: newLimiter(o.Clock, perPrincipalRate, perPrincipalBurst, limiterKeys),
 	}
 	if o.OIDCIssuer != "" {
-		a.verifier = newOIDCVerifier(o.OIDCIssuer, o.OIDCClientID, o.Clock, o.OIDCTransport, o.Logger)
+		a.verifier = newOIDCVerifier(ctx, o.OIDCIssuer, o.OIDCClientID, o.Clock, o.OIDCTransport, o.Logger)
 	}
 	return a
 }
@@ -98,13 +100,17 @@ func newAPI(o Options) *api {
 // that needs the issuer. Use NewHandler when there is no such step.
 type API struct{ a *api }
 
-// New returns the API for o.
-func New(o Options) *API { return &API{a: newAPI(o)} }
+// New returns the API for o. ctx is the process's context (serve's signal
+// context), never a request's: the OIDC verifier keeps its values, without its
+// cancellation, for the key set and the lazy discovery attempts, which outlive
+// every request (see oidcVerifier.process).
+func New(ctx context.Context, o Options) *API { return &API{a: newAPI(ctx, o)} }
 
 // Handler returns the API's handler with every layer of §9.7 applied.
 func (x *API) Handler() http.Handler { return x.a.handler() }
 
-// DiscoverIssuer reads the issuer's discovery document now (§9.3). It returns
+// DiscoverIssuer reads the issuer's discovery document now (§9.3). ctx ends the
+// read: serve passes its signal context with the start timeout. It returns
 // nil when the document is usable, and then ID tokens can be verified. Its two
 // failures differ in what serve does with them: errs.Unavailable when the issuer
 // cannot be reached, which the server survives (it retries when an ID token needs

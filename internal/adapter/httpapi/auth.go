@@ -21,7 +21,8 @@ type workspaceHandler func(w http.ResponseWriter, r *http.Request, actor tenancy
 // each outcome.
 type idTokenVerifier interface {
 	// Available returns nil when discovery has succeeded, trying it first when
-	// the spacing of the lazy retries allows (§9.3).
+	// the spacing of the lazy retries allows (§9.3). The attempt belongs to the
+	// process, so it does not end with ctx, the request's.
 	Available(ctx context.Context) error
 	// Verify checks a raw ID token without touching the database. A refusal is
 	// an error that idTokenFailureReason reads.

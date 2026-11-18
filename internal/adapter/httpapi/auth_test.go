@@ -299,7 +299,7 @@ func newIDFixture(t *testing.T) *idFixture {
 	t.Helper()
 	iss := httpapitest.NewIssuer(t)
 	logs, clk := &syncBuffer{}, newManualClock()
-	h := NewHandler(Options{
+	h := NewHandler(t.Context(), Options{
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)), Clock: clk, IDs: ids.UUIDv7{},
 		OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID, OIDCTransport: iss.Transport(), StepUpMaxAge: DefaultStepUpMaxAge,
 	})
@@ -489,6 +489,12 @@ func TestRecentLoginAcceptsAnAgeUpToTheMaxAgeAndSkewUpToSixtySeconds(t *testing.
 		{"no auth_time at all", time.Time{}, 10 * time.Minute, false},
 		{"an auth_time of the epoch", time.Unix(0, 0).UTC(), 10 * time.Minute, false},
 		{"no auth_time even for the largest max age", time.Time{}, time.Hour, false},
+		// Options.StepUpMaxAge left at zero: only from now to 60 seconds ahead.
+		{"a zero max age admits a login this instant", now, 0, true},
+		{"a zero max age admits a login 60 seconds ahead", now.Add(60 * time.Second), 0, true},
+		{"a zero max age refuses a login a nanosecond ago", now.Add(-time.Nanosecond), 0, false},
+		{"a zero max age refuses a login 61 seconds ahead", now.Add(61 * time.Second), 0, false},
+		{"a zero max age refuses no auth_time", time.Time{}, 0, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

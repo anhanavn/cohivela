@@ -149,6 +149,17 @@ type oidcVerifier struct {
 	egress   *egress
 	client   *http.Client
 
+	// process is the verifier's one long-lived context: the context serve gives
+	// the API, without its cancellation. It carries the process's values and none
+	// of a request's. Every lazy discovery attempt and the key set run on it, never
+	// on the context of the request that happens to need them.
+	//
+	// GO-CTX-02 exception: go-oidc's RemoteKeySet takes one context when it is
+	// built and uses it for every later JWKS fetch, so that context must outlive
+	// any request. Nothing here ends on it: the client's 10-second timeout bounds
+	// each request to the issuer.
+	process context.Context
+
 	ready atomic.Pointer[discovered] // set once, by the first successful discovery
 
 	mu         sync.Mutex // guards the three fields below
@@ -158,26 +169,35 @@ type oidcVerifier struct {
 }
 
 // newOIDCVerifier returns a verifier for tokens of issuer (an https URL, as
-// settings.go validates it) issued to clientID. A nil base is the production
-// transport: system roots, TLS 1.2 or later. Tests pass the transport of their
-// fake issuer. Each request to the issuer logs one line to log (target and
-// outcome only, see loggedEgress); a nil log logs nothing.
-func newOIDCVerifier(issuer, clientID string, clk clock.Clock, base http.RoundTripper, log *slog.Logger) *oidcVerifier {
+// settings.go validates it) issued to clientID. ctx is the process's context:
+// the verifier keeps its values and not its cancellation, for the key set and
+// for lazy discovery attempts (see oidcVerifier.process); a request's context
+// must never be passed. A nil base is the production transport: system roots,
+// TLS 1.2 or later. Tests pass the transport of their fake issuer. Each request
+// to the issuer logs one line to log (target and outcome only, see
+// loggedEgress); a nil log logs nothing.
+func newOIDCVerifier(ctx context.Context, issuer, clientID string, clk clock.Clock, base http.RoundTripper, log *slog.Logger) *oidcVerifier {
 	e := newEgress(base, clk, issuer)
 	var rt http.RoundTripper = e
 	if log != nil {
 		rt = &loggedEgress{e: e, log: log}
 	}
-	return &oidcVerifier{issuer: issuer, clientID: clientID, clock: clk, egress: e, client: newEgressClient(rt)}
+	return &oidcVerifier{
+		issuer: issuer, clientID: clientID, clock: clk, egress: e, client: newEgressClient(rt),
+		process: context.WithoutCancel(ctx),
+	}
 }
 
 // Discover fetches the issuer's discovery document now, unless an earlier call
 // has already succeeded, and returns nil once the verifier can verify tokens.
-// The error wraps errIssuerUnreachable when the issuer could not be reached
-// (a network error or an HTTP status other than 200) and errIssuerUnusable
-// when a document was fetched that cannot be used. It ignores the ten-second
-// spacing of the lazy retries, which it also counts as an attempt, and does not
-// wait for an attempt that another call has in flight: that is unreachable.
+// ctx is the caller's, and it ends the fetch: serve passes its signal context
+// with the start timeout. The error wraps errIssuerUnreachable when the issuer
+// could not be reached (a network error, an end of ctx, or an HTTP status other
+// than 200) and errIssuerUnusable when a document was fetched that cannot be
+// used. It ignores the ten-second spacing of the lazy retries, which it also
+// counts as an attempt, and does not wait for an attempt that another call has
+// in flight: that is unreachable. The key set it builds runs on the verifier's
+// own context, never on ctx.
 func (v *oidcVerifier) Discover(ctx context.Context) error {
 	_, err := v.try(ctx, false)
 	return err
@@ -188,8 +208,14 @@ func (v *oidcVerifier) Discover(ctx context.Context) error {
 // Verify can check tokens, and otherwise the error Discover gives, or one for
 // "not attempted" when the spacing or another caller's attempt in flight kept
 // this call from trying. It never waits for another caller's attempt.
-func (v *oidcVerifier) Available(ctx context.Context) error {
-	_, err := v.try(ctx, true)
+//
+// The attempt belongs to the process and not to the request that made it, so it
+// runs on the verifier's own context and ignores the request's: a client that
+// hangs up cannot fail it. The request that made it waits for it, for at most
+// the client's 10-second timeout. That is why the request's context is not
+// used here.
+func (v *oidcVerifier) Available(context.Context) error {
+	_, err := v.try(v.process, true)
 	return err
 }
 
@@ -200,16 +226,18 @@ func (v *oidcVerifier) Available(ctx context.Context) error {
 // not succeeded. A request context that ends gives that context's error
 // instead.
 //
-// The order is: the token's shape and its alg against the fixed allow-list,
-// both before the issuer is contacted; discovery (retried at most once every ten
-// seconds, never waiting for another caller's attempt); go-oidc; then the checks
-// of §9.3 that go-oidc does not make.
+// The order is: the token's shape, its alg against the fixed allow-list and its
+// typ, all before the issuer is contacted; discovery (retried at most once every
+// ten seconds, never waiting for another caller's attempt, and on the
+// verifier's own context); go-oidc; then the checks of §9.3 that go-oidc does
+// not make. ctx is the request's and serves go-oidc: it ends a wait for the
+// key set.
 func (v *oidcVerifier) Verify(ctx context.Context, raw string) (VerifiedIDToken, error) {
-	alg, err := headerAlg(raw)
+	alg, err := checkHeader(raw)
 	if err != nil {
 		return VerifiedIDToken{}, err
 	}
-	d, err := v.try(ctx, true)
+	d, err := v.try(v.process, true) // the request's ctx is for d.verifier below
 	if err != nil {
 		return VerifiedIDToken{}, refuse(reasonIssuerUnavailable, err)
 	}
@@ -296,14 +324,15 @@ func numericDate(raw json.RawMessage) (time.Time, bool) {
 	return time.Unix(int64(math.Floor(f)), 0).UTC(), true
 }
 
-// headerAlg checks that raw has the shape of a compact JWS and returns the alg
+// checkHeader checks that raw has the shape of a compact JWS and returns the alg
 // of its JOSE header, which must be one of RS256, PS256 and ES256: none, the
-// HMAC algorithms and the rest never reach go-oidc. It is cheap and makes no
-// network call, so it runs first. The shape is exactly three base64url
-// segments of a token of at most 16 KiB; the alphabet check also keeps a JSON
-// serialization (which go-jose would parse) and whitespace (which it would
-// strip) out.
-func headerAlg(raw string) (string, error) {
+// HMAC algorithms and the rest never reach go-oidc. A typ of an OAuth access
+// token (at+jwt, RFC 9068 §4) is refused too: an access token is not an ID
+// token, whatever else it carries. It is cheap and makes no network call, so it
+// runs first. The shape is exactly three base64url segments of a token of at
+// most 16 KiB; the alphabet check also keeps a JSON serialization (which
+// go-jose would parse) and whitespace (which it would strip) out.
+func checkHeader(raw string) (string, error) {
 	if len(raw) > maxIDTokenBytes || strings.Count(raw, ".") != 2 || !compactAlphabet(raw) {
 		return "", refuse(reasonMalformedIDToken, nil)
 	}
@@ -312,8 +341,8 @@ func headerAlg(raw string) (string, error) {
 	if err != nil {
 		return "", refuse(reasonMalformedIDToken, nil)
 	}
-	// A map, so that the member is "alg" exactly, as go-jose reads it, and not
-	// any spelling of it that encoding/json would match.
+	// A map, so that the members are "alg" and "typ" exactly, as go-jose reads
+	// them, and not any spelling that encoding/json would match.
 	var header map[string]json.RawMessage
 	if err := json.Unmarshal(headerJSON, &header); err != nil {
 		return "", refuse(reasonMalformedIDToken, nil)
@@ -325,9 +354,19 @@ func headerAlg(raw string) (string, error) {
 	}
 	switch alg {
 	case oidc.RS256, oidc.PS256, oidc.ES256:
-		return alg, nil
+	default:
+		return "", refuse(reasonAlgNotAllowed, nil)
 	}
-	return "", refuse(reasonAlgNotAllowed, nil)
+	// The media type may be written with or without "application/", in any case
+	// (RFC 7515 §4.1.9). A typ that is not a string is not an access token's.
+	var typ string
+	if json.Unmarshal(header["typ"], &typ) == nil {
+		switch strings.ToLower(typ) {
+		case "at+jwt", "application/at+jwt":
+			return "", refuse(reasonIDTokenRejected, nil)
+		}
+	}
+	return alg, nil
 }
 
 // compactAlphabet reports whether s holds only base64url characters and dots.
@@ -343,10 +382,12 @@ func compactAlphabet(s string) bool {
 }
 
 // try returns the result of discovery, attempting it when it has not succeeded.
-// With spaced it respects the ten-second interval between attempts; either way
-// at most one attempt is in flight and a caller that cannot attempt gets an
-// error at once instead of waiting for the one that can.
-func (v *oidcVerifier) try(ctx context.Context, spaced bool) (*discovered, error) {
+// fetchCtx is the context of the fetch of the document: the caller's at start,
+// the verifier's own for a lazy attempt. With spaced it respects the ten-second
+// interval between attempts; either way at most one attempt is in flight and a
+// caller that cannot attempt gets an error at once instead of waiting for the
+// one that can.
+func (v *oidcVerifier) try(fetchCtx context.Context, spaced bool) (*discovered, error) {
 	if d := v.ready.Load(); d != nil {
 		return d, nil
 	}
@@ -357,7 +398,7 @@ func (v *oidcVerifier) try(ctx context.Context, spaced bool) (*discovered, error
 		return nil, discoveryFailure(errIssuerUnreachable, "not_attempted", nil)
 	}
 	defer v.release()
-	d, err := v.discover(ctx)
+	d, err := v.discover(fetchCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -387,11 +428,40 @@ func (v *oidcVerifier) release() {
 	v.attempting, v.tried, v.lastTry = false, true, v.clock.Now()
 }
 
-// discoveryDocument is the part of the discovery document Cohivela reads.
+// discoveryDocument is the part of the discovery document Cohivela reads, each
+// member read by its exact name.
 type discoveryDocument struct {
-	Issuer  string   `json:"issuer"`
-	JWKSURI string   `json:"jwks_uri"`
-	Algs    []string `json:"id_token_signing_alg_values_supported"`
+	Issuer  string
+	JWKSURI string
+	Algs    []string
+}
+
+// parseDiscoveryDocument reads the three members Cohivela uses. They are found by
+// their exact names ("issuer", not "Issuer"), as the claims and the JOSE header
+// are: decoding into a struct with encoding/json would take any spelling, and
+// let a second, differently cased member decide which issuer the document names.
+// A member that is absent is left empty; one of the wrong type is an error.
+func parseDiscoveryDocument(body []byte) (discoveryDocument, error) {
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(body, &members); err != nil {
+		return discoveryDocument{}, err
+	}
+	var doc discoveryDocument
+	for _, m := range []struct {
+		name string
+		dst  any
+	}{
+		{"issuer", &doc.Issuer},
+		{"jwks_uri", &doc.JWKSURI},
+		{"id_token_signing_alg_values_supported", &doc.Algs},
+	} {
+		if raw, ok := members[m.name]; ok {
+			if err := json.Unmarshal(raw, m.dst); err != nil {
+				return discoveryDocument{}, err
+			}
+		}
+	}
+	return doc, nil
 }
 
 // discover fetches and checks the discovery document and builds the verifier
@@ -399,15 +469,12 @@ type discoveryDocument struct {
 // itself, through the egress client, so that every request to the issuer obeys
 // §9.3.
 //
-// The attempt belongs to the process, not to the request that triggered it, so
-// it runs on the request's context without its cancellation: a client that hangs
-// up must not be able to fail every attempt, and the client's 10-second timeout
-// bounds it. The key set keeps this context for all its later fetches, which
-// is why it must not be one that ends with the request (go-oidc's key set also
-// drops cancellation itself).
-func (v *oidcVerifier) discover(ctx context.Context) (*discovered, error) {
-	ctx = context.WithoutCancel(ctx)
-	doc, err := v.fetchDocument(ctx)
+// fetchCtx ends the fetch of the document and nothing after it. The key set is
+// built on the verifier's own context, which it keeps for all its later fetches
+// (see oidcVerifier.process), so it must not be one that ends with a request or
+// with the start-up timeout.
+func (v *oidcVerifier) discover(fetchCtx context.Context) (*discovered, error) {
+	doc, err := v.fetchDocument(fetchCtx)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +491,7 @@ func (v *oidcVerifier) discover(ctx context.Context) (*discovered, error) {
 	if err := v.egress.allowJWKS(doc.JWKSURI); err != nil {
 		return nil, discoveryFailure(errIssuerUnusable, "jwks_uri_invalid", err)
 	}
-	keys := oidc.NewRemoteKeySet(oidc.ClientContext(ctx, v.client), doc.JWKSURI)
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(v.process, v.client), doc.JWKSURI)
 	verifier := oidc.NewVerifier(v.issuer, keys, &oidc.Config{
 		ClientID:             v.clientID,
 		SupportedSigningAlgs: algs,
@@ -434,7 +501,8 @@ func (v *oidcVerifier) discover(ctx context.Context) (*discovered, error) {
 }
 
 // fetchDocument GETs the discovery document. A failure to get an answer is
-// unreachable; an answer that cannot be read as a document is unusable.
+// unreachable, whether the network failed or ctx ended; an answer that cannot be
+// read as a document is unusable.
 func (v *oidcVerifier) fetchDocument(ctx context.Context) (discoveryDocument, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(v.issuer, "/")+discoveryPath, nil)
 	if err != nil {
@@ -457,8 +525,8 @@ func (v *oidcVerifier) fetchDocument(ctx context.Context) (discoveryDocument, er
 	case err != nil:
 		return discoveryDocument{}, discoveryFailure(errIssuerUnreachable, "request_failed", err)
 	}
-	var doc discoveryDocument
-	if err := json.Unmarshal(body, &doc); err != nil {
+	doc, err := parseDiscoveryDocument(body)
+	if err != nil {
 		return discoveryDocument{}, discoveryFailure(errIssuerUnusable, "malformed_document", err)
 	}
 	return doc, nil

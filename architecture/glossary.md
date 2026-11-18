@@ -17,7 +17,7 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Declared dependency** | An explicit link from a decision record to a dependency key it relies on |
 | **Dependency key** | Opaque, stable name of something a decision relies on, such as `contract:reserve-ip-api` |
 | **Dependency version** | An append-only recorded fact that a dependency had a given content hash at a given time. Recorded, never detected |
-| **Discovery** | In server mode, the server's one read per process of the OIDC issuer's `/.well-known/openid-configuration` document, which gives its key set and signing algorithms; ID tokens cannot be verified before it has succeeded ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
+| **Discovery** | In server mode, the server's first successful read, kept for the life of the process, of the OIDC issuer's `/.well-known/openid-configuration` document, which gives its key set and signing algorithms; ID tokens cannot be verified before it has succeeded ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Expected revision** | The revision a write was based on. A mismatch fails with `revision_conflict` instead of overwriting |
 | **Human decision** | `accept` or `reject` of one exact revision and content hash, by a human, final |
 | **ID token** | In server mode, the signed OIDC token that proves a person's login. The server verifies it against the configured issuer and reads `sub` (who) and `auth_time` (when they last logged in) from it ([§9.3](09-server-mode.md#93-identities-and-credentials)) |

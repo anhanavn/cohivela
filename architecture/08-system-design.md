@@ -159,7 +159,7 @@ flowchart TB
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
 | `adapter/cli` | — | `app` services, `adapter/wire`, `adapter/httpapi` (`serve`) | `cmd/cohivela` |
-| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons) | `adapter/cli` (`serve`) |
+| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons, `RequireKind`, identity limits) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
 | `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | `idempotency`, `postgres`, `hashing` | adapters (resolve actor), app |
@@ -252,7 +252,7 @@ flowchart TB
   cli & mcp --> tenancy & task & decision & validity & brief
   cli & mcp --> wire
   cli --> http
-  http --> app & wire & tenancy & errs & config & clock & ids
+  http --> app & wire & tenancy & errs & config & clock & ids & text
   wire --> tenancy & task & decision & validity & brief & errs
   app --> tenancy & task & decision & validity & brief & pg & ids & clock & migr & config
   brief --> task & decision & validity & tenancy
@@ -273,7 +273,7 @@ Forbidden edges (enforced):
 | A domain module must not import another domain module, **except** `brief → task, decision, validity`, `validity → decision`, and any module `→ tenancy` | Keeps the module call graph of [§8.3](#83-hld-3--components) |
 | Adapters must not import `platform/postgres` or `platform/idempotency` | Adapters reach the database only through services |
 
-Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles; only `app` **constructs** services.
+Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles, parse tokens, read the reason of a failed authentication, require an actor kind and read the identity limits; only `app` **constructs** services.
 
 ## 8.7 LLD 2 — Types per module
 

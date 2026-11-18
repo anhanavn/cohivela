@@ -171,9 +171,19 @@ const (
 // and the outcome, both fixed words. It never logs a URL, the text of an error
 // (which for a request error repeats the URL), a header or a body, so a token
 // or a query cannot reach the log through it (GO-LOG-02).
+//
+// The one exception to one line per attempt is a refused request for the key
+// set: go-oidc asks again after every signature failure, so a flood of tokens
+// with unknown key IDs would write a line each. At most one such line is
+// written per jwksMinInterval, on the egress's clock; a request the limit
+// refused was never sent, so the line is not lost information.
 type loggedEgress struct {
 	e   *egress
 	log *slog.Logger
+
+	mu            sync.Mutex // guards the two fields below
+	refusedLogged bool       // a refused JWKS line has been written
+	refusedAt     time.Time  // when the last one was written
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -184,6 +194,9 @@ func (l *loggedEgress) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch {
 	case isRefusal(err):
 		outcome, level = outcomeRefused, slog.LevelWarn
+		if target == targetJWKS && !l.refusedLineDue() {
+			return resp, err
+		}
 	case err != nil:
 		outcome, level = outcomeError, slog.LevelWarn
 	case resp.StatusCode != http.StatusOK:
@@ -191,6 +204,19 @@ func (l *loggedEgress) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	l.log.LogAttrs(req.Context(), level, "issuer request", slog.String("target", target), slog.String("outcome", outcome))
 	return resp, err
+}
+
+// refusedLineDue reports whether a refused JWKS line may be written now, and if
+// so starts the window in which no other may.
+func (l *loggedEgress) refusedLineDue() bool {
+	now := l.e.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.refusedLogged && now.Sub(l.refusedAt) < jwksMinInterval {
+		return false
+	}
+	l.refusedLogged, l.refusedAt = true, now
+	return true
 }
 
 // isRefusal reports whether err is one of the egress's own refusals, as opposed

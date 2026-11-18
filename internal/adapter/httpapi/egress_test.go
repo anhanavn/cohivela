@@ -785,3 +785,113 @@ func TestLoggedEgressLogsOneLinePerAttemptWithItsTargetAndOutcomeOnly(t *testing
 		})
 	}
 }
+
+// outcomeLines is the target and outcome of each log line, as "target/outcome".
+func outcomeLines(t *testing.T, logs *syncBuffer) []string {
+	t.Helper()
+	var out []string
+	for _, line := range logs.lines(t) {
+		out = append(out, line["target"].(string)+"/"+line["outcome"].(string))
+	}
+	return out
+}
+
+// go-oidc asks for the key set again after every signature failure, and the
+// egress refuses all but one request a minute: the log must not get a line for
+// each of them.
+func TestLoggedEgressWritesOneRefusedKeySetLinePerWindow(t *testing.T) {
+	t.Parallel()
+	clk := newManualClock()
+	const jwksURL = egressTestIssuer + "/keys"
+	e := newEgress(&fakeBase{}, clk, egressTestIssuer)
+	if err := e.allowJWKS(jwksURL); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	client := newEgressClient(&loggedEgress{e: e, log: slog.New(slog.NewJSONHandler(logs, nil))})
+	get := func() error { _, _, err := egressGet(client, jwksURL); return err }
+	refused := func(n int) {
+		t.Helper()
+		for range n {
+			if err := get(); !errors.Is(err, errEgressJWKSRate) {
+				t.Fatalf("request = %v, want %v", err, errEgressJWKSRate)
+			}
+		}
+	}
+
+	if err := get(); err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	refused(100)
+	if got, want := outcomeLines(t, logs), []string{"jwks/ok", "jwks/refused"}; !slices.Equal(got, want) {
+		t.Fatalf("after 100 refused requests in one window, log = %v, want %v", got, want)
+	}
+
+	clk.advance(jwksMinInterval - time.Millisecond)
+	refused(1)
+	if got := len(outcomeLines(t, logs)); got != 2 {
+		t.Errorf("a refusal 59.999 s after the first refused line wrote a line: log has %d lines, want 2", got)
+	}
+
+	clk.advance(time.Millisecond) // 60 s: the gate reopens, and so does the log's window
+	if err := get(); err != nil {
+		t.Fatalf("request after the gate reopened: %v", err)
+	}
+	refused(1)
+	refused(100)
+	if got, want := outcomeLines(t, logs), []string{"jwks/ok", "jwks/refused", "jwks/ok", "jwks/refused"}; !slices.Equal(got, want) {
+		t.Errorf("after the window, log = %v, want %v: the ok line is never held back and a refusal logs again once", got, want)
+	}
+}
+
+// Only a refused key set request is held back. Every other attempt keeps its line.
+func TestLoggedEgressLogsEveryOtherAttempt(t *testing.T) {
+	t.Parallel()
+	const (
+		discoveryURL = egressTestIssuer + discoveryPath
+		jwksURL      = egressTestIssuer + "/keys"
+		attempts     = 5
+	)
+	answer := func(code int) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: code, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		})
+	}
+	broken := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("connection refused") })
+	tests := []struct {
+		name    string
+		base    http.RoundTripper
+		url     string
+		gap     time.Duration // between attempts; the key set is limited to one a minute
+		outcome string
+		target  string
+	}{
+		{"served discovery documents", answer(200), discoveryURL, 0, "ok", "discovery"},
+		{"discovery documents answered with another status", answer(503), discoveryURL, 0, "status", "discovery"},
+		{"discovery requests that cannot be sent", broken, discoveryURL, 0, "error", "discovery"},
+		{"discovery requests to a host that is not allowed", answer(200), "https://other.example.com/x", 0, "refused", "discovery"},
+		{"key sets served a minute apart", answer(200), jwksURL, jwksMinInterval, "ok", "jwks"},
+		{"key sets answered with another status a minute apart", answer(404), jwksURL, jwksMinInterval, "status", "jwks"},
+		{"key set requests that cannot be sent, a minute apart", broken, jwksURL, jwksMinInterval, "error", "jwks"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clk := newManualClock()
+			e := newEgress(tt.base, clk, egressTestIssuer)
+			if err := e.allowJWKS(jwksURL); err != nil {
+				t.Fatal(err)
+			}
+			logs := &syncBuffer{}
+			client := newEgressClient(&loggedEgress{e: e, log: slog.New(slog.NewJSONHandler(logs, nil))})
+			for range attempts {
+				clk.advance(tt.gap)
+				_, _, _ = egressGet(client, tt.url)
+			}
+			want := slices.Repeat([]string{tt.target + "/" + tt.outcome}, attempts)
+			if got := outcomeLines(t, logs); !slices.Equal(got, want) {
+				t.Errorf("log = %v, want one line per attempt: %v", got, want)
+			}
+		})
+	}
+}

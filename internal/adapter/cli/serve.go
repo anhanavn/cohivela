@@ -18,7 +18,8 @@ import (
 )
 
 // startTimeout bounds connecting to the database and the start-up checks, and
-// the start-up read of the issuer's discovery document.
+// the start-up read of the issuer's discovery document, each with its own
+// timer.
 const startTimeout = 10 * time.Second
 
 // serveDeps are what serve takes from its caller besides the configuration. The
@@ -63,7 +64,7 @@ func runServe(ctx context.Context, cfg config.Config, args []string, stderr io.W
 	if deps.clock != nil {
 		clk = deps.clock
 	}
-	api := httpapi.New(httpapi.Options{
+	api := httpapi.New(ctx, httpapi.Options{
 		Services: svc, Ready: svc.Ready, Logger: logger,
 		Clock: clk, IDs: ids.UUIDv7{}, TrustedProxies: settings.TrustedProxies,
 		OIDCIssuer: settings.OIDCIssuer, OIDCClientID: settings.OIDCClientID, OIDCTransport: deps.oidcTransport,
@@ -95,8 +96,10 @@ func runServe(ctx context.Context, cfg config.Config, args []string, stderr io.W
 // a retry that an ID token triggers succeeds. A document that was fetched but
 // cannot be used is the error that ends the start: errs.Invalid.
 //
-// The context is the process's, which carries no request values: the key set
-// of the verifier keeps it for every later fetch.
+// ctx is the process's context, and the timeout and a signal end the read of
+// the document. What the read builds, the verifier's key set, does not run on
+// it: the verifier keeps the context that httpapi.New was given, without its
+// cancellation, for the key set and every later fetch.
 func discoverIssuer(ctx context.Context, api *httpapi.API, logger *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()

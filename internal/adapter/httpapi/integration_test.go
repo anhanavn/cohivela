@@ -78,7 +78,7 @@ func (f fixture) serverWith(t *testing.T, clk *manualClock, o Options) (*httptes
 	t.Helper()
 	logs := &syncBuffer{}
 	o.Services, o.Ready, o.Logger, o.Clock, o.IDs = f.svc, f.svc.Ready, slog.New(slog.NewJSONHandler(logs, nil)), clk, ids.UUIDv7{}
-	srv := httptest.NewServer(NewHandler(o))
+	srv := httptest.NewServer(NewHandler(t.Context(), o))
 	t.Cleanup(srv.Close)
 	return srv, logs
 }
@@ -513,7 +513,7 @@ func (p *stepUpProbe) handle(w http.ResponseWriter, _ *http.Request, _ tenancy.A
 func (f fixture) stepUpServer(t *testing.T, iss *httpapitest.Issuer, clk *manualClock, maxAge time.Duration) (*httptest.Server, *syncBuffer, *stepUpProbe) {
 	t.Helper()
 	logs, probe := &syncBuffer{}, &stepUpProbe{}
-	a := newAPI(Options{
+	a := newAPI(t.Context(), Options{
 		Services: f.svc, Ready: f.svc.Ready, Logger: slog.New(slog.NewJSONHandler(logs, nil)), Clock: clk, IDs: ids.UUIDv7{},
 		OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID, OIDCTransport: iss.Transport(), StepUpMaxAge: maxAge,
 	})
