@@ -60,7 +60,7 @@ func newVerifierFixture(t testing.TB) *verifierFixture {
 	t.Helper()
 	iss := httpapitest.NewIssuer(t)
 	clk := newManualClock()
-	return &verifierFixture{t: t, iss: iss, clk: clk, v: newOIDCVerifier(iss.URL(), iss.ClientID, clk, iss.Transport())}
+	return &verifierFixture{t: t, iss: iss, clk: clk, v: newOIDCVerifier(iss.URL(), iss.ClientID, clk, iss.Transport(), nil)}
 }
 
 // token mints a token of the fake issuer at the fixture's time, with the
@@ -653,7 +653,7 @@ func TestDiscoverReportsAnUnreachableIssuer(t *testing.T) {
 		down := roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("connection refused " + oidcCanary)
 		})
-		v := newOIDCVerifier("https://issuer.example.com", "cohivela-test", clk, down)
+		v := newOIDCVerifier("https://issuer.example.com", "cohivela-test", clk, down, nil)
 		err := v.Discover(oidcCtx(t))
 		if !errors.Is(err, errIssuerUnreachable) || discoveryRule(err) != "request_failed" {
 			t.Fatalf("Discover = %v, want an unreachable issuer, rule request_failed", err)
@@ -892,7 +892,7 @@ func TestDiscoverBuildsTheURLFromAnIssuerWithATrailingSlash(t *testing.T) {
 	clk := newManualClock()
 	slashed := iss.URL() + "/"
 	iss.SetDiscovery(func(doc map[string]any) { doc["issuer"] = slashed })
-	v := newOIDCVerifier(slashed, iss.ClientID, clk, iss.Transport())
+	v := newOIDCVerifier(slashed, iss.ClientID, clk, iss.Transport(), nil)
 	raw := iss.Mint(iss.Claims(clk.Now(), map[string]any{"iss": slashed}))
 	got, err := v.Verify(oidcCtx(t), raw)
 	if err != nil || got.Issuer != slashed {
@@ -929,7 +929,7 @@ func TestVerifyRefusesTheSchemelessGoogleIssuer(t *testing.T) {
 		doc["jwks_uri"] = google + httpapitest.JWKSPath
 	})
 	base := rewriteHost{base: iss.Transport(), host: strings.TrimPrefix(iss.URL(), "https://")}
-	v := newOIDCVerifier(google, iss.ClientID, clk, base)
+	v := newOIDCVerifier(google, iss.ClientID, clk, base, nil)
 
 	if got, err := v.Verify(oidcCtx(t), iss.Mint(iss.Claims(clk.Now(), map[string]any{"iss": google}))); err != nil || got.Issuer != google {
 		t.Fatalf("Verify of the exact issuer = %+v, %v, want it accepted", got, err)

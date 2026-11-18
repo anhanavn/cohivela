@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -72,11 +73,12 @@ func newEgress(base http.RoundTripper, clk clock.Clock, issuer string) *egress {
 	return e
 }
 
-// newEgressClient is the client the OIDC verifier uses: it sends through e,
-// times out after 10 seconds and follows no redirect.
-func newEgressClient(e *egress) *http.Client {
+// newEgressClient is the client the OIDC verifier uses: it sends through rt (an
+// egress, possibly inside a loggedEgress), times out after 10 seconds and
+// follows no redirect.
+func newEgressClient(rt http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: e,
+		Transport: rt,
 		Timeout:   egressTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errEgressRedirect
@@ -152,6 +154,69 @@ func (e *egress) admit(req *http.Request) error {
 		e.jwksTried, e.jwksAt = true, now
 	}
 	return nil
+}
+
+// The words of the outbound log line (§9.7): what a request asked for and how
+// the attempt ended.
+const (
+	targetDiscovery = "discovery" // the discovery document
+	targetJWKS      = "jwks"      // the key set at jwks_uri
+	outcomeOK       = "ok"        // the issuer answered 200
+	outcomeStatus   = "status"    // the issuer answered with another status
+	outcomeRefused  = "refused"   // the egress refused the request; nothing was sent
+	outcomeError    = "error"     // the request was sent and no answer came
+)
+
+// loggedEgress logs one line per outbound attempt made through e: the target
+// and the outcome, both fixed words. It never logs a URL, the text of an error
+// (which for a request error repeats the URL), a header or a body, so a token
+// or a query cannot reach the log through it (GO-LOG-02).
+type loggedEgress struct {
+	e   *egress
+	log *slog.Logger
+}
+
+// RoundTrip implements http.RoundTripper.
+func (l *loggedEgress) RoundTrip(req *http.Request) (*http.Response, error) {
+	target := l.e.target(req)
+	resp, err := l.e.RoundTrip(req)
+	outcome, level := outcomeOK, slog.LevelInfo
+	switch {
+	case isRefusal(err):
+		outcome, level = outcomeRefused, slog.LevelWarn
+	case err != nil:
+		outcome, level = outcomeError, slog.LevelWarn
+	case resp.StatusCode != http.StatusOK:
+		outcome, level = outcomeStatus, slog.LevelWarn
+	}
+	l.log.LogAttrs(req.Context(), level, "issuer request", slog.String("target", target), slog.String("outcome", outcome))
+	return resp, err
+}
+
+// isRefusal reports whether err is one of the egress's own refusals, as opposed
+// to a failure of the network.
+func isRefusal(err error) bool {
+	return errors.Is(err, errEgressMethod) || errors.Is(err, errEgressScheme) ||
+		errors.Is(err, errEgressHost) || errors.Is(err, errEgressJWKSRate)
+}
+
+// target names what req asks for: the key set when it is the request for
+// jwks_uri, the discovery document otherwise. Only these two are ever sent.
+func (e *egress) target(req *http.Request) string {
+	u := req.URL
+	if u == nil {
+		return targetDiscovery
+	}
+	host, ok := canonicalHost(u)
+	if !ok {
+		return targetDiscovery
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.jwksHost != "" && host == e.jwksHost && requestPath(u) == e.jwksPath {
+		return targetJWKS
+	}
+	return targetDiscovery
 }
 
 // canonicalHost returns the lower-case host:port of u, with port 443 when it

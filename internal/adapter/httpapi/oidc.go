@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"slices"
@@ -134,7 +135,8 @@ type discovered struct {
 // oidcVerifier verifies the ID tokens of the one configured issuer (§9.3). It
 // reads the issuer's discovery document once per process, with go-oidc
 // verifying the signature and the standard claims against it, and adds the
-// checks go-oidc does not make. It is safe for concurrent use and never logs.
+// checks go-oidc does not make. It is safe for concurrent use. It logs nothing
+// but the one line of each request to the issuer (loggedEgress).
 //
 // go-oidc is used for its key set and its verifier only. It checks the
 // signature before iss, aud and exp, and fetches the JWKS again after any
@@ -158,10 +160,15 @@ type oidcVerifier struct {
 // newOIDCVerifier returns a verifier for tokens of issuer (an https URL, as
 // settings.go validates it) issued to clientID. A nil base is the production
 // transport: system roots, TLS 1.2 or later. Tests pass the transport of their
-// fake issuer.
-func newOIDCVerifier(issuer, clientID string, clk clock.Clock, base http.RoundTripper) *oidcVerifier {
+// fake issuer. Each request to the issuer logs one line to log (target and
+// outcome only, see loggedEgress); a nil log logs nothing.
+func newOIDCVerifier(issuer, clientID string, clk clock.Clock, base http.RoundTripper, log *slog.Logger) *oidcVerifier {
 	e := newEgress(base, clk, issuer)
-	return &oidcVerifier{issuer: issuer, clientID: clientID, clock: clk, egress: e, client: newEgressClient(e)}
+	var rt http.RoundTripper = e
+	if log != nil {
+		rt = &loggedEgress{e: e, log: log}
+	}
+	return &oidcVerifier{issuer: issuer, clientID: clientID, clock: clk, egress: e, client: newEgressClient(rt)}
 }
 
 // Discover fetches the issuer's discovery document now, unless an earlier call
@@ -173,6 +180,16 @@ func newOIDCVerifier(issuer, clientID string, clk clock.Clock, base http.RoundTr
 // wait for an attempt that another call has in flight: that is unreachable.
 func (v *oidcVerifier) Discover(ctx context.Context) error {
 	_, err := v.try(ctx, false)
+	return err
+}
+
+// Available reports whether discovery has succeeded, trying it first when it has
+// not and the ten-second spacing of the lazy retries allows. It returns nil when
+// Verify can check tokens, and otherwise the error Discover gives, or one for
+// "not attempted" when the spacing or another caller's attempt in flight kept
+// this call from trying. It never waits for another caller's attempt.
+func (v *oidcVerifier) Available(ctx context.Context) error {
+	_, err := v.try(ctx, true)
 	return err
 }
 

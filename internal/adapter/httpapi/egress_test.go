@@ -7,9 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -703,5 +707,81 @@ func TestNewEgressWithNoBaseClonesTheDefaultTransportWithTLS12(t *testing.T) {
 	}
 	if def, ok := http.DefaultTransport.(*http.Transport); ok && (tr == def || tr.TLSClientConfig == def.TLSClientConfig) {
 		t.Error("the base is the default transport or shares its TLS config, want a clone")
+	}
+}
+
+func TestLoggedEgressLogsOneLinePerAttemptWithItsTargetAndOutcomeOnly(t *testing.T) {
+	t.Parallel()
+	const (
+		discoveryURL = egressTestIssuer + discoveryPath + "?q=" + egressCanary
+		jwksURL      = egressTestIssuer + "/keys"
+	)
+	answer := func(code int) http.RoundTripper {
+		return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: code, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
+		})
+	}
+	broken := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp " + req.URL.Host + req.URL.Path + ": " + egressCanary)
+	})
+	tests := []struct {
+		name        string
+		base        http.RoundTripper
+		method, url string
+		target      string
+		outcome     string
+		level       string
+		wantSent    int // requests that reach the network
+	}{
+		{"the discovery document is served", answer(200), http.MethodGet, discoveryURL, "discovery", "ok", "INFO", 1},
+		{"the discovery document is answered with another status", answer(503), http.MethodGet, discoveryURL, "discovery", "status", "WARN", 1},
+		{"the discovery request cannot be sent", broken, http.MethodGet, discoveryURL, "discovery", "error", "WARN", 1},
+		{"the key set is served", answer(200), http.MethodGet, jwksURL, "jwks", "ok", "INFO", 1},
+		{"the key set is answered with another status", answer(404), http.MethodGet, jwksURL, "jwks", "status", "WARN", 1},
+		{"a host that is not the issuer's is refused", answer(200), http.MethodGet, "https://other.example.com/x?q=" + egressCanary, "discovery", "refused", "WARN", 0},
+		{"plain http is refused", answer(200), http.MethodGet, "http://issuer.example.com/x?q=" + egressCanary, "discovery", "refused", "WARN", 0},
+		{"a method other than GET is refused", answer(200), http.MethodPost, discoveryURL, "discovery", "refused", "WARN", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var sent atomic.Int32
+			base := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				sent.Add(1)
+				return tt.base.RoundTrip(req)
+			})
+			e := newEgress(base, newManualClock(), egressTestIssuer)
+			if err := e.allowJWKS(jwksURL); err != nil {
+				t.Fatal(err)
+			}
+			logs := &syncBuffer{}
+			client := newEgressClient(&loggedEgress{e: e, log: slog.New(slog.NewJSONHandler(logs, nil))})
+			ctx, cancel := context.WithTimeout(t.Context(), egressCallBound)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, tt.method, tt.url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp, err := client.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+			lines := logs.lines(t)
+			if len(lines) != 1 {
+				t.Fatalf("log has %d lines, want one per attempt:\n%s", len(lines), logs)
+			}
+			line := lines[0]
+			if line["target"] != tt.target || line["outcome"] != tt.outcome || line["level"] != tt.level || line["msg"] != "issuer request" ||
+				!slices.Equal(slices.Sorted(maps.Keys(line)), []string{"level", "msg", "outcome", "target", "time"}) {
+				t.Errorf("log line = %v, want %s/%s at %s and no other field", line, tt.target, tt.outcome, tt.level)
+			}
+			for _, leaked := range []string{egressCanary, "issuer.example.com", "other.example.com", "/keys", "dial tcp"} {
+				if strings.Contains(logs.String(), leaked) {
+					t.Errorf("log holds %q:\n%s", leaked, logs)
+				}
+			}
+			if got := int(sent.Load()); got != tt.wantSent {
+				t.Errorf("requests that reached the network = %d, want %d", got, tt.wantSent)
+			}
+		})
 	}
 }

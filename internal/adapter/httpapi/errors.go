@@ -14,6 +14,10 @@ import (
 const (
 	ruleRateLimited = "rate_limited" // 429 with Retry-After
 	ruleOverloaded  = "overloaded"   // 503 with Retry-After: too many requests in flight
+	// ruleIssuerUnavailable is the 503 of an ID token that arrives while the
+	// issuer's discovery has not succeeded (§9.3). It is also the failure_reason
+	// logged for that request.
+	ruleIssuerUnavailable = reasonIssuerUnavailable
 )
 
 // unauthenticatedDoc is the one body of every 401: the client learns nothing
@@ -56,6 +60,15 @@ func response(err error) (int, wire.Error) {
 	default:
 		return http.StatusInternalServerError, wire.NewError("internal", "unexpected error", nil)
 	}
+}
+
+// errIssuerUnavailable is the answer to an ID token while discovery has not
+// succeeded: a 503 whose body, like every 503 but the two above, shows its rule
+// only (unavailableDoc), though the caller is not authenticated and the slug is
+// not resolved yet (§9.4). It carries no cause: the issuer's address and the
+// text of the failure stay out of every response and log line.
+func errIssuerUnavailable() error {
+	return errs.E(errs.Unavailable, "httpapi.authenticate", map[string]string{"rule": ruleIssuerUnavailable}, nil)
 }
 
 // unavailableDoc is the body of a 503 that has no meaning of its own for the

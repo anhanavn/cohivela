@@ -37,6 +37,7 @@ func TestFailMapsEveryKindToItsStatus(t *testing.T) {
 		{"rate limited", errRateLimited(), 429, "unavailable", map[string]string{"Retry-After": "1"}},
 		{"overloaded", errs.E(errs.Unavailable, "op", map[string]string{"rule": ruleOverloaded}, nil), 503, "unavailable", map[string]string{"Retry-After": "1"}},
 		{"unavailable", errs.E(errs.Unavailable, "op", nil, cause), 503, "unavailable", map[string]string{"Retry-After": ""}},
+		{"issuer unavailable", errIssuerUnavailable(), 503, "unavailable", map[string]string{"Retry-After": "", "WWW-Authenticate": ""}},
 		{"deadline", fmt.Errorf("query: %w", context.DeadlineExceeded), 503, "unavailable", nil},
 		{"canceled", fmt.Errorf("query: %w", context.Canceled), 503, "unavailable", nil},
 		{"unknown kind", errs.E(errs.Kind("new_kind"), "op", nil, cause), 500, "internal", nil},
@@ -115,6 +116,16 @@ func TestUnavailableBodyNeverCarriesTheDatabaseState(t *testing.T) {
 			"rate limited stays a 429 with Retry-After",
 			errRateLimited(),
 			429, head + `{"code":"unavailable","message":"httpapi.limit (rule=rate_limited)","details":{"rule":"rate_limited"}}}` + "\n", "1",
+		},
+		{
+			"an unavailable issuer shows its rule and nothing of the failure",
+			errs.E(errs.Unavailable, "httpapi.authenticate", map[string]string{"rule": ruleIssuerUnavailable, "reason": "request_failed", "sqlstate": "53300"}, cause),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{"rule":"issuer_unavailable"}}}` + "\n", "",
+		},
+		{
+			"the answer to an ID token while discovery has not succeeded",
+			errIssuerUnavailable(),
+			503, head + `{"code":"unavailable","message":"service unavailable","details":{"rule":"issuer_unavailable"}}}` + "\n", "",
 		},
 		{
 			"a deadline keeps its own message and rule",
