@@ -222,7 +222,7 @@ How to check: every new exported identifier in the diff has a comment that start
 
 ## DEP — Dependencies
 
-The direct dependencies today are `github.com/jackc/pgx/v5`, `github.com/pressly/goose/v3` (ADR-0012) and `github.com/google/uuid` (ADR-0008).
+The direct dependencies today are `github.com/jackc/pgx/v5`, `github.com/pressly/goose/v3` (ADR-0012), `github.com/google/uuid` (ADR-0008) and `github.com/coreos/go-oidc/v3` (ADR-0014). `go-oidc` verifies the signature of an OIDC ID token against the issuer's key set, including key rotation: the standard library has no JOSE or JWKS support, and hand-written token verification is where algorithm-confusion mistakes happen. It is Apache-2.0, is imported only by `adapter/httpapi`, and brings `github.com/go-jose/go-jose/v4` (Apache-2.0) and `golang.org/x/oauth2` (BSD-3-Clause) as indirect dependencies.
 
 | ID | Rule | Severity | Why |
 |---|---|---|---|

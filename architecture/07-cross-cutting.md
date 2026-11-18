@@ -82,10 +82,13 @@ All configuration comes from environment variables, read once at start-up by `pl
 | `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE` | `serve` | PEM certificate and key, both or neither; required off loopback without the opt-in |
 | `COHIVELA_TRUSTED_PROXIES` | `serve` | Comma-separated IPs or CIDR prefixes whose `X-Forwarded-For` is believed ([§9.7](09-server-mode.md#97-operations)) |
 | `COHIVELA_LOG_LEVEL` | `serve` (the other commands do not log) | `debug`, `info` (default), `warn`, `error` |
+| `COHIVELA_OIDC_ISSUER` | `serve`; `workspace create` when it links the first human | The one OIDC issuer, written as the provider writes its `issuer`: an `https` URL of at most 2,048 characters with no user information, query or fragment. Required by `serve`, which compares it byte for byte with the `issuer` of the discovery document and the `iss` of every ID token ([§9.3](09-server-mode.md#93-identities-and-credentials)). `workspace create --first-human-issuer` must equal it string for string, so a final `/` makes a difference; the command reads it for that comparison only and checks nothing else about it |
+| `COHIVELA_OIDC_CLIENT_ID` | `serve` | The client ID the CLI uses, and the audience of ID tokens: 1–255 characters without whitespace or control characters. Required |
+| `COHIVELA_STEP_UP_MAX_AGE` | `serve` | How recent a person's login must be for a step-up operation ([§9.3](09-server-mode.md#93-identities-and-credentials)): a Go duration in whole seconds, from `1m` to `60m` (for example `90s` or `15m`); default `10m` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL` | Tests | A dedicated test database |
 | `COHIVELA_REQUIRE_DB` | Tests | `1` turns a skipped database test into a failure |
 
-Connection URLs contain credentials. They are never printed, logged or included in error messages, including parser errors that might echo them.
+Connection URLs contain credentials. They are never printed, logged or included in error messages, including parser errors that might echo them. A missing or malformed server setting, the OIDC ones included, is an `invalid` error that names the variable and the rule it breaks (for example `required`, `malformed` or `out_of_range`), never its value.
 
 ## 7.8 Logging and observability
 
@@ -93,7 +96,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 
 - `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in M2, the MCP protocol.
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
-- Every log line of one HTTP request shares its `request_id`: a UUIDv7 from the injected `ids.Generator`, also returned as `X-Request-Id`. The same attribute will mark an MCP tool call.
+- The log line of an HTTP request carries its `request_id`: a UUIDv7 from the injected `ids.Generator`, also returned as `X-Request-Id`. The same attribute will mark an MCP tool call. The lines about the server's requests to the issuer ([§9.7](09-server-mode.md#97-operations)) belong to the process and carry none.
 - The logger is built once by the `serve` command on the stderr writer it is given and passed to the HTTP adapter; nothing logs through a global default logger.
 - Metrics and tracing (OpenTelemetry) may follow the server; 1.0 has structured logs and health endpoints ([§9.7](09-server-mode.md#97-operations)). The CLI does not need them.
 - No telemetry is sent anywhere, ever, unless an operator explicitly enables it; content is never included.
@@ -105,6 +108,7 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Workspace slug | 3–64 characters of `a-z 0-9 -` |
 | Workspace name, principal display name | 1–200 characters |
 | OIDC issuer, subject; token label; disable reason | `https://` URL of at most 2,048 characters; 1–255 characters; 1–200 characters; 1–8,192 bytes |
+| OIDC client ID (`COHIVELA_OIDC_CLIENT_ID`); ID token, whole (server mode) | 1–255 characters without whitespace or control characters; 16 KiB |
 | Token lifetime | 1 to 365 days (default 90), a whole number of seconds |
 | Principal handle | 1–64 characters of `a-z 0-9 . _ -`, starting with a letter or digit |
 | Subject key | 128 characters |

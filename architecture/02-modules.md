@@ -203,7 +203,8 @@ internal/
   adapter/cli/             command parsing, output formatting and exit codes (M1)
   adapter/wire/            the versioned JSON documents adapters print; imported by adapters only
   adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
-  adapter/httpapi/         HTTP API and OIDC verification (1.0, being built: routing, errors, limits, token auth)
+  adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0, being built: routing, errors, limits, agent-token and ID-token authentication, step-up)
+  adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens)
   adapter/client/          HTTP client for the CLI's remote mode and MCP (1.0, designed)
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/

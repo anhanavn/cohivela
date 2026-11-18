@@ -399,7 +399,7 @@ classDiagram
   Service ..> Actor : resolves
 ```
 
-`RequireKind(op, actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden`. `CreateWorkspaceResult` holds the new `Workspace` and its first human `Principal`.
+`RequireKind(op, actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden`. `CreateWorkspaceInput` carries the slug, the name and the first human's handle and display name, and optionally `FirstHumanIssuer` and `FirstHumanSubject`, both or neither, which link the first human to that OIDC identity in the same transaction (the adapter checks the issuer against `COHIVELA_OIDC_ISSUER`; the service validates both values like `LinkIdentity`). `CreateWorkspaceResult` holds the new `Workspace`, its first human `Principal` and, when the input named an identity, that `Identity` (its `CreatedBy` is the first human).
 
 ### `task`
 
@@ -783,7 +783,7 @@ sequenceDiagram
 
 | Operation | Isolation | Locks taken | Tables written | Idempotency key |
 |---|---|---|---|---|
-| `workspace create` | READ COMMITTED | — | `workspaces`, `principals` | no (the unique slug is the guard; no workspace or principal exists yet to scope a key) |
+| `workspace create` | READ COMMITTED | — | `workspaces`, `principals`, `identities` (only when the first human is linked to an identity) | no (the unique slug is the guard; no workspace or principal exists yet to scope a key) |
 | `principal add` | READ COMMITTED | — | `principals` | yes |
 | `task create` | READ COMMITTED | — | `tasks`, `task_transitions` (creation row, revision 1) | yes |
 | `task move` | READ COMMITTED | row: `tasks` (conditional UPDATE) | `tasks`, `task_transitions` | no (expected revision) |
