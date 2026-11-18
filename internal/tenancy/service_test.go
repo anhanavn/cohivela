@@ -1,12 +1,14 @@
 package tenancy_test
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
@@ -98,6 +100,14 @@ func TestIntegrationCreateWorkspaceRejectsBadInputAndWritesNothing(t *testing.T)
 		{"bad handle", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "-" + canary}, errs.Invalid, "handle"},
 		{"display name over 200 characters", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanDisplayName: long}, errs.Invalid, "first_human_display_name"},
 		{"taken slug", tenancy.CreateWorkspaceInput{Slug: taken.Slug, Name: "Other", FirstHumanHandle: "other"}, errs.Conflict, "slug"},
+		{"taken slug with a first identity", tenancy.CreateWorkspaceInput{Slug: taken.Slug, Name: "Other", FirstHumanHandle: "other",
+			FirstHumanIssuer: issuer, FirstHumanSubject: canary}, errs.Conflict, "slug"},
+		{"issuer without a subject", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: issuer}, errs.Invalid, "first_human_subject"},
+		{"subject without an issuer", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanSubject: canary}, errs.Invalid, "first_human_issuer"},
+		{"issuer over plain http", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: "http://" + canary, FirstHumanSubject: "s"}, errs.Invalid, "first_human_issuer"},
+		{"issuer over 2048 characters", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: "https://" + canary + strings.Repeat("a", 2048), FirstHumanSubject: "s"}, errs.Invalid, "first_human_issuer"},
+		{"subject over 255 characters", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: issuer, FirstHumanSubject: canary + strings.Repeat("é", 256)}, errs.Invalid, "first_human_subject"},
+		{"subject with NUL", tenancy.CreateWorkspaceInput{Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: issuer, FirstHumanSubject: canary + "\x00"}, errs.Invalid, "first_human_subject"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,6 +122,115 @@ func TestIntegrationCreateWorkspaceRejectsBadInputAndWritesNothing(t *testing.T)
 				t.Errorf("workspaces with the slug = %d, want %d (nothing written)", after, before)
 			}
 		})
+	}
+}
+
+// identityRow reads the stored identity of a workspace: an assertion-only SELECT (TEST-DB-08).
+func identityRow(t testing.TB, env tenancytest.Env, ws uuid.UUID, issuer, subject string) (principal, createdBy uuid.UUID, createdAt time.Time, found bool) {
+	t.Helper()
+	err := postgrestest.In(env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT principal_id, created_by, created_at FROM identities
+		WHERE workspace_id = $1 AND issuer = $2 AND subject = $3`, ws, issuer, subject).Scan(&principal, &createdBy, &createdAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, uuid.Nil, time.Time{}, false
+	}
+	if err != nil {
+		t.Fatalf("read identity: %v", err)
+	}
+	return principal, createdBy, createdAt, true
+}
+
+func identityCount(t testing.TB, env tenancytest.Env, ws uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := postgrestest.In(env.Pool, ws).QueryRow(postgrestest.Context(t), `SELECT count(*) FROM identities WHERE workspace_id = $1`, ws).Scan(&n); err != nil {
+		t.Fatalf("count identities: %v", err)
+	}
+	return n
+}
+
+func TestIntegrationCreateWorkspaceLinksTheFirstHumanIdentity(t *testing.T) {
+	t.Parallel()
+	env := tenancytest.NewEnv(t)
+	ctx := postgrestest.Context(t)
+	slug := env.IDs.New().String()
+	subject := strings.Repeat("é", tenancy.MaxSubjectChars) // the longest allowed, in multi-byte characters
+
+	res, err := env.Tenancy.CreateWorkspace(ctx, tenancy.CreateWorkspaceInput{Slug: slug, Name: "Payments", FirstHumanHandle: "lead",
+		FirstHumanIssuer: issuer, FirstHumanSubject: subject})
+	if err != nil {
+		t.Fatalf("CreateWorkspace = %v", err)
+	}
+	id := res.FirstHumanIdentity
+	if id == nil || id.WorkspaceID != res.Workspace.ID || id.PrincipalID != res.FirstHuman.ID || id.Issuer != issuer || id.Subject != subject {
+		t.Fatalf("FirstHumanIdentity = %+v, want (%s, subject) linked to the first human", id, issuer)
+	}
+	// Nobody else exists to create it: the first human is its creator.
+	if id.CreatedBy != res.FirstHuman.ID || !id.CreatedAt.Equal(res.Workspace.CreatedAt) {
+		t.Errorf("identity creator and time = (%s, %v), want the first human and the workspace's creation time", id.CreatedBy, id.CreatedAt)
+	}
+	principal, createdBy, createdAt, found := identityRow(t, env, res.Workspace.ID, issuer, subject)
+	if !found || principal != res.FirstHuman.ID || createdBy != res.FirstHuman.ID || !createdAt.Equal(id.CreatedAt) {
+		t.Errorf("stored identity = (%s, %s, %v, %t), want the result as stored", principal, createdBy, createdAt, found)
+	}
+	if n := identityCount(t, env, res.Workspace.ID); n != 1 {
+		t.Errorf("identities in the workspace = %d, want 1", n)
+	}
+
+	// The person can log in at once: the identity resolves to the first human, as an active human.
+	actor, err := env.Tenancy.AuthenticateIdentity(ctx, slug, issuer, subject)
+	if err != nil || actor != tenancytest.ActorOf(res.FirstHuman) || !actor.IsHuman() {
+		t.Fatalf("AuthenticateIdentity = (%+v, %v), want the first human", actor, err)
+	}
+	if _, err := env.Tenancy.AuthenticateIdentity(ctx, slug, issuer, "someone-else"); errs.KindOf(err) != errs.Unauthenticated {
+		t.Errorf("AuthenticateIdentity(another subject) = %v, want unauthenticated", err)
+	}
+
+	// An identity belongs to its workspace: the same (issuer, subject) can be the first human of another.
+	other, err := env.Tenancy.CreateWorkspace(ctx, tenancy.CreateWorkspaceInput{Slug: env.IDs.New().String(), Name: "Other", FirstHumanHandle: "owner",
+		FirstHumanIssuer: issuer, FirstHumanSubject: subject})
+	if err != nil {
+		t.Fatalf("CreateWorkspace with the same identity in another workspace = %v, want nil", err)
+	}
+	if a, err := env.Tenancy.AuthenticateIdentity(ctx, other.Workspace.Slug, issuer, subject); err != nil || a != tenancytest.ActorOf(other.FirstHuman) {
+		t.Errorf("AuthenticateIdentity in the other workspace = (%+v, %v), want its own first human", a, err)
+	}
+	if a, err := env.Tenancy.AuthenticateIdentity(ctx, slug, issuer, subject); err != nil || a != tenancytest.ActorOf(res.FirstHuman) {
+		t.Errorf("AuthenticateIdentity in the first workspace = (%+v, %v), want still its first human", a, err)
+	}
+}
+
+func TestIntegrationCreateWorkspaceWithoutAnIdentityLinksNone(t *testing.T) {
+	t.Parallel()
+	env := tenancytest.NewEnv(t)
+	res, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: env.IDs.New().String(), Name: "N", FirstHumanHandle: "lead"})
+	if err != nil || res.FirstHumanIdentity != nil {
+		t.Fatalf("CreateWorkspace = (%+v, %v), want no identity in the result", res, err)
+	}
+	if n := identityCount(t, env, res.Workspace.ID); n != 0 {
+		t.Errorf("identities in the workspace = %d, want 0", n)
+	}
+}
+
+// An identity the service accepts can still fail at the insert: a vertical tab
+// is not whitespace to the service's pattern (\S) but is to PostgreSQL's
+// (\s), so identities_issuer_check refuses it. The failure comes after the
+// workspace and the principal were written, so the whole creation must roll back.
+func TestIntegrationCreateWorkspaceRollsBackWhenTheIdentityInsertFails(t *testing.T) {
+	t.Parallel()
+	env := tenancytest.NewEnv(t)
+	slug := env.IDs.New().String()
+	_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead",
+		FirstHumanIssuer: "https://idp.example.com/a\vb", FirstHumanSubject: canary})
+	requireKind(t, err, errs.Invalid, "")
+	if !strings.Contains(err.Error(), "constraint=identities_issuer_check") {
+		t.Fatalf("error = %v, want the identity insert to be what failed", err)
+	}
+	if n := workspaceCount(t, env, slug); n != 0 {
+		t.Errorf("workspaces with the slug = %d, want 0: the workspace and its first human roll back with the identity", n)
+	}
+	// The slug and the handle are free again.
+	if _, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead"}); err != nil {
+		t.Errorf("CreateWorkspace with the same slug after the rollback = %v, want nil", err)
 	}
 }
 
@@ -293,6 +412,35 @@ func TestIntegrationConcurrentGuardsHaveOneWinner(t *testing.T) {
 		oneWinner(t, errA, errB, errs.Conflict, "field=slug")
 		if n := workspaceCount(t, env, slug); n != 1 {
 			t.Errorf("workspaces with the slug = %d, want 1", n)
+		}
+	})
+
+	// The identity is written in the same transaction as the workspace, so the
+	// loser leaves none behind, and the winner's login works.
+	t.Run("workspace slug with a first identity", func(t *testing.T) {
+		t.Parallel()
+		slug := env.IDs.New().String()
+		subjects := []string{"first-" + uuid.NewString(), "second-" + uuid.NewString()}
+		create := func(handle, subject string) func() error {
+			return func() error {
+				_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: handle,
+					FirstHumanIssuer: issuer, FirstHumanSubject: subject})
+				return err
+			}
+		}
+		errA, errB := postgrestest.Race(create("first", subjects[0]), create("second", subjects[1]))
+		oneWinner(t, errA, errB, errs.Conflict, "field=slug")
+		if n := workspaceCount(t, env, slug); n != 1 {
+			t.Errorf("workspaces with the slug = %d, want 1", n)
+		}
+		logins := 0
+		for _, subject := range subjects {
+			if _, err := env.Tenancy.AuthenticateIdentity(postgrestest.Context(t), slug, issuer, subject); err == nil {
+				logins++
+			}
+		}
+		if logins != 1 {
+			t.Errorf("subjects that log in to the workspace = %d, want exactly the winner's", logins)
 		}
 	})
 

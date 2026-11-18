@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
+	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/task"
 	"github.com/anhanavn/cohivela/internal/tenancy"
@@ -17,6 +18,8 @@ func workspaceCreate(c *cmd, args []string) error {
 	name := f.String("name", "", "workspace name")
 	first := f.String("first-human", "", "handle of the first human")
 	display := f.String("first-human-name", "", "display name of the first human")
+	issuer := f.String("first-human-issuer", "", "OIDC issuer of the first human; must equal "+config.EnvOIDCIssuer)
+	subject := f.String("first-human-subject", "", "sub claim of the first human")
 	pos, err := f.parse(args, 1)
 	if err != nil {
 		return err
@@ -24,17 +27,40 @@ func workspaceCreate(c *cmd, args []string) error {
 	if err := required("workspace create", map[string]string{"name": *name, "first-human": *first}); err != nil {
 		return err
 	}
+	if err := checkFirstHumanIdentity(c.cfg, *issuer, *subject); err != nil {
+		return err
+	}
 	s, err := c.services()
 	if err != nil {
 		return err
 	}
-	r, err := s.Tenancy.CreateWorkspace(c.ctx, tenancy.CreateWorkspaceInput{Slug: pos[0], Name: *name, FirstHumanHandle: *first, FirstHumanDisplayName: *display})
+	r, err := s.Tenancy.CreateWorkspace(c.ctx, tenancy.CreateWorkspaceInput{Slug: pos[0], Name: *name, FirstHumanHandle: *first,
+		FirstHumanDisplayName: *display, FirstHumanIssuer: *issuer, FirstHumanSubject: *subject})
 	if err != nil {
 		return err
 	}
 	return c.print(wire.NewWorkspaceCreated(r), func(w io.Writer) {
 		fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", r.Workspace.Slug, r.Workspace.ID, r.FirstHuman.Handle, r.FirstHuman.ID)
+		if i := r.FirstHumanIdentity; i != nil {
+			fmt.Fprintf(w, "%s linked to %s %s\n", r.FirstHuman.Handle, escape(i.Issuer), escape(i.Subject))
+		}
 	})
+}
+
+// checkFirstHumanIdentity refuses, before any database work, an issuer given
+// without a subject or the reverse, and an issuer other than the configured
+// one: only that issuer's tokens are accepted by `serve`, so an identity of
+// another would never log in (09 §9.3). Values are never echoed.
+func checkFirstHumanIdentity(cfg config.Config, issuer, subject string) error {
+	if (issuer == "") != (subject == "") {
+		return usageError("workspace create needs --first-human-issuer and --first-human-subject together")
+	}
+	// An unset variable never equals a given issuer, so it is a mismatch too.
+	if issuer != "" && issuer != cfg.OIDCIssuer {
+		return errs.E(errs.Invalid, "cli.workspace", map[string]string{
+			"flag": "--first-human-issuer", "variable": config.EnvOIDCIssuer, "rule": "issuer_mismatch"}, nil)
+	}
+	return nil
 }
 
 func principalAdd(c *cmd, args []string) error {

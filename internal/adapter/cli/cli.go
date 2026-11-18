@@ -45,6 +45,7 @@ operator:
 	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*)
 setup:
 	workspace create <slug> --name --first-human <handle> [--first-human-name]
+		[--first-human-issuer <url> --first-human-subject <sub>]
 	principal add <handle> --kind human|agent|service [--name]
 	principal list
 	principal disable <handle> --reason

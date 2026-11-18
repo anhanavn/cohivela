@@ -69,20 +69,32 @@ func NewMe(slug string, p tenancy.Principal) Me {
 	return Me{Schema: "cohivela.me.v1", WorkspaceID: p.WorkspaceID, Workspace: slug, Principal: principal(p)}
 }
 
-// WorkspaceCreated is cohivela.workspace.v1.
+// WorkspaceCreated is cohivela.workspace.v1. FirstHumanIdentity is present only
+// when workspace create linked an OIDC identity to the first human.
 type WorkspaceCreated struct {
-	Schema     string    `json:"schema"`
-	ID         uuid.UUID `json:"id"`
-	Slug       string    `json:"slug"`
-	Name       string    `json:"name"`
-	CreatedAt  time.Time `json:"created_at"`
-	FirstHuman Principal `json:"first_human"`
+	Schema             string              `json:"schema"`
+	ID                 uuid.UUID           `json:"id"`
+	Slug               string              `json:"slug"`
+	Name               string              `json:"name"`
+	CreatedAt          time.Time           `json:"created_at"`
+	FirstHuman         Principal           `json:"first_human"`
+	FirstHumanIdentity *FirstHumanIdentity `json:"first_human_identity,omitempty"`
+}
+
+// FirstHumanIdentity is the OIDC identity of the first human of a new workspace.
+type FirstHumanIdentity struct {
+	Issuer  string `json:"issuer"`
+	Subject string `json:"subject"`
 }
 
 // NewWorkspaceCreated renders the result of workspace create.
 func NewWorkspaceCreated(r tenancy.CreateWorkspaceResult) WorkspaceCreated {
 	w := r.Workspace
-	return WorkspaceCreated{Schema: "cohivela.workspace.v1", ID: w.ID, Slug: w.Slug, Name: w.Name, CreatedAt: w.CreatedAt, FirstHuman: principal(r.FirstHuman)}
+	doc := WorkspaceCreated{Schema: "cohivela.workspace.v1", ID: w.ID, Slug: w.Slug, Name: w.Name, CreatedAt: w.CreatedAt, FirstHuman: principal(r.FirstHuman)}
+	if i := r.FirstHumanIdentity; i != nil {
+		doc.FirstHumanIdentity = &FirstHumanIdentity{Issuer: i.Issuer, Subject: i.Subject}
+	}
+	return doc
 }
 
 // PrincipalDoc is cohivela.principal.v1.
