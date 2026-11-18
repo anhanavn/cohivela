@@ -140,7 +140,7 @@ cohivela decision propose contract:reserve-ip --as agent-a --expected-latest-rev
 #   FLAG: v1-sync was rejected in revision 1 and this proposal does not acknowledge it (see decision show)
 ```
 
-`cohivela --help` lists every command. `test/e2e` runs this story, including the deliberate reconsideration, as a test.
+`workspace create` also takes `--first-human-issuer` and `--first-human-subject`, which link the first human to an OIDC identity for [server mode](architecture/09-server-mode.md#93-identities-and-credentials); the story above does not need them. `cohivela --help` lists every command. `test/e2e` runs this story, including the deliberate reconsideration, as a test.
 
 ## Roadmap
 
@@ -149,7 +149,7 @@ Early and subject to change.
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1 Walking skeleton** | Headless core and CLI: workspaces, tasks, decision records with alternatives, exact-revision human decisions, validations, revalidation, briefs, re-proposal flags | Done (local mode) |
-| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for human-only actions, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials and the `serve` skeleton done |
+| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for human-only actions, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, the `serve` skeleton, OIDC ID-token verification and the step-up check (no route needs it yet) done; the other endpoints, the CLI's remote mode and MCP are not |
 | **Later: agent access** | Search and listing tools, import of existing ADR and spec Markdown | Planned |
 | **Later: durable execution** | Worker, durable jobs, schedules, governed automations | Planned |
 

@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi"
@@ -15,15 +17,32 @@ import (
 	"github.com/anhanavn/cohivela/internal/platform/ids"
 )
 
-// startTimeout bounds connecting to the database and the start-up checks.
+// startTimeout bounds connecting to the database and the start-up checks, and
+// the start-up read of the issuer's discovery document, each with its own
+// timer.
 const startTimeout = 10 * time.Second
+
+// serveDeps are what serve takes from its caller besides the configuration. The
+// command passes the zero value; tests pass the clock they move and the
+// transport of their fake issuer. They are not settings: there is no variable
+// that skips verification or chooses the certificates the issuer is checked
+// against.
+type serveDeps struct {
+	clock         clock.Clock       // nil: the system clock
+	oidcTransport http.RoundTripper // nil: the system's roots, TLS 1.2 or later
+}
 
 // serve runs the HTTP API until ctx ends (SIGTERM or Ctrl-C), then shuts down
 // gracefully and closes the pool (architecture/09-server-mode.md §9.2, §9.7).
 // The settings are checked before the database is touched; the database role
-// and the schema are checked before the port is opened. Logs are JSON lines
-// on stderr.
+// and the schema, and then the issuer's discovery document, are checked before
+// the port is opened. Logs are JSON lines on stderr.
 func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writer) error {
+	return runServe(ctx, cfg, args, stderr, serveDeps{})
+}
+
+// runServe is serve with the parts a test replaces.
+func runServe(ctx context.Context, cfg config.Config, args []string, stderr io.Writer, deps serveDeps) error {
 	if len(args) != 0 {
 		return usageError("serve takes no arguments")
 	}
@@ -41,6 +60,21 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 	}
 	defer svc.Close()
 
+	var clk clock.Clock = clock.System{}
+	if deps.clock != nil {
+		clk = deps.clock
+	}
+	api := httpapi.New(ctx, httpapi.Options{
+		Services: svc, Ready: svc.Ready, Logger: logger,
+		Clock: clk, IDs: ids.UUIDv7{}, TrustedProxies: settings.TrustedProxies,
+		OIDCIssuer: settings.OIDCIssuer, OIDCClientID: settings.OIDCClientID, OIDCTransport: deps.oidcTransport,
+		StepUpMaxAge: settings.StepUpMaxAge,
+	})
+	// Before the port is opened, so a document that cannot be used never serves.
+	if err := discoverIssuer(ctx, api, logger); err != nil {
+		return err
+	}
+
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", settings.Addr)
 	if err != nil {
 		return errs.E(errs.Unavailable, "cli.serve", map[string]string{"variable": config.EnvHTTPAddr, "rule": "cannot_listen"}, err)
@@ -49,19 +83,41 @@ func serve(ctx context.Context, cfg config.Config, args []string, stderr io.Writ
 		logger.Warn(msg)
 	}
 	logger.Info("serving", "addr", ln.Addr().String(), "tls", settings.TLS != nil)
-	h := httpapi.NewHandler(httpapi.Options{
-		Services: svc, Ready: svc.Ready, Logger: logger,
-		Clock: clock.System{}, IDs: ids.UUIDv7{}, TrustedProxies: settings.TrustedProxies,
-	})
-	if err := httpapi.NewServer(h, settings.TLS, logger).Serve(ctx, ln); err != nil {
+	if err := httpapi.NewServer(api.Handler(), settings.TLS, logger).Serve(ctx, ln); err != nil {
 		return err
 	}
 	logger.Info("stopped")
 	return nil
 }
 
-// Warnings logged at every start (09 §9.2, §9.10).
+// discoverIssuer reads the issuer's discovery document once, within the start
+// timeout (09 §9.3). An issuer that cannot be reached is a warning: the server
+// starts, /readyz does not depend on the issuer, and ID tokens get a 503 until
+// a retry that an ID token triggers succeeds. A document that was fetched but
+// cannot be used is the error that ends the start: errs.Invalid.
+//
+// ctx is the process's context, and the timeout and a signal end the read of
+// the document. What the read builds, the verifier's key set, does not run on
+// it: the verifier keeps the context that httpapi.New was given, without its
+// cancellation, for the key set and every later fetch.
+func discoverIssuer(ctx context.Context, api *httpapi.API, logger *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	err := api.DiscoverIssuer(ctx)
+	if err == nil {
+		return nil
+	}
+	if e, ok := errors.AsType[*errs.Error](err); ok && e.Kind == errs.Unavailable {
+		logger.Warn(warnIssuerUnreachable, "reason", e.Detail["reason"])
+		return nil
+	}
+	return err
+}
+
+// Warnings logged at every start (09 §9.2, §9.3, §9.10).
 const (
+	warnIssuerUnreachable = "issuer discovery failed at start: ID tokens get 503 until it succeeds; retrying when an ID token needs it"
+
 	warnPlaintext     = "serving plain HTTP on a non-loopback address (COHIVELA_HTTP_ALLOW_PLAINTEXT=1): credentials cross the network unencrypted unless a proxy terminates TLS"
 	warnSharedAddress = "plain HTTP on loopback without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy every client shares one rate-limit address"
 )

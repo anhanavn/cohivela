@@ -11,18 +11,50 @@ import (
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
-// routes registers every route of §9.4 built so far. Patterns are Go
-// ServeMux patterns; the route pattern, not the path, is what is logged.
-func (a *api) routes() *http.ServeMux {
+// stepUpNeed says what a route asks of its caller beyond authentication: either
+// nothing, or a recent interactive login, which is what 03 §3.7 calls a step-up
+// operation (§9.3). The zero value is stepUp, so a route that does not say gets
+// the stricter rule; a looser one has to be written out.
+type stepUpNeed int
+
+const (
+	stepUp   stepUpNeed = iota // a person who logged in recently (authed.requireStepUp)
+	noStepUp                   // any authenticated principal
+)
+
+// route is one entry of the table of workspace routes: a ServeMux pattern, what
+// it needs and the handler that runs once authed has let the request through.
+type route struct {
+	pattern string
+	need    stepUpNeed
+	handler workspaceHandler
+}
+
+// routeTable is every route under /v1/workspaces/{ws} of §9.4 built so far.
+// None needs step-up yet: the operations that do (03 §3.7) arrive with their
+// services. Tests mount a step-up route of their own through handlerFor and
+// never through this table.
+func (a *api) routeTable() []route {
+	return []route{
+		{"GET /v1/workspaces/{ws}/me", noStepUp, a.me},
+		// Any other path under a workspace authenticates first, so an unknown
+		// route tells an unauthenticated caller nothing (§9.4). The pattern
+		// without the final slash keeps the mux from redirecting to it.
+		{"/v1/workspaces/{ws}", noStepUp, a.noRoute},
+		{"/v1/workspaces/{ws}/", noStepUp, a.noRoute},
+	}
+}
+
+// mux registers the unauthenticated probes and every route of table, each
+// behind authed with its need. Patterns are Go ServeMux patterns; the route
+// pattern, not the path, is what is logged.
+func (a *api) mux(table []route) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.healthz)
 	mux.HandleFunc("GET /readyz", a.readyz)
-	mux.Handle("GET /v1/workspaces/{ws}/me", a.authed(a.me))
-	// Any other path under a workspace authenticates first, so an unknown
-	// route tells an unauthenticated caller nothing (§9.4). The pattern
-	// without the final slash keeps the mux from redirecting to it.
-	mux.Handle("/v1/workspaces/{ws}", a.authed(a.noRoute))
-	mux.Handle("/v1/workspaces/{ws}/", a.authed(a.noRoute))
+	for _, rt := range table {
+		mux.Handle(rt.pattern, a.authed(rt.need, rt.handler))
+	}
 	mux.HandleFunc("/", a.notFound)
 	return mux
 }

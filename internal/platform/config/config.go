@@ -22,6 +22,9 @@ const (
 	EnvTLSKeyFile         = "COHIVELA_TLS_KEY_FILE"
 	EnvTrustedProxies     = "COHIVELA_TRUSTED_PROXIES"
 	EnvLogLevel           = "COHIVELA_LOG_LEVEL"
+	EnvOIDCIssuer         = "COHIVELA_OIDC_ISSUER"
+	EnvOIDCClientID       = "COHIVELA_OIDC_CLIENT_ID"
+	EnvStepUpMaxAge       = "COHIVELA_STEP_UP_MAX_AGE"
 )
 
 // Config holds the settings read from the environment. A field is empty when
@@ -39,6 +42,9 @@ type Config struct {
 	TLSKeyFile         string
 	TrustedProxies     string // comma-separated IPs or CIDR prefixes
 	LogLevel           string // debug, info (default), warn or error
+	OIDCIssuer         string // issuer URL of the one identity provider
+	OIDCClientID       string // client ID the CLI uses; the audience of ID tokens
+	StepUpMaxAge       string // Go duration, 1m to 60m, default 10m
 }
 
 // Load reads the settings through getenv, which is os.Getenv in production and
@@ -55,6 +61,9 @@ func Load(getenv func(string) string) Config {
 		TLSKeyFile:         getenv(EnvTLSKeyFile),
 		TrustedProxies:     getenv(EnvTrustedProxies),
 		LogLevel:           getenv(EnvLogLevel),
+		OIDCIssuer:         getenv(EnvOIDCIssuer),
+		OIDCClientID:       getenv(EnvOIDCClientID),
+		StepUpMaxAge:       getenv(EnvStepUpMaxAge),
 	}
 }
 

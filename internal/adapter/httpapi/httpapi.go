@@ -20,6 +20,7 @@ import (
 
 	"github.com/anhanavn/cohivela/internal/app"
 	"github.com/anhanavn/cohivela/internal/platform/clock"
+	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/ids"
 )
@@ -43,6 +44,24 @@ type Options struct {
 	Clock          clock.Clock
 	IDs            ids.Generator
 	TrustedProxies []netip.Prefix
+	// OIDCIssuer and OIDCClientID are the settings of the same names (§9.3):
+	// the one issuer whose ID tokens are accepted, and their audience. With no
+	// issuer the handler accepts agent tokens only and answers an ID token with
+	// 401; serve always sets both.
+	OIDCIssuer   string
+	OIDCClientID string
+	// OIDCTransport carries the server's requests to the issuer. Nil is the
+	// production transport: the system's root certificates and TLS 1.2 or later.
+	// Tests give the transport of their fake issuer. There is no other way to
+	// choose the certificates the issuer is checked against, and none to skip
+	// verification.
+	OIDCTransport http.RoundTripper
+	// StepUpMaxAge is how old an ID token's auth_time may be for a step-up
+	// operation (§9.3); an age of exactly this passes. serve sets it from
+	// COHIVELA_STEP_UP_MAX_AGE, within 1m to 60m. Left at zero it admits only an
+	// auth_time from now to 60 seconds ahead (the allowed clock skew), never a
+	// past login.
+	StepUpMaxAge time.Duration
 }
 
 type api struct {
@@ -52,24 +71,78 @@ type api struct {
 	clock        clock.Clock
 	ids          ids.Generator
 	trusted      []netip.Prefix
+	verifier     idTokenVerifier // nil: no issuer configured
+	stepUpMaxAge time.Duration
 	inFlight     chan struct{}
 	perClient    *limiter
 	perPrincipal *limiter
 }
 
-// NewHandler returns the API's handler with every layer of §9.7 applied.
-func NewHandler(o Options) http.Handler { return newAPI(o).handler() }
+// NewHandler returns the API's handler with every layer of §9.7 applied. ctx is
+// the process's context, as for New.
+func NewHandler(ctx context.Context, o Options) http.Handler { return newAPI(ctx, o).handler() }
 
-func newAPI(o Options) *api {
-	return &api{
+func newAPI(ctx context.Context, o Options) *api {
+	a := &api{
 		svc: o.Services, ready: o.Ready, log: o.Logger, clock: o.Clock, ids: o.IDs, trusted: o.TrustedProxies,
+		stepUpMaxAge: o.StepUpMaxAge,
 		inFlight:     make(chan struct{}, maxInFlight),
 		perClient:    newLimiter(o.Clock, perClientRate, perClientRate, limiterKeys),
 		perPrincipal: newLimiter(o.Clock, perPrincipalRate, perPrincipalBurst, limiterKeys),
 	}
+	if o.OIDCIssuer != "" {
+		a.verifier = newOIDCVerifier(ctx, o.OIDCIssuer, o.OIDCClientID, o.Clock, o.OIDCTransport, o.Logger)
+	}
+	return a
 }
 
-func (a *api) handler() http.Handler { return a.observe(a.limit(a.canonicalOnly(a.routes()))) }
+// API is the HTTP API before it serves: its handler, and the one start-up step
+// that needs the issuer. Use NewHandler when there is no such step.
+type API struct{ a *api }
+
+// New returns the API for o. ctx is the process's context (serve's signal
+// context), never a request's: the OIDC verifier keeps its values, without its
+// cancellation, for the key set and the lazy discovery attempts, which outlive
+// every request (see oidcVerifier.process).
+func New(ctx context.Context, o Options) *API { return &API{a: newAPI(ctx, o)} }
+
+// Handler returns the API's handler with every layer of §9.7 applied.
+func (x *API) Handler() http.Handler { return x.a.handler() }
+
+// DiscoverIssuer reads the issuer's discovery document now (§9.3). ctx ends the
+// read: serve passes its signal context with the start timeout. It returns
+// nil when the document is usable, and then ID tokens can be verified. Its two
+// failures differ in what serve does with them: errs.Unavailable when the issuer
+// cannot be reached, which the server survives (it retries when an ID token needs
+// it), and errs.Invalid when a document was fetched that cannot be used (an
+// issuer that differs, no allowed algorithm, a jwks_uri that is not https),
+// which is a configuration error. Neither error prints the text of its cause.
+func (x *API) DiscoverIssuer(ctx context.Context) error {
+	const op = "httpapi.DiscoverIssuer"
+	if x.a.verifier == nil {
+		return invalidSetting(config.EnvOIDCIssuer, "required")
+	}
+	err := x.a.verifier.Discover(ctx)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errIssuerUnusable):
+		return errs.E(errs.Invalid, op, map[string]string{"variable": config.EnvOIDCIssuer, "rule": discoveryRule(err)}, err)
+	default:
+		// reason says what failed (request_failed, http_status): a fixed word
+		// for the operator's log, never the text of the cause.
+		return errs.E(errs.Unavailable, op, map[string]string{"rule": ruleIssuerUnavailable, "reason": discoveryRule(err)}, err)
+	}
+}
+
+func (a *api) handler() http.Handler { return a.handlerFor(a.routeTable()) }
+
+// handlerFor is handler for the routes of table. It is the one seam tests use to
+// mount a route the production table does not have; nothing but handler calls
+// it outside tests.
+func (a *api) handlerFor(table []route) http.Handler {
+	return a.observe(a.limit(a.canonicalOnly(a.mux(table))))
+}
 
 // Timeouts of §9.7, and the time in-flight requests get to finish at shutdown.
 const (

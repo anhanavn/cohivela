@@ -26,9 +26,9 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | Command | Service call | Notes |
 |---|---|---|
 | `doctor` | — | Configuration and database reachability *(exists)* |
-| `serve` | `app.NewServer`, `adapter/httpapi` | Runs the HTTP API until `SIGTERM` *(being built: health checks, `GET /me`, agent tokens; [§9](09-server-mode.md))*. Refuses a role that bypasses row-level security and a schema that is not current |
+| `serve` | `app.NewServer`, `adapter/httpapi` | Runs the HTTP API until `SIGTERM` *(being built: health checks, `GET /me`, agent-token and OIDC ID-token authentication, the step-up check; [§9](09-server-mode.md))*. Needs `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`. Refuses a role that bypasses row-level security, a schema that is not current and an issuer discovery document it cannot use; an issuer that cannot be reached is a warning ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | `migrate up \| status` | migrations | Owner role *(exists)*. `up` applies pending migrations and prints one `applied <file>` line each, or `schema is up to date`; `status` prints `applied <file> <time>` or `pending <file>` per migration. A failing migration is rolled back and reported as `unavailable` with the migration version and SQLSTATE; earlier migrations stay applied |
-| `workspace create <slug> --name --first-human <handle> [--first-human-name]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup |
+| `workspace create <slug> --name --first-human <handle> [--first-human-name] [--first-human-issuer <url> --first-human-subject <sub>]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup. The two identity flags, given together or not at all, also link that human to the OIDC identity in the same transaction, so they can log in to `serve`; the issuer must equal `COHIVELA_OIDC_ISSUER` string for string, else `invalid` with `rule=issuer_mismatch` and nothing is written ([§9.3](09-server-mode.md#93-identities-and-credentials)). A linked identity adds the text line `<handle> linked to <issuer> <subject>` and the `--json` field `first_human_identity` |
 | `principal add <handle> --kind human\|agent\|service [--name]` | `tenancy.AddPrincipal` | |
 | `principal list` | `tenancy.ListPrincipals` | |
 | `principal disable <handle> --reason` | `tenancy.DisablePrincipal` | Human only; once; the last active human cannot be disabled |
@@ -57,7 +57,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
 - Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), `usage` for a usage error that has no kind (an unknown command or a wrong argument count, followed by the usage text), or `internal` for an unexpected error that has no kind (a bug; exit 1). A missing or malformed setting is an `invalid` error naming the variable, never its value. The message is the operation and its details, for example `cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)`. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
 
-JSON documents (each carries `schema`): `cohivela.workspace.v1`, `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.identity.v1`, `cohivela.token.v1` (with `secret` only when `secret_shown` is true), `cohivela.tokens.v1`, `cohivela.token.revocation.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
+JSON documents (each carries `schema`): `cohivela.workspace.v1` (with `first_human_identity`, holding `issuer` and `subject`, only when `workspace create` linked an identity), `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.identity.v1`, `cohivela.token.v1` (with `secret` only when `secret_shown` is true), `cohivela.tokens.v1`, `cohivela.token.revocation.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
 
 ### Exit codes
 
@@ -88,7 +88,7 @@ Exit codes are stable. A value never changes meaning once released.
 
 There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions, and the server refuses those operations for an agent anyway. Tool descriptions are hints for the model, not controls. Search and listing tools arrive with search (M2). Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when the work package starts.
 
-## 6.3 HTTP API *(designed for 1.0, being built: `/healthz`, `/readyz` and `GET /me` with agent tokens exist)*
+## 6.3 HTTP API *(designed for 1.0, being built: `/healthz`, `/readyz` and `GET /me` with agent tokens and OIDC ID tokens exist)*
 
 The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies with the CLI's fields, expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
 
@@ -102,12 +102,12 @@ Every service error wraps exactly one kind from `platform/errs`. Adapters map ki
 |---|---|---|---|---|
 | `invalid` | Input breaks a rule; fix the input | 2 | 400 | tool error result |
 | `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
-| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)) | 6 | 401 | tool error result |
+| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)). Every 401 has one body, except the step-up case, which carries `rule=recent_login_required` ([§9.4](09-server-mode.md#94-requests-and-errors)) | 6 | 401, with `WWW-Authenticate: Bearer` | tool error result |
 | `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
 | `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 | tool error result |
 | `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |
 | `conflict` | Unique constraint on a natural key (e.g. handle taken) | 3 | 409 | tool error result |
-| `unavailable` | Database unreachable, timeout, exhausted retries; with `rule=rate_limited`, too many requests | 1 | 503; 429 when rate limited | protocol error |
+| `unavailable` | Database unreachable, timeout, exhausted retries; with `rule=rate_limited`, too many requests; with `rule=issuer_unavailable` *(server mode)*, an ID token arrived while the issuer's discovery has not succeeded | 1 | 503; 429 when rate limited | protocol error |
 
 Domain errors in MCP are returned as tool results with `isError` set and a structured body, because the model needs to read and act on them. Only transport failures become protocol errors. No custom protocol error numbers are invented.
 

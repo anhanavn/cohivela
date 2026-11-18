@@ -5,16 +5,32 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 // DefaultAddr is the listen address when COHIVELA_HTTP_ADDR is unset: loopback,
 // so plain HTTP is allowed behind a reverse proxy on the same host.
 const DefaultAddr = "127.0.0.1:8080"
+
+// Step-up window of COHIVELA_STEP_UP_MAX_AGE (09 §9.3): the default and the
+// bounds of the setting.
+const (
+	DefaultStepUpMaxAge = 10 * time.Minute
+	minStepUpMaxAge     = time.Minute
+	maxStepUpMaxAge     = 60 * time.Minute
+)
+
+// maxClientIDChars is the longest COHIVELA_OIDC_CLIENT_ID (09 §9.7).
+const maxClientIDChars = 255
 
 // Settings are the validated server settings of architecture/09-server-mode.md §9.7.
 type Settings struct {
@@ -23,12 +39,16 @@ type Settings struct {
 	PlaintextOptIn bool        // plain HTTP off loopback, allowed by COHIVELA_HTTP_ALLOW_PLAINTEXT=1
 	TrustedProxies []netip.Prefix
 	LogLevel       slog.Level
+	OIDCIssuer     string        // exactly as configured; ID tokens must carry it as iss
+	OIDCClientID   string        // the audience of ID tokens
+	StepUpMaxAge   time.Duration // whole seconds, within [1m, 60m]
 }
 
 // ParseSettings validates the server settings and loads the TLS key pair.
 // Plain HTTP is allowed only on a loopback IP literal or with the explicit
-// opt-in; otherwise a certificate and key are required (§9.2). Errors are
-// errs.Invalid naming the variable, never its value.
+// opt-in; otherwise a certificate and key are required (§9.2). The OIDC issuer
+// and client ID are required (§9.3). Errors are errs.Invalid naming the
+// variable and the rule it breaks, never its value.
 func ParseSettings(cfg config.Config) (Settings, error) {
 	s := Settings{Addr: cfg.HTTPAddr}
 	if s.Addr == "" {
@@ -43,6 +63,9 @@ func ParseSettings(cfg config.Config) (Settings, error) {
 	}
 	allowPlain, err := parseFlag(cfg.HTTPAllowPlaintext, config.EnvHTTPAllowPlaintext)
 	if err != nil {
+		return Settings{}, err
+	}
+	if err := s.parseOIDC(cfg); err != nil {
 		return Settings{}, err
 	}
 	switch {
@@ -69,6 +92,74 @@ func ParseSettings(cfg config.Config) (Settings, error) {
 		return Settings{}, err
 	}
 	return s, nil
+}
+
+// parseOIDC validates the OIDC variables and the step-up window and sets them
+// on s. The issuer is kept exactly as configured, because it is compared with
+// the iss claim and with the issuer of identities byte for byte.
+func (s *Settings) parseOIDC(cfg config.Config) error {
+	if err := checkIssuer(cfg.OIDCIssuer); err != nil {
+		return err
+	}
+	if err := checkClientID(cfg.OIDCClientID); err != nil {
+		return err
+	}
+	maxAge, err := parseStepUpMaxAge(cfg.StepUpMaxAge)
+	if err != nil {
+		return err
+	}
+	s.OIDCIssuer, s.OIDCClientID, s.StepUpMaxAge = cfg.OIDCIssuer, cfg.OIDCClientID, maxAge
+	return nil
+}
+
+// checkIssuer requires an https URL with a host and without user information,
+// query or fragment, within the length an identity's issuer may have.
+func checkIssuer(v string) error {
+	if v == "" {
+		return invalidSetting(config.EnvOIDCIssuer, "required")
+	}
+	u, err := url.Parse(v)
+	if err != nil || !strings.HasPrefix(v, "https://") || u.Hostname() == "" || u.User != nil ||
+		strings.ContainsAny(v, "?#") || !plainText(v) || utf8.RuneCountInString(v) > tenancy.MaxIssuerChars {
+		return invalidSetting(config.EnvOIDCIssuer, "malformed")
+	}
+	return nil
+}
+
+// checkClientID requires 1 to maxClientIDChars characters without whitespace
+// or control characters.
+func checkClientID(v string) error {
+	if v == "" {
+		return invalidSetting(config.EnvOIDCClientID, "required")
+	}
+	if utf8.RuneCountInString(v) > maxClientIDChars || !plainText(v) {
+		return invalidSetting(config.EnvOIDCClientID, "malformed")
+	}
+	return nil
+}
+
+// plainText reports whether s is valid UTF-8 with no whitespace and no control
+// characters.
+func plainText(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+}
+
+// parseStepUpMaxAge reads a Go duration in whole seconds within [1m, 60m]; an
+// empty value is DefaultStepUpMaxAge.
+func parseStepUpMaxAge(v string) (time.Duration, error) {
+	if v == "" {
+		return DefaultStepUpMaxAge, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d%time.Second != 0 {
+		return 0, invalidSetting(config.EnvStepUpMaxAge, "malformed")
+	}
+	if d < minStepUpMaxAge || d > maxStepUpMaxAge {
+		return 0, invalidSetting(config.EnvStepUpMaxAge, "out_of_range")
+	}
+	return d, nil
 }
 
 // isLoopbackLiteral reports whether host is an IP literal in 127.0.0.0/8 or

@@ -108,6 +108,7 @@ The database roles differ by entry point ([cross-cutting](07-cross-cutting.md#71
 | IDs | UUIDv7 from `google/uuid` | Time-ordered, generated in Go so domain code stays testable ([ADR-0008](decisions/0008-uuidv7-generated-in-go.md)) |
 | Logging | `log/slog` to stderr | Standard library; stdout stays free for command output and MCP |
 | HTTP | Standard library `net/http` (1.0) | Routing in Go 1.22+ is sufficient |
+| OIDC | `coreos/go-oidc/v3`, imported by adapters only (`adapter/httpapi` today; 1.0) | Verifying ID tokens against the issuer's key set is security-critical and the standard library does not cover it ([ADR-0014](decisions/0014-server-mode-identity.md)) |
 | MCP | Official Go SDK behind an adapter (1.0, designed) | Protocol changes stay out of the domain |
 
 Any new dependency, service or datastore needs a stated reason in the pull request, and a new datastore needs a decision record.

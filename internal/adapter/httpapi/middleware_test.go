@@ -62,7 +62,7 @@ func (s *syncBuffer) String() string {
 func newTestAPI(ready func(context.Context) error) (*api, *syncBuffer, *manualClock) {
 	logs := &syncBuffer{}
 	clk := newManualClock()
-	return newAPI(Options{
+	return newAPI(context.Background(), Options{
 		Ready: ready, Logger: slog.New(slog.NewJSONHandler(logs, nil)), Clock: clk, IDs: ids.UUIDv7{},
 	}), logs, clk
 }

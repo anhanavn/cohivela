@@ -35,23 +35,35 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, gen ids.Generator) *Service
 
 // CreateWorkspaceInput creates a workspace and its first human principal, who
 // then acts for all later setup. An empty display name defaults to the handle.
+//
+// FirstHumanIssuer and FirstHumanSubject, both or neither, also link the first
+// human to that OIDC identity in the same transaction, so the person can log in
+// through `serve` at once (09 §9.3). The adapter checks the issuer against the
+// configured one; this service only checks the values like LinkIdentity does.
 type CreateWorkspaceInput struct {
 	Slug                  string
 	Name                  string
 	FirstHumanHandle      string
 	FirstHumanDisplayName string
+	FirstHumanIssuer      string
+	FirstHumanSubject     string
 }
 
-// CreateWorkspaceResult is the new workspace and its first human.
+// CreateWorkspaceResult is the new workspace and its first human, with the
+// identity linked to that human, or nil when none was requested.
 type CreateWorkspaceResult struct {
-	Workspace  Workspace
-	FirstHuman Principal
+	Workspace          Workspace
+	FirstHuman         Principal
+	FirstHumanIdentity *Identity
 }
 
 // CreateWorkspace is the bootstrap operation and takes no actor; there is no
 // idempotency key, the unique slug is the guard (architecture/07-cross-cutting.md §7.4).
+// The first human is the creator of the first identity: no other principal
+// exists yet, and identities.created_by must be a human of the workspace.
 //
-// Errors: errs.Invalid for a malformed slug, name, handle or display name,
+// Errors: errs.Invalid for a malformed slug, name, handle, display name, issuer
+// or subject, and for an issuer given without a subject or the reverse,
 // errs.Conflict for a taken slug, errs.Unavailable when the database cannot be
 // reached.
 func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) (CreateWorkspaceResult, error) {
@@ -59,12 +71,18 @@ func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) 
 	if in.FirstHumanDisplayName == "" {
 		in.FirstHumanDisplayName = in.FirstHumanHandle
 	}
-	if err := firstErr(
+	linked := in.FirstHumanIssuer != "" || in.FirstHumanSubject != ""
+	checks := []error{
 		checkSlug(op, in.Slug),
 		checkName(op, "name", in.Name),
 		checkHandle(op, in.FirstHumanHandle),
 		checkName(op, "first_human_display_name", in.FirstHumanDisplayName),
-	); err != nil {
+	}
+	if linked { // an empty one of the two fails as required
+		checks = append(checks, checkIssuer(op, "first_human_issuer", in.FirstHumanIssuer),
+			checkSubject(op, "first_human_subject", in.FirstHumanSubject))
+	}
+	if err := firstErr(checks...); err != nil {
 		return CreateWorkspaceResult{}, err
 	}
 
@@ -72,16 +90,27 @@ func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) 
 	w := Workspace{ID: s.ids.New(), Slug: in.Slug, Name: in.Name, CreatedAt: now}
 	h := Principal{WorkspaceID: w.ID, ID: s.ids.New(), Kind: KindHuman, Handle: in.FirstHumanHandle,
 		DisplayName: in.FirstHumanDisplayName, CreatedAt: now}
+	res := CreateWorkspaceResult{Workspace: w, FirstHuman: h}
+	if linked {
+		res.FirstHumanIdentity = &Identity{WorkspaceID: w.ID, PrincipalID: h.ID, Issuer: in.FirstHumanIssuer,
+			Subject: in.FirstHumanSubject, CreatedBy: h.ID, CreatedAt: now}
+	}
 	err := postgres.InTx(ctx, s.pool, w.ID, func(tx pgx.Tx) error {
 		if err := insertWorkspace(ctx, tx, w); err != nil {
 			return mapWriteError(op, err)
 		}
-		return mapWriteError(op, insertPrincipal(ctx, tx, w.ID, h))
+		if err := insertPrincipal(ctx, tx, w.ID, h); err != nil {
+			return mapWriteError(op, err)
+		}
+		if res.FirstHumanIdentity == nil {
+			return nil
+		}
+		return mapCredentialError(op, insertIdentity(ctx, tx, *res.FirstHumanIdentity))
 	})
 	if err != nil {
 		return CreateWorkspaceResult{}, err
 	}
-	return CreateWorkspaceResult{Workspace: w, FirstHuman: h}, nil
+	return res, nil
 }
 
 // AddPrincipalInput adds a principal to the actor's workspace. An empty display
@@ -366,7 +395,7 @@ type disablePrincipalRequest struct {
 // Unavailable.
 func (s *Service) LinkIdentity(ctx context.Context, actor Actor, in LinkIdentityInput) (Identity, error) {
 	const op = "tenancy.LinkIdentity"
-	if err := firstErr(checkPrincipalID(op, in.PrincipalID), checkIssuer(op, in.Issuer), checkSubject(op, in.Subject),
+	if err := firstErr(checkPrincipalID(op, in.PrincipalID), checkIssuer(op, "issuer", in.Issuer), checkSubject(op, "subject", in.Subject),
 		idempotency.CheckKey(op, in.IdempotencyKey)); err != nil {
 		return Identity{}, err
 	}
@@ -649,7 +678,7 @@ func (s *Service) AuthenticateToken(ctx context.Context, slug, raw string) (Acto
 // ID token first, outside any transaction. Every failure is Unauthenticated.
 func (s *Service) AuthenticateIdentity(ctx context.Context, slug, issuer, subject string) (Actor, error) {
 	const op = "tenancy.AuthenticateIdentity"
-	if checkSlug(op, slug) != nil || checkIssuer(op, issuer) != nil || checkSubject(op, subject) != nil {
+	if checkSlug(op, slug) != nil || checkIssuer(op, "issuer", issuer) != nil || checkSubject(op, "subject", subject) != nil {
 		return Actor{}, errUnauthenticated(op, "malformed")
 	}
 	ws, err := s.workspaceBySlug(ctx, slug)
@@ -713,19 +742,22 @@ func checkPrincipalID(op string, id uuid.UUID) error {
 	return nil
 }
 
-func checkIssuer(op, issuer string) error {
+// checkIssuer and checkSubject are the one set of rules for an OIDC identity,
+// shared by LinkIdentity, AuthenticateIdentity and CreateWorkspace; field names
+// the input field an error reports.
+func checkIssuer(op, field, issuer string) error {
 	if rule := text.Chars(issuer, MaxIssuerChars); rule != "" {
-		return errs.InvalidField(op, "issuer", rule)
+		return errs.InvalidField(op, field, rule)
 	}
 	if !issuerFormat.MatchString(issuer) {
-		return errs.InvalidField(op, "issuer", "https_url")
+		return errs.InvalidField(op, field, "https_url")
 	}
 	return nil
 }
 
-func checkSubject(op, subject string) error {
+func checkSubject(op, field, subject string) error {
 	if rule := text.Chars(subject, MaxSubjectChars); rule != "" {
-		return errs.InvalidField(op, "subject", rule)
+		return errs.InvalidField(op, field, rule)
 	}
 	return nil
 }

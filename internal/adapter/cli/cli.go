@@ -42,9 +42,10 @@ global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKS
 operator:
 	doctor				check that Cohivela can reach its database
 	migrate up | status		apply or list database migrations (owner role)
-	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*)
+	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*, COHIVELA_OIDC_*, COHIVELA_STEP_UP_MAX_AGE)
 setup:
 	workspace create <slug> --name --first-human <handle> [--first-human-name]
+		[--first-human-issuer <url> --first-human-subject <sub>]
 	principal add <handle> --kind human|agent|service [--name]
 	principal list
 	principal disable <handle> --reason
