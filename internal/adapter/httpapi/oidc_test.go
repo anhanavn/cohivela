@@ -231,6 +231,7 @@ func TestVerifyReadsAuthTime(t *testing.T) {
 		{"a boolean is refused", true, time.Time{}, reasonIDTokenRejected},
 		{"an object is refused", map[string]any{"t": 1}, time.Time{}, reasonIDTokenRejected},
 		{"a negative date is refused", -1, time.Time{}, reasonIDTokenRejected},
+		{"the last second of year 9999 is a date", int64(253402300799), time.Unix(253402300799, 0), ""},
 		{"a date after year 9999 is refused", int64(253402300800), time.Time{}, reasonIDTokenRejected},
 	}
 	for _, tt := range tests {
@@ -426,6 +427,43 @@ func TestVerifyRefusesWithAFixedReason(t *testing.T) {
 			wantReason(t, err, tt.want, raw)
 		})
 	}
+}
+
+// tokenOfLength mints an ES256 token of exactly size bytes, by growing a padding
+// claim. The base64 of the payload skips some lengths (one in four), so a header
+// member of up to three bytes more moves the token to a length that is in reach.
+func (f *verifierFixture) tokenOfLength(size int) string {
+	f.t.Helper()
+	for fill := range 4 {
+		opts := []httpapitest.MintOption{httpapitest.WithAlg(httpapitest.ES256)}
+		if fill > 0 {
+			opts = append(opts, httpapitest.WithHeader("x", strings.Repeat("h", fill)))
+		}
+		for pad := size * 2 / 3; ; pad++ { // starts below the padding that fills the size: about 3/4 of it
+			raw := f.token(map[string]any{"pad": strings.Repeat("p", pad)}, opts...)
+			if len(raw) == size {
+				return raw
+			}
+			if len(raw) > size {
+				break
+			}
+		}
+	}
+	f.t.Fatalf("no token of exactly %d bytes found", size)
+	return ""
+}
+
+func TestVerifyAcceptsATokenOfExactlySixteenKiBAndRefusesOneByteMore(t *testing.T) {
+	t.Parallel()
+	f := newVerifierFixture(t)
+	exact := f.tokenOfLength(maxIDTokenBytes)
+	if len(exact) != maxIDTokenBytes {
+		t.Fatalf("the test token has %d bytes, want exactly %d", len(exact), maxIDTokenBytes)
+	}
+	f.mustVerify(exact)
+	over := f.tokenOfLength(maxIDTokenBytes + 1)
+	_, err := f.verify(over)
+	wantReason(t, err, reasonMalformedIDToken, over)
 }
 
 func TestVerifyTokenSizeLimitIsSixteenKiB(t *testing.T) {
@@ -739,6 +777,41 @@ func TestVerifyRetriesDiscoveryAtMostOnceEveryTenSeconds(t *testing.T) {
 			t.Fatalf("%s: discovery hits = %d, want %d", s.name, got, s.wantHits)
 		}
 	}
+}
+
+// The ten seconds between lazy attempts are counted from the end of the last one,
+// not from its start: an attempt that takes five seconds leaves the retry at the
+// fifteenth second.
+func TestVerifyCountsTheRetryIntervalFromTheEndOfTheAttempt(t *testing.T) {
+	t.Parallel()
+	f := newVerifierFixture(t)
+	f.iss.Override(httpapitest.DiscoveryPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.clk.advance(5 * time.Second) // the attempt takes five seconds
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	wantUnavailable := func(step string) {
+		t.Helper()
+		if _, err := f.verify(f.token(nil)); idTokenFailureReason(err) != reasonIssuerUnavailable {
+			t.Fatalf("%s: Verify = %v, want %q", step, err, reasonIssuerUnavailable)
+		}
+	}
+	wantHits := func(step string, want int) {
+		t.Helper()
+		if got := f.iss.DiscoveryHits(); got != want {
+			t.Fatalf("%s: discovery hits = %d, want %d", step, got, want)
+		}
+	}
+
+	wantUnavailable("the first token, whose attempt takes five seconds")
+	wantHits("after the first attempt", 1)
+	f.clk.advance(9 * time.Second) // 14 s after the attempt started, 9 s after it ended
+	wantUnavailable("a token 9 seconds after the attempt ended")
+	wantHits("9 seconds after the attempt ended", 1)
+
+	f.iss.Override(httpapitest.DiscoveryPath, nil) // the issuer is back
+	f.clk.advance(time.Second)                     // 10 s after it ended
+	f.mustVerify(f.token(nil))
+	wantHits("10 seconds after the attempt ended", 2)
 }
 
 func TestVerifyTreatsAnUnusableDocumentAsUnavailableOnALazyRetry(t *testing.T) {
