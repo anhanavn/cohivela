@@ -57,7 +57,9 @@ type Options struct {
 	// verification.
 	OIDCTransport http.RoundTripper
 	// StepUpMaxAge is how old an ID token's auth_time may be for a step-up
-	// operation (§9.3).
+	// operation (§9.3); an age of exactly this passes. serve sets it from
+	// COHIVELA_STEP_UP_MAX_AGE, within 1m to 60m. Left at zero it admits only an
+	// auth_time equal to the current time: the handler fails closed.
 	StepUpMaxAge time.Duration
 }
 
@@ -127,7 +129,14 @@ func (x *API) DiscoverIssuer(ctx context.Context) error {
 	}
 }
 
-func (a *api) handler() http.Handler { return a.observe(a.limit(a.canonicalOnly(a.routes()))) }
+func (a *api) handler() http.Handler { return a.handlerFor(a.routeTable()) }
+
+// handlerFor is handler for the routes of table. It is the one seam tests use to
+// mount a route the production table does not have; nothing but handler calls
+// it outside tests.
+func (a *api) handlerFor(table []route) http.Handler {
+	return a.observe(a.limit(a.canonicalOnly(a.mux(table))))
+}
 
 // Timeouts of §9.7, and the time in-flight requests get to finish at shutdown.
 const (

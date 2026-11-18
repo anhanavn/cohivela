@@ -18,18 +18,36 @@ const (
 	// issuer's discovery has not succeeded (§9.3). It is also the failure_reason
 	// logged for that request.
 	ruleIssuerUnavailable = reasonIssuerUnavailable
+	// ruleRecentLoginRequired is the rule of the 401 of a person whose ID token
+	// verified but whose login is not recent enough for a step-up route (§9.3).
+	// It is also the failure_reason logged for that request.
+	ruleRecentLoginRequired = reasonRecentLoginRequired
 )
 
 // unauthenticatedDoc is the one body of every 401: the client learns nothing
 // about which part of its credential or which slug was wrong (§9.4, ADR-0016).
 var unauthenticatedDoc = wire.NewError(string(errs.Unauthenticated), "authentication failed", nil)
 
+// recentLoginDoc is the body of the one 401 that is not unauthenticatedDoc
+// (§9.4). It is given only to a person who has authenticated, so it tells a
+// stranger nothing, and it names no reason beyond the rule: not whether auth_time
+// was missing, too old or too far ahead.
+var recentLoginDoc = wire.NewError(string(errs.Unauthenticated), "recent login required",
+	map[string]string{"rule": ruleRecentLoginRequired})
+
+// errRecentLogin is the answer to a person on a step-up route whose auth_time is
+// missing, older than COHIVELA_STEP_UP_MAX_AGE or too far in the future
+// (requireStepUp). response maps this sentinel, and nothing else, to
+// recentLoginDoc: another unauthenticated error that carries the same rule is
+// still the one fixed 401.
+var errRecentLogin = errs.E(errs.Unauthenticated, "httpapi.requireStepUp", map[string]string{"rule": ruleRecentLoginRequired}, nil)
+
 // response maps an error to its HTTP status and cohivela.error.v1 document:
 // the single mapping of architecture/09-server-mode.md §9.4. An error that is
 // not an errs.Error is internal (500) unless the request deadline caused it.
-// The document never carries the cause chain (GO-ERR-06), and a 503 that is
+// The document never carries the cause chain (GO-ERR-06), a 503 that is
 // neither overloaded nor rate-limited carries no detail of the database
-// (unavailableDoc).
+// (unavailableDoc), and every 401 is unauthenticatedDoc except errRecentLogin.
 func response(err error) (int, wire.Error) {
 	var e *errs.Error
 	if !errors.As(err, &e) {
@@ -42,6 +60,9 @@ func response(err error) (int, wire.Error) {
 	case errs.Invalid:
 		return http.StatusBadRequest, wire.FromErr(e)
 	case errs.Unauthenticated:
+		if errors.Is(err, errRecentLogin) {
+			return http.StatusUnauthorized, recentLoginDoc
+		}
 		return http.StatusUnauthorized, unauthenticatedDoc
 	case errs.Forbidden:
 		return http.StatusForbidden, wire.FromErr(e)

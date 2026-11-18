@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/tenancy"
@@ -36,6 +37,15 @@ const (
 	reasonMalformedCredential   = "malformed_credential"
 	reasonUnsupportedCredential = "unsupported_credential"
 )
+
+// reasonRecentLoginRequired is the failure_reason of a person whose ID token
+// verified but whose login is not recent enough for a step-up route (§9.3,
+// §9.7). It is also the rule of that one 401's body (ruleRecentLoginRequired).
+const reasonRecentLoginRequired = "recent_login_required"
+
+// authTimeSkew is how far in the future an auth_time may be: the same 60
+// seconds of clock skew that iat is allowed (§9.3).
+const authTimeSkew = maxIDTokenIATSkew
 
 // agentTokenPrefix starts every agent token (§9.3), which no ID token can: a
 // compact JWS starts with the base64url of a JSON object.
@@ -71,7 +81,12 @@ func kindOfCredential(raw string) credentialKind {
 // it does it get its pre-authentication token back, so a principal over its
 // limit also spends its address's tokens and cannot drive authentication work
 // without bound.
-func (a *api) authed(next workspaceHandler) http.Handler {
+//
+// A route that is not noStepUp then asks for a recent login (requireStepUp),
+// after all of that, so a failure to authenticate never shows the step-up rule.
+// The ID token's auth_time is read here and goes no further: next gets the actor
+// only (§9.4).
+func (a *api) authed(need stepUpNeed, next workspaceHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := recordOf(r.Context())
 		rec.route = r.Pattern
@@ -82,12 +97,13 @@ func (a *api) authed(next workspaceHandler) http.Handler {
 			return
 		}
 		var actor tenancy.Actor
+		var authTime time.Time // the zero time: none, or an agent token
 		var err error
 		switch kindOfCredential(raw) {
 		case credentialAgentToken:
 			actor, err = a.authenticateAgentToken(r, rec, raw)
 		case credentialIDToken:
-			actor, err = a.authenticateIDToken(r, rec, raw)
+			actor, authTime, err = a.authenticateIDToken(r, rec, raw)
 		default:
 			rec.reason = reasonMalformedCredential
 			err = errAuthenticationFailed()
@@ -102,8 +118,44 @@ func (a *api) authed(next workspaceHandler) http.Handler {
 			return
 		}
 		a.perClient.refund(rec.clientKey)
+		if need != noStepUp {
+			if err = a.requireStepUp(rec, actor, authTime); err != nil {
+				fail(w, r, err)
+				return
+			}
+		}
 		next(w, r, actor)
 	})
+}
+
+// requireStepUp is the check of a step-up route (§9.3, §9.4): the services and
+// their kind checks stay as they are, and this runs before any of them. Only a
+// person can take a step-up operation, so any other kind is forbidden, and
+// before auth_time is looked at. A person whose auth_time is missing (the zero
+// time), older than the window or too far in the future gets errRecentLogin,
+// which names no case: the log's reason is the same for all three.
+func (a *api) requireStepUp(rec *record, actor tenancy.Actor, authTime time.Time) error {
+	if err := tenancy.RequireKind("httpapi.requireStepUp", actor, tenancy.KindHuman); err != nil {
+		return err
+	}
+	if !recentLogin(authTime, a.clock.Now(), a.stepUpMaxAge) {
+		rec.reason = reasonRecentLoginRequired
+		return errRecentLogin
+	}
+	return nil
+}
+
+// recentLogin reports whether a login at authTime is recent at now: present, not
+// more than authTimeSkew ahead of now, and no older than maxAge. An age of
+// exactly maxAge, and an auth_time exactly authTimeSkew ahead, pass.
+func recentLogin(authTime, now time.Time, maxAge time.Duration) bool {
+	// No auth_time claim. The age rule would refuse the zero time as well, because
+	// Time.Sub saturates, but a missing claim is refused for what it is and not by
+	// that side effect.
+	if authTime.IsZero() {
+		return false
+	}
+	return !authTime.After(now.Add(authTimeSkew)) && now.Sub(authTime) <= maxAge
 }
 
 // errAuthenticationFailed is the error of every 401. It carries no reason and no
@@ -139,14 +191,17 @@ func (a *api) authenticateAgentToken(r *http.Request, rec *record, raw string) (
 //  3. tenancy matches the issuer and subject of the verified token to an active
 //     identity of the workspace; another workspace's identity, an unlinked
 //     subject and a disabled human are all the same refusal.
-func (a *api) authenticateIDToken(r *http.Request, rec *record, raw string) (tenancy.Actor, error) {
+//
+// It also returns the token's auth_time, which only a step-up route needs: the
+// zero time when the token has none, and for every error.
+func (a *api) authenticateIDToken(r *http.Request, rec *record, raw string) (tenancy.Actor, time.Time, error) {
 	if a.verifier == nil { // no issuer configured: serve never runs like this
 		rec.reason = reasonUnsupportedCredential
-		return tenancy.Actor{}, errAuthenticationFailed()
+		return tenancy.Actor{}, time.Time{}, errAuthenticationFailed()
 	}
 	ctx := r.Context()
 	if err := a.verifier.Available(ctx); err != nil {
-		return tenancy.Actor{}, a.issuerUnavailable(rec, err)
+		return tenancy.Actor{}, time.Time{}, a.issuerUnavailable(rec, err)
 	}
 	token, err := a.verifier.Verify(ctx, raw)
 	if err != nil {
@@ -155,20 +210,20 @@ func (a *api) authenticateIDToken(r *http.Request, rec *record, raw string) (ten
 			// Not a refusal of the token: the request's own context ended, or a
 			// bug. fail maps the first to a 503 deadline and the second to a 500;
 			// neither shows or logs the text of err.
-			return tenancy.Actor{}, err
+			return tenancy.Actor{}, time.Time{}, err
 		case reasonIssuerUnavailable:
-			return tenancy.Actor{}, a.issuerUnavailable(rec, err)
+			return tenancy.Actor{}, time.Time{}, a.issuerUnavailable(rec, err)
 		default:
 			rec.reason = reason
-			return tenancy.Actor{}, errAuthenticationFailed()
+			return tenancy.Actor{}, time.Time{}, errAuthenticationFailed()
 		}
 	}
 	actor, err := a.svc.Tenancy.AuthenticateIdentity(ctx, r.PathValue("ws"), token.Issuer, token.Subject)
 	if err != nil {
 		rec.reason = tenancy.FailureReason(err)
-		return tenancy.Actor{}, err
+		return tenancy.Actor{}, time.Time{}, err
 	}
-	return actor, nil
+	return actor, token.AuthTime, nil
 }
 
 // issuerUnavailable records and returns the 503 for an ID token that arrived

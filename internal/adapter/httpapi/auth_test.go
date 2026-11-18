@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi/httpapitest"
+	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/ids"
+	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 // issuerUnavailableBody is the body of every 503 for an ID token that arrives
@@ -459,5 +461,88 @@ func TestEachRequestToTheIssuerLogsOneLineWithItsTargetAndOutcomeOnly(t *testing
 	}
 	if strings.Contains(f.logs.String(), "127.0.0.1") || strings.Contains(f.logs.String(), httpapitest.JWKSPath) {
 		t.Errorf("the log names the issuer's address or path:\n%s", f.logs)
+	}
+}
+
+func TestRecentLoginAcceptsAnAgeUpToTheMaxAgeAndSkewUpToSixtySeconds(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		authTime time.Time
+		maxAge   time.Duration
+		want     bool
+	}{
+		{"a login this instant", now, 10 * time.Minute, true},
+		{"a login a second ago", now.Add(-time.Second), 10 * time.Minute, true},
+		{"an age of exactly the max age", now.Add(-10 * time.Minute), 10 * time.Minute, true},
+		{"one second over the max age", now.Add(-10*time.Minute - time.Second), 10 * time.Minute, false},
+		{"one nanosecond over the max age", now.Add(-10*time.Minute - time.Nanosecond), 10 * time.Minute, false},
+		{"an age of exactly the smallest max age", now.Add(-time.Minute), time.Minute, true},
+		{"one second over the smallest max age", now.Add(-time.Minute - time.Second), time.Minute, false},
+		{"an age of exactly the largest max age", now.Add(-time.Hour), time.Hour, true},
+		{"one second over the largest max age", now.Add(-time.Hour - time.Second), time.Hour, false},
+		{"a login exactly 60 seconds ahead", now.Add(60 * time.Second), 10 * time.Minute, true},
+		{"a login one nanosecond beyond 60 seconds ahead", now.Add(60*time.Second + time.Nanosecond), 10 * time.Minute, false},
+		{"a login 61 seconds ahead", now.Add(61 * time.Second), 10 * time.Minute, false},
+		{"a login a day ahead", now.Add(24 * time.Hour), 10 * time.Minute, false},
+		{"no auth_time at all", time.Time{}, 10 * time.Minute, false},
+		{"an auth_time of the epoch", time.Unix(0, 0).UTC(), 10 * time.Minute, false},
+		{"no auth_time even for the largest max age", time.Time{}, time.Hour, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := recentLogin(tt.authTime, now, tt.maxAge); got != tt.want {
+				t.Errorf("recentLogin(%v, now, %v) = %t, want %t", tt.authTime.Sub(now), tt.maxAge, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRequireStepUpAsksForAPersonBeforeItLooksAtTheLogin(t *testing.T) {
+	t.Parallel()
+	a, _, clk := newTestAPI(nil)
+	a.stepUpMaxAge = 10 * time.Minute
+	now := clk.Now()
+	logins := []struct {
+		name     string
+		authTime time.Time
+	}{
+		{"a fresh login", now},
+		{"a stale login", now.Add(-time.Hour)},
+		{"no auth_time", time.Time{}},
+	}
+	for _, kind := range []tenancy.Kind{tenancy.KindAgent, tenancy.KindService, tenancy.Kind("")} {
+		for _, login := range logins {
+			t.Run(fmt.Sprintf("%q with %s is forbidden, not asked for a login", kind, login.name), func(t *testing.T) {
+				t.Parallel()
+				rec := &record{}
+				err := a.requireStepUp(rec, tenancy.Actor{Kind: kind}, login.authTime)
+				if errs.KindOf(err) != errs.Forbidden || errors.Is(err, errRecentLogin) {
+					t.Errorf("requireStepUp = %v, want a forbidden error that is not errRecentLogin", err)
+				}
+				if rec.reason != "" {
+					t.Errorf("failure_reason = %q, want none: a 403 is not a failed authentication", rec.reason)
+				}
+			})
+		}
+	}
+	human := tenancy.Actor{Kind: tenancy.KindHuman}
+	for _, login := range logins {
+		t.Run("a human with "+login.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &record{}
+			err := a.requireStepUp(rec, human, login.authTime)
+			if login.name == "a fresh login" {
+				if err != nil || rec.reason != "" {
+					t.Errorf("requireStepUp = %v (reason %q), want nil", err, rec.reason)
+				}
+				return
+			}
+			if !errors.Is(err, errRecentLogin) || rec.reason != "recent_login_required" {
+				t.Errorf("requireStepUp = %v (reason %q), want errRecentLogin and reason recent_login_required", err, rec.reason)
+			}
+		})
 	}
 }

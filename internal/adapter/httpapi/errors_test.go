@@ -29,6 +29,7 @@ func TestFailMapsEveryKindToItsStatus(t *testing.T) {
 	}{
 		{"invalid", errs.E(errs.Invalid, "op", map[string]string{"field": "title"}, cause), 400, "invalid", nil},
 		{"unauthenticated", errs.E(errs.Unauthenticated, "tenancy.AuthenticateToken", map[string]string{"reason": "x"}, cause), 401, "unauthenticated", map[string]string{"WWW-Authenticate": "Bearer"}},
+		{"recent login required", errRecentLogin, 401, "unauthenticated", map[string]string{"WWW-Authenticate": "Bearer"}},
 		{"forbidden", errs.E(errs.Forbidden, "op", nil, cause), 403, "forbidden", nil},
 		{"not found", errs.E(errs.NotFound, "op", nil, cause), 404, "not_found", nil},
 		{"revision conflict", errs.E(errs.RevisionConflict, "op", nil, cause), 409, "revision_conflict", nil},
@@ -158,6 +159,9 @@ func TestEveryUnauthenticatedResponseIsTheSame(t *testing.T) {
 		errs.E(errs.Unauthenticated, "httpapi.authenticate", nil, nil),
 		errs.E(errs.Unauthenticated, "tenancy.AuthenticateToken", nil, errors.New("authentication failed: unknown_workspace")),
 		errs.E(errs.Unauthenticated, "tenancy.AuthenticateIdentity", map[string]string{"x": "y"}, nil),
+		// The rule alone does not make the step-up answer: only the sentinel does.
+		errs.E(errs.Unauthenticated, "tenancy.AuthenticateIdentity", map[string]string{"rule": ruleRecentLoginRequired}, nil),
+		errs.E(errs.Unauthenticated, "httpapi.requireStepUp", map[string]string{"rule": ruleRecentLoginRequired}, nil),
 	} {
 		w := httptest.NewRecorder()
 		fail(w, httptest.NewRequest(http.MethodGet, "/", nil), err)
@@ -168,5 +172,26 @@ func TestEveryUnauthenticatedResponseIsTheSame(t *testing.T) {
 		if b != want {
 			t.Errorf("body %d = %q, want %q", i, b, want)
 		}
+	}
+}
+
+func TestOnlyTheRecentLoginSentinelIsAnotherUnauthenticatedBody(t *testing.T) {
+	t.Parallel()
+	const want = `{"schema":"cohivela.error.v1","error":{"code":"unauthenticated","message":"recent login required","details":{"rule":"recent_login_required"}}}` + "\n"
+	for name, err := range map[string]error{
+		"the sentinel":         errRecentLogin,
+		"the sentinel wrapped": fmt.Errorf("step-up: %w", errRecentLogin),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := httptest.NewRecorder()
+			fail(w, httptest.NewRequest(http.MethodPost, "/", nil), err)
+			if w.Code != 401 || w.Body.String() != want || w.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Errorf("response = %d %q (WWW-Authenticate %q), want 401 %q with Bearer", w.Code, w.Body, w.Header().Get("WWW-Authenticate"), want)
+			}
+			if w.Body.String() == mustJSON(t, unauthenticatedDoc) {
+				t.Errorf("the step-up 401 is the fixed 401")
+			}
+		})
 	}
 }
