@@ -66,6 +66,13 @@ func TestTheProductionRouteTableHasTheWrittenOutNeeds(t *testing.T) {
 		// 03 §3.7, "Read a brief, a record or history": not bold, so no step-up.
 		"GET " + ws + "/tasks/{id}/brief": noStepUp,
 
+		// 03 §3.7, "Propose revision (the first one creates the record)": not bold, so no step-up.
+		"POST " + ws + "/decisions/{subject}/revisions": noStepUp,
+		// 03 §3.7, "Read a brief, a record or history": not bold, so no step-up.
+		"GET " + ws + "/decisions/{subject}": noStepUp,
+		// 03 §3.7, "Accept or reject a revision" (bold).
+		"POST " + ws + "/decisions/{subject}/revisions/{n}/decision": stepUp,
+
 		// The catch-alls answer 404 after authentication, and decide nothing.
 		ws:       noStepUp,
 		ws + "/": noStepUp,
@@ -107,7 +114,8 @@ func TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential(t *tes
 	t.Parallel()
 	a, logs, clk := newTestAPI(nil)
 	h := a.handler()
-	filler := strings.NewReplacer("{ws}", "acme", "{handle}", "bot", "{id}", "0198a000-0000-7000-8000-000000000001")
+	filler := strings.NewReplacer("{ws}", "acme", "{handle}", "bot", "{id}", "0198a000-0000-7000-8000-000000000001",
+		"{subject}", "docs%2Fcache%3Aengine", "{n}", "1")
 	routes := a.routeTable()
 	for _, rt := range routes {
 		method, target, found := strings.Cut(rt.pattern, " ")

@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/decision"
+	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
 
 // Reproposal is a re-proposal flag with the earlier rejection it matched, so
@@ -134,6 +135,22 @@ func NewDecision(v decision.View) Decision {
 		d.Revisions = append(d.Revisions, w)
 	}
 	return d
+}
+
+// OnlyRevision returns doc with revision n as the only one of its history, for
+// `decision show --revision` and for ?revision_no=n over HTTP, so that the two
+// choose the same way (09 §9.4). doc comes from NewDecision on the whole view, so
+// that the earlier reasons of a flag still resolve. The history of doc itself is
+// not changed. A record without revision n is errs.NotFound with rule
+// no_such_revision, reported under op.
+func OnlyRevision(op string, doc Decision, n int) (Decision, error) {
+	for _, r := range doc.Revisions {
+		if r.RevisionNo == n {
+			doc.Revisions = []Revision{r}
+			return doc, nil
+		}
+	}
+	return Decision{}, errs.E(errs.NotFound, op, map[string]string{"rule": "no_such_revision"}, nil)
 }
 
 // EarlierReason reads, at its source, the reason of the rejection a flag

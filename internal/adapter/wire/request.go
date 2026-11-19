@@ -64,3 +64,33 @@ type TransitionTaskRequest struct {
 type AddTaskSubjectRequest struct {
 	SubjectKey string `json:"subject_key"`
 }
+
+// ProposeRevisionRequest is the body of POST /decisions/{subject}/revisions.
+// Chosen is a pointer so that a missing option differs from an empty one, and
+// ExpectedLatestRevision so that a missing revision differs from a 0, which is
+// the first proposal of a subject. Owner is the handle of the person who owns
+// the record, for the first proposal only. Alternatives and References are
+// optional, and a missing list is an empty one. Reconsiders and WhatChanged are
+// optional, and a reconsideration needs what_changed (03 §3.3). An alternative's
+// summary may contain ':', which the CLI's packed --alt value cannot.
+type ProposeRevisionRequest struct {
+	Title                  string        `json:"title"`
+	Context                string        `json:"context"`
+	Chosen                 *Option       `json:"chosen"`
+	Alternatives           []Alternative `json:"alternatives"`
+	References             []Reference   `json:"references"`
+	ExpectedLatestRevision *int          `json:"expected_latest_revision"`
+	Owner                  string        `json:"owner"`
+	Reconsiders            bool          `json:"reconsiders"`
+	WhatChanged            string        `json:"what_changed"`
+}
+
+// DecideRevisionRequest is the body of POST /decisions/{subject}/revisions/{n}/decision.
+// Outcome is accept or reject, and ContentHash the hash of the content the person
+// reviewed, as decision show prints it. Reason is optional for an accept and
+// required for a reject.
+type DecideRevisionRequest struct {
+	Outcome     string `json:"outcome"`
+	ContentHash string `json:"content_hash"`
+	Reason      string `json:"reason"`
+}
