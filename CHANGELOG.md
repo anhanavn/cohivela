@@ -36,3 +36,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `cohivela serve` now refuses to start without `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`. This breaks a setup that ran the unreleased skeleton with agent tokens only.
 - CLI errors now print as `cohivela: <code>: <message>`, and a missing setting is an `invalid` error that names the variable.
 - Local development now uses separate owner and application roles: run `make db-reset` and copy `.env.example` to `.env` again.
+- Go 1.27.4 or later is required; it fixes GO-2026-6859 in `net/http`.

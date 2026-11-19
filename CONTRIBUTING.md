@@ -30,7 +30,7 @@ Good first contributions: documentation fixes, test cases for documented behavio
 
 | Tool | Version |
 |---|---|
-| Go | The version in `go.mod` or later (currently 1.27) |
+| Go | The version in `go.mod` or later (currently 1.27.4) |
 | Docker | With Compose v2 |
 | make | Any recent GNU make |
 
