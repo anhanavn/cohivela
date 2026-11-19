@@ -36,3 +36,31 @@ type IssueTokenRequest struct {
 	Label     string  `json:"label"`
 	ExpiresIn *string `json:"expires_in"`
 }
+
+// CreateTaskRequest is the body of POST /tasks. Owner and Assignee are handles,
+// resolved by the adapter. Kind is optional: nil is engineering, and a value that
+// is given but empty is refused as a kind that does not exist, so it is a
+// pointer. Assignee is optional, and an empty one is none, as the CLI takes an
+// empty --assignee.
+type CreateTaskRequest struct {
+	Title     string  `json:"title"`
+	Objective string  `json:"objective"`
+	Owner     string  `json:"owner"`
+	Kind      *string `json:"kind"`
+	Assignee  string  `json:"assignee"`
+}
+
+// TransitionTaskRequest is the body of POST /tasks/{id}/transitions. State is
+// the state to move to. ExpectedRevision is the revision of the task as the
+// caller last read it; it is a pointer so that a missing one differs from a 0.
+// Reason is optional here and required by some moves (03 §3.5).
+type TransitionTaskRequest struct {
+	State            string `json:"state"`
+	ExpectedRevision *int64 `json:"expected_revision"`
+	Reason           string `json:"reason"`
+}
+
+// AddTaskSubjectRequest is the body of POST /tasks/{id}/subjects.
+type AddTaskSubjectRequest struct {
+	SubjectKey string `json:"subject_key"`
+}

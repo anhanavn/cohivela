@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -198,6 +199,38 @@ func TestWithFieldRenamesOnlyTheHandleField(t *testing.T) {
 	} {
 		if withField(err, "holder") != err {
 			t.Errorf("%s: withField returned another error", name)
+		}
+	}
+}
+
+func TestRenameFieldsRenamesOnlyTheFieldDetailThatTheMapLists(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("cause")
+	names := map[string]string{"owner_id": "owner", "to": "state"}
+	original := errs.E(errs.Invalid, "task.Create", map[string]string{"field": "owner_id", "rule": "human_principal_in_workspace", "to": "kept"}, cause)
+	got := renameFields(original, names)
+	e, ok := errors.AsType[*errs.Error](got)
+	if !ok || e.Kind != errs.Invalid || e.Op != "task.Create" || e.Detail["field"] != "owner" || e.Detail["rule"] != "human_principal_in_workspace" ||
+		e.Detail["to"] != "kept" || len(e.Detail) != 3 || !errors.Is(got, cause) {
+		t.Errorf("renameFields = %v, want the same error with field owner and its other details and cause", got)
+	}
+	if o, _ := errors.AsType[*errs.Error](original); o.Detail["field"] != "owner_id" {
+		t.Errorf("renameFields changed the original error's details: %v", o.Detail)
+	}
+	// A wrapped errs.Error is found as errors.As finds it.
+	wrapped := fmt.Errorf("wrapped: %w", original)
+	if e, _ := errors.AsType[*errs.Error](renameFields(wrapped, names)); e == nil || e.Detail["field"] != "owner" {
+		t.Errorf("a wrapped error was not renamed: %v", e)
+	}
+	for name, err := range map[string]error{
+		"a field the map does not list": errs.InvalidField("op", "title", "max_chars"),
+		"no detail":                     errs.E(errs.Unavailable, "op", nil, cause),
+		"not an errs.Error":             cause,
+		"no field in the detail":        errs.E(errs.Invalid, "op", map[string]string{"rule": "x"}, nil),
+		"a value that is a listed name": errs.E(errs.Invalid, "op", map[string]string{"rule": "owner_id"}, nil),
+	} {
+		if renameFields(err, names) != err {
+			t.Errorf("%s: renameFields returned another error", name)
 		}
 	}
 }

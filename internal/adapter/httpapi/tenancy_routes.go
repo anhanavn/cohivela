@@ -49,6 +49,14 @@ func (a *api) addPrincipal(w http.ResponseWriter, r *http.Request, actor tenancy
 	writeJSON(w, http.StatusOK, wire.NewPrincipal(p, key))
 }
 
+// disablePrincipalError names, in an error of tenancy.DisablePrincipal, the
+// field of the request: the service speaks of the principal's ID, which the
+// client gave as the {handle} of the path (ADR-0018). Its other fields, reason
+// and idempotency_key, are the request's own, and actor names the caller.
+func disablePrincipalError(err error) error {
+	return renameFields(err, map[string]string{"principal_id": "handle"})
+}
+
 func (a *api) disablePrincipal(w http.ResponseWriter, r *http.Request, actor tenancy.Actor) {
 	const op = "httpapi.disablePrincipal"
 	var doc wire.DisablePrincipalRequest
@@ -69,10 +77,18 @@ func (a *api) disablePrincipal(w http.ResponseWriter, r *http.Request, actor ten
 		PrincipalID: target.ID, Reason: doc.Reason, IdempotencyKey: key,
 	})
 	if err != nil {
-		fail(w, r, err)
+		fail(w, r, disablePrincipalError(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, wire.NewPrincipal(p, key))
+}
+
+// linkIdentityError names, in an error of tenancy.LinkIdentity, the field of the
+// request: the service speaks of the principal's ID, which the client gave as the
+// {handle} of the path (ADR-0018). Its other fields, issuer, subject and
+// idempotency_key, are the request's own, and actor names the caller.
+func linkIdentityError(err error) error {
+	return renameFields(err, map[string]string{"principal_id": "handle"})
 }
 
 func (a *api) linkIdentity(w http.ResponseWriter, r *http.Request, actor tenancy.Actor) {
@@ -102,7 +118,7 @@ func (a *api) linkIdentity(w http.ResponseWriter, r *http.Request, actor tenancy
 		PrincipalID: target.ID, Issuer: doc.Issuer, Subject: doc.Subject, IdempotencyKey: key,
 	})
 	if err != nil {
-		fail(w, r, err)
+		fail(w, r, linkIdentityError(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, wire.NewIdentity(i, key))
@@ -119,6 +135,13 @@ func (a *api) listTokens(w http.ResponseWriter, r *http.Request, actor tenancy.A
 		return
 	}
 	writeJSON(w, http.StatusOK, wire.NewTokens(ts))
+}
+
+// issueTokenError names, in an error of tenancy.IssueToken, the field of the
+// request document: the service speaks of the principal's ID, which the client
+// gave as the handle of the token's holder (ADR-0018).
+func issueTokenError(err error) error {
+	return renameFields(err, map[string]string{"principal_id": "holder"})
 }
 
 func (a *api) issueToken(w http.ResponseWriter, r *http.Request, actor tenancy.Actor) {
@@ -144,7 +167,7 @@ func (a *api) issueToken(w http.ResponseWriter, r *http.Request, actor tenancy.A
 	in.PrincipalID = holder.ID
 	t, err := a.svc.Tenancy.IssueToken(r.Context(), actor, in)
 	if err != nil {
-		fail(w, r, err)
+		fail(w, r, issueTokenError(err))
 		return
 	}
 	// The secret is in this response and nowhere else: not in the log line, and

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -581,7 +582,7 @@ func TestIntegrationPOSTPrincipalIdentitiesLinksAnIdentityOfTheConfiguredIssuer(
 		{"no issuer", "/principals/grace/identities", `{"subject":"s"}`, 400, "invalid", "issuer", "required"},
 		{"no subject", "/principals/grace/identities", `{"issuer":"` + issuer + `"}`, 400, "invalid", "subject", "required"},
 		{"a subject that is too long", "/principals/grace/identities", `{"issuer":"` + issuer + `","subject":"` + strings.Repeat("s", 256) + `"}`, 400, "invalid", "subject", "max_chars"},
-		{"an agent", "/principals/bot/identities", `{"issuer":"` + issuer + `","subject":"s"}`, 400, "invalid", "principal_id", "human_principal"},
+		{"an agent", "/principals/bot/identities", `{"issuer":"` + issuer + `","subject":"s"}`, 400, "invalid", "handle", "human_principal"},
 		{"a handle nobody has", "/principals/nobody/identities", `{"issuer":"` + issuer + `","subject":"s"}`, 404, "not_found", "handle", "no_such_principal"},
 	} {
 		h.do(t, jsonPost(tc.path, h.fresh(), uuid.NewString(), tc.body)).
@@ -724,7 +725,7 @@ func TestIntegrationPOSTTokensIssuesATokenWhoseSecretIsShownOnce(t *testing.T) {
 		{"a lifetime that is a number", `{"holder":"bot","label":"x","expires_in":30}`, 400, "invalid", "body", "malformed"},
 		{"a holder that is not a handle", `{"holder":"Bad Handle","label":"x"}`, 400, "invalid", "holder", "format"},
 		{"a holder nobody has", `{"holder":"nobody","label":"x"}`, 404, "not_found", "holder", "no_such_principal"},
-		{"a person as the holder", `{"holder":"ada","label":"x"}`, 400, "invalid", "principal_id", "agent_or_service_principal"},
+		{"a person as the holder", `{"holder":"ada","label":"x"}`, 400, "invalid", "holder", "agent_or_service_principal"},
 		{"the field of a CLI flag", `{"handle":"bot","label":"x"}`, 400, "invalid", "body", "malformed"},
 	} {
 		res := h.do(t, jsonPost("/tokens", h.fresh(), uuid.NewString(), tc.body))
@@ -742,7 +743,7 @@ func TestIntegrationPOSTTokensIssuesATokenWhoseSecretIsShownOnce(t *testing.T) {
 	}
 	before = h.snapshot(t)
 	h.do(t, jsonPost("/tokens", h.fresh(), uuid.NewString(), `{"holder":"robot","label":"x"}`)).
-		failure(t, "a disabled holder", 400, "invalid", map[string]string{"field": "principal_id", "rule": "principal_disabled"})
+		failure(t, "a disabled holder", 400, "invalid", map[string]string{"field": "holder", "rule": "principal_disabled"})
 	h.wantUnchanged(t, "a disabled holder", before)
 
 	// The secret, its parts and the label reach no log line.
@@ -1081,5 +1082,68 @@ func TestLinkIdentityComparesTheIssuerWithTheConfiguredOneBeforeAnyService(t *te
 		if strings.Contains(res.body, tc.issuer) {
 			t.Errorf("%s: the error echoes the issuer: %s", tc.name, res.body)
 		}
+	}
+}
+
+// TestTheErrorsOfIssuingATokenNameTheFieldsOfTheRequest: the service names the ID
+// of the principal the token goes to, where the request document has holder, so
+// an error is renamed to the field the client sent (09 §9.4). Only the field
+// detail changes.
+func TestTheErrorsOfIssuingATokenNameTheFieldsOfTheRequest(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("cause")
+	tests := []struct {
+		name, field, wantField string
+	}{
+		{"the holder who is a person", "principal_id", "holder"},
+		{"a label that is too long", "label", "label"},
+		{"a lifetime", "expires_in", "expires_in"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			orig := errs.E(errs.Invalid, "tenancy.IssueToken", map[string]string{"field": tt.field, "rule": "agent_or_service_principal"}, cause)
+			got, ok := errors.AsType[*errs.Error](issueTokenError(orig))
+			if !ok || got.Kind != errs.Invalid || got.Op != "tenancy.IssueToken" || got.Detail["rule"] != "agent_or_service_principal" ||
+				got.Detail["field"] != tt.wantField || len(got.Detail) != 2 || !errors.Is(got, cause) {
+				t.Errorf("renamed error = %v, want field %s and nothing else changed", got, tt.wantField)
+			}
+		})
+	}
+}
+
+// TestTheErrorsOfLinkingAnIdentityAndOfDisablingAPrincipalNameTheHandleOfThePath:
+// the service names the ID of the target principal, which the client gave as the
+// {handle} of the path, so an error is renamed to the field the client sent
+// (09 §9.4). Only the field detail changes, and the fields that are the
+// request's own, or name the caller, stay. Disabling reaches no error of its own
+// that names the target over HTTP, so its mapping is tested here.
+func TestTheErrorsOfLinkingAnIdentityAndOfDisablingAPrincipalNameTheHandleOfThePath(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("cause")
+	for _, route := range []struct {
+		name   string
+		rename func(error) error
+		op     string
+		own    []string // fields of the request document, and the one that names the caller
+	}{
+		{"link an identity", linkIdentityError, "tenancy.LinkIdentity", []string{"issuer", "subject", "idempotency_key", "actor"}},
+		{"disable a principal", disablePrincipalError, "tenancy.DisablePrincipal", []string{"reason", "idempotency_key", "actor"}},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
+			fields := map[string]string{"principal_id": "handle"}
+			for _, own := range route.own {
+				fields[own] = own
+			}
+			for field, want := range fields {
+				orig := errs.E(errs.Invalid, route.op, map[string]string{"field": field, "rule": "human_principal", "id": "kept"}, cause)
+				got, ok := errors.AsType[*errs.Error](route.rename(orig))
+				if !ok || got.Kind != errs.Invalid || got.Op != route.op || got.Detail["rule"] != "human_principal" || got.Detail["id"] != "kept" ||
+					got.Detail["field"] != want || len(got.Detail) != 3 || !errors.Is(got, cause) {
+					t.Errorf("field %s: renamed error = %v, want field %s and nothing else changed", field, got, want)
+				}
+			}
+		})
 	}
 }

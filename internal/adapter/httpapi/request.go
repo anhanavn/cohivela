@@ -148,8 +148,22 @@ func (a *api) principalByHandle(r *http.Request, actor tenancy.Actor, field, han
 // returned as it is. The kind, the operation, the other details and the cause
 // stay.
 func withField(err error, field string) error {
+	return renameFields(err, map[string]string{"handle": field})
+}
+
+// renameFields returns err with the "field" detail of its errs.Error renamed as
+// names says: from a field a service names to the field of the request document
+// the client sent, so that an error speaks the one vocabulary of the request
+// (09 §9.4). Only that detail changes; the kind, the operation, the other
+// details, which hold identifiers and values, and the cause stay. An error that
+// is not an errs.Error, or whose field names does not list, is returned as it is.
+func renameFields(err error, names map[string]string) error {
 	e, ok := errors.AsType[*errs.Error](err)
-	if !ok || e.Detail["field"] != "handle" {
+	if !ok {
+		return err
+	}
+	field, ok := names[e.Detail["field"]]
+	if !ok {
 		return err
 	}
 	detail := maps.Clone(e.Detail)

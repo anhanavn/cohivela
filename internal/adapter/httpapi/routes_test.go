@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
@@ -53,6 +54,18 @@ func TestTheProductionRouteTableHasTheWrittenOutNeeds(t *testing.T) {
 		// 03 §3.7, "Server mode: issue or revoke a token" (bold), revoke.
 		"POST " + ws + "/tokens/{id}/revoke": stepUp,
 
+		// 03 §3.7, "Create task (with optional assignee), add subject": not bold, so no step-up.
+		"POST " + ws + "/tasks": noStepUp,
+		// A read of one task: no row of 03 §3.7 that is bold covers it, so no step-up.
+		"GET " + ws + "/tasks/{id}": noStepUp,
+		// 03 §3.7, "Move task" and "Move task to done or cancelled, reopen": not bold, so no
+		// step-up; the human-only moves are the service's check, not a recent login.
+		"POST " + ws + "/tasks/{id}/transitions": noStepUp,
+		// 03 §3.7, "Create task (with optional assignee), add subject": not bold, so no step-up.
+		"POST " + ws + "/tasks/{id}/subjects": noStepUp,
+		// 03 §3.7, "Read a brief, a record or history": not bold, so no step-up.
+		"GET " + ws + "/tasks/{id}/brief": noStepUp,
+
 		// The catch-alls answer 404 after authentication, and decide nothing.
 		ws:       noStepUp,
 		ws + "/": noStepUp,
@@ -92,7 +105,7 @@ func TestTheProductionRouteTableHasTheWrittenOutNeeds(t *testing.T) {
 // exists (§9.4), and no service is reached.
 func TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential(t *testing.T) {
 	t.Parallel()
-	a, logs, _ := newTestAPI(nil)
+	a, logs, clk := newTestAPI(nil)
 	h := a.handler()
 	filler := strings.NewReplacer("{ws}", "acme", "{handle}", "bot", "{id}", "0198a000-0000-7000-8000-000000000001")
 	routes := a.routeTable()
@@ -101,6 +114,10 @@ func TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential(t *tes
 		if !found { // a pattern for every method
 			method, target = http.MethodGet, rt.pattern
 		}
+		// Every request comes from one address, which has 10 tokens before
+		// authentication (§9.7): the clock moves on so that a table with more routes
+		// than that is still answered by each route, and no limit decides this test.
+		clk.advance(time.Second)
 		w := do(h, method, filler.Replace(target), nil, strings.NewReader(`{"handle":"x","kind":"agent"}`))
 		if w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" || w.Body.String() != mustJSON(t, unauthenticatedDoc) {
 			t.Errorf("%s = %d %s (WWW-Authenticate %q), want the one 401", rt.pattern, w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
