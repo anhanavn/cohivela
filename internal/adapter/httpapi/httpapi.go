@@ -71,6 +71,7 @@ type api struct {
 	clock        clock.Clock
 	ids          ids.Generator
 	trusted      []netip.Prefix
+	issuer       string          // COHIVELA_OIDC_ISSUER; "" when none is configured
 	verifier     idTokenVerifier // nil: no issuer configured
 	stepUpMaxAge time.Duration
 	inFlight     chan struct{}
@@ -85,7 +86,7 @@ func NewHandler(ctx context.Context, o Options) http.Handler { return newAPI(ctx
 func newAPI(ctx context.Context, o Options) *api {
 	a := &api{
 		svc: o.Services, ready: o.Ready, log: o.Logger, clock: o.Clock, ids: o.IDs, trusted: o.TrustedProxies,
-		stepUpMaxAge: o.StepUpMaxAge,
+		issuer: o.OIDCIssuer, stepUpMaxAge: o.StepUpMaxAge,
 		inFlight:     make(chan struct{}, maxInFlight),
 		perClient:    newLimiter(o.Clock, perClientRate, perClientRate, limiterKeys),
 		perPrincipal: newLimiter(o.Clock, perPrincipalRate, perPrincipalBurst, limiterKeys),

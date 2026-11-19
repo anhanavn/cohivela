@@ -761,18 +761,24 @@ func TestIntegrationTheConfiguredStepUpMaxAgeAndTheInjectedClockDecide(t *testin
 	}
 }
 
-func TestIntegrationTheProductionHandlerHasNoStepUpRoute(t *testing.T) {
+// TestIntegrationTheTestOnlyStepUpRouteIsAbsentFromTheProductionHandler: the
+// probe of the step-up tests is mounted through handlerFor and never through the
+// production table, so on the production handler its path is an unknown route
+// even for a person who has just logged in.
+func TestIntegrationTheTestOnlyStepUpRouteIsAbsentFromTheProductionHandler(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	iss, clk := httpapitest.NewIssuer(t), newManualClock()
 	f.link(t, f.human.PrincipalID, iss.URL(), "ada")
 	srv, _ := f.idServer(t, iss, clk)
 	probePath := "/v1/workspaces/" + f.ws.Slug + "/" + stepUpProbeSegment
-	// A person with a fresh login still finds nothing at the test route's path:
-	// it is an unknown route, answered only after authentication.
 	resp, body := post(t, srv, probePath, idToken(iss, clk, "ada"))
-	if resp.StatusCode != 404 || !strings.Contains(body, `"not_found"`) {
-		t.Errorf("POST %s = %d %s, want 404 not_found", stepUpProbeSegment, resp.StatusCode, body)
+	var doc errorDoc
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("body %q is not JSON: %v", body, err)
+	}
+	if resp.StatusCode != 404 || doc.Schema != "cohivela.error.v1" || doc.Error.Code != "not_found" || doc.Error.Details["rule"] != "no_such_route" {
+		t.Errorf("POST %s = %d %s, want 404 not_found with rule no_such_route", stepUpProbeSegment, resp.StatusCode, body)
 	}
 }
 

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
@@ -189,14 +189,9 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// parseHash reads a lowercase or uppercase hex SHA-256.
-func parseHash(op, field, s string) ([32]byte, error) {
-	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != 32 {
-		return [32]byte{}, errs.InvalidField(op, field, "hex_sha256")
-	}
-	return [32]byte(b), nil
-}
+// parseHash reads a lowercase or uppercase hex SHA-256 with the parser the HTTP
+// adapter shares (adapter/wire), so that the two cannot differ (09 §9.4).
+func parseHash(op, field, s string) ([32]byte, error) { return wire.ParseHash(op, field, s) }
 
 // parseInt reads a decimal flag value given as text.
 func parseInt(op, field, s string) (int, error) {

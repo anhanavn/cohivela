@@ -3,12 +3,10 @@ package cli
 import (
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
@@ -67,22 +65,9 @@ func identityLink(c *cmd, args []string) error {
 	})
 }
 
-// parseLifetime reads "90d" or a Go duration such as "720h". Day counts
-// above 365 are refused here, before they could overflow a duration.
-func parseLifetime(v string) (time.Duration, error) {
-	if days, ok := strings.CutSuffix(v, "d"); ok {
-		n, err := strconv.Atoi(days)
-		if err == nil && n > 365 {
-			return 0, errs.InvalidField("cli.token", "expires_in", "max_365_days")
-		}
-		if err == nil && n > 0 {
-			return time.Duration(n) * 24 * time.Hour, nil
-		}
-	} else if d, err := time.ParseDuration(v); err == nil {
-		return d, nil
-	}
-	return 0, errs.InvalidField("cli.token", "expires_in", "days_or_duration")
-}
+// parseLifetime reads "90d" or a Go duration such as "720h" with the parser the
+// HTTP adapter shares (adapter/wire), so that the two cannot differ (09 §9.4).
+func parseLifetime(v string) (time.Duration, error) { return wire.ParseLifetime("cli.token", v) }
 
 func tokenIssue(c *cmd, args []string) error {
 	f := newFlags("token issue")

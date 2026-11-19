@@ -30,18 +30,26 @@ type route struct {
 	handler workspaceHandler
 }
 
-// routeTable is every route under /v1/workspaces/{ws} of §9.4 built so far.
-// None needs step-up yet: the operations that do (03 §3.7) arrive with their
-// services. Tests mount a step-up route of their own through handlerFor and
-// never through this table.
+// routeTable is every route under /v1/workspaces/{ws} of §9.4 built so far, with
+// the step-up need of each: the step-up operations of 03 §3.7 say stepUp, and
+// every other route says noStepUp in so many words. Tests mount a step-up route
+// of their own through handlerFor and never through this table.
 func (a *api) routeTable() []route {
+	const ws = "/v1/workspaces/{ws}"
 	return []route{
-		{"GET /v1/workspaces/{ws}/me", noStepUp, a.me},
+		{"GET " + ws + "/me", noStepUp, a.me},
+		{"GET " + ws + "/principals", noStepUp, a.listPrincipals},
+		{"POST " + ws + "/principals", stepUp, a.addPrincipal},
+		{"POST " + ws + "/principals/{handle}/disable", stepUp, a.disablePrincipal},
+		{"POST " + ws + "/principals/{handle}/identities", stepUp, a.linkIdentity},
+		{"GET " + ws + "/tokens", noStepUp, a.listTokens},
+		{"POST " + ws + "/tokens", stepUp, a.issueToken},
+		{"POST " + ws + "/tokens/{id}/revoke", stepUp, a.revokeToken},
 		// Any other path under a workspace authenticates first, so an unknown
 		// route tells an unauthenticated caller nothing (§9.4). The pattern
 		// without the final slash keeps the mux from redirecting to it.
-		{"/v1/workspaces/{ws}", noStepUp, a.noRoute},
-		{"/v1/workspaces/{ws}/", noStepUp, a.noRoute},
+		{ws, noStepUp, a.noRoute},
+		{ws + "/", noStepUp, a.noRoute},
 	}
 }
 

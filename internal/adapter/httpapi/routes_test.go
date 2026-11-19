@@ -17,24 +17,102 @@ const (
 	stepUpProbePattern = "POST /v1/workspaces/{ws}/" + stepUpProbeSegment
 )
 
-func TestTheProductionRouteTableHasNoStepUpRouteYet(t *testing.T) {
-	t.Parallel()
-	a, _, _ := newTestAPI(nil)
-	table := a.routeTable()
-	if len(table) == 0 {
-		t.Fatal("the production route table is empty")
+// needName spells a stepUpNeed for a failure message.
+func needName(n stepUpNeed) string {
+	if n == stepUp {
+		return "stepUp"
 	}
-	// This holds until the first step-up operation is routed; that change replaces
-	// this check with the rows of 03 §3.7.
-	for _, rt := range table {
-		if rt.need != noStepUp {
-			t.Errorf("route %q needs step-up; no product route does yet", rt.pattern)
+	return "noStepUp"
+}
+
+// TestTheProductionRouteTableHasTheWrittenOutNeeds lists every production route
+// with its step-up need, written out here and never derived from the table. It
+// fails when the table has a route the list lacks, when the list has one the
+// table lacks, and when a route's need in the table differs from the one below
+// (TEST-E2E-08). A route that is built later is added to the list in the change
+// that builds it. Each stepUp entry names the bold row of 03 §3.7 it is.
+func TestTheProductionRouteTableHasTheWrittenOutNeeds(t *testing.T) {
+	t.Parallel()
+	const ws = "/v1/workspaces/{ws}"
+	want := map[string]stepUpNeed{
+		"GET " + ws + "/me": noStepUp, // not an operation of 03 §3.7
+
+		"GET " + ws + "/principals": noStepUp, // "List principals": no step-up
+
+		// 03 §3.7, "Add a principal" (bold).
+		"POST " + ws + "/principals": stepUp,
+		// 03 §3.7, "Server mode: disable a principal" (bold).
+		"POST " + ws + "/principals/{handle}/disable": stepUp,
+		// 03 §3.7, "Server mode: link an identity" (bold).
+		"POST " + ws + "/principals/{handle}/identities": stepUp,
+
+		// 03 §3.7, "Server mode: list tokens (never their secrets)": not bold, so no step-up.
+		"GET " + ws + "/tokens": noStepUp,
+		// 03 §3.7, "Server mode: issue or revoke a token" (bold), issue.
+		"POST " + ws + "/tokens": stepUp,
+		// 03 §3.7, "Server mode: issue or revoke a token" (bold), revoke.
+		"POST " + ws + "/tokens/{id}/revoke": stepUp,
+
+		// The catch-alls answer 404 after authentication, and decide nothing.
+		ws:       noStepUp,
+		ws + "/": noStepUp,
+	}
+	a, _, _ := newTestAPI(nil)
+	got := map[string]stepUpNeed{}
+	for _, rt := range a.routeTable() {
+		if _, dup := got[rt.pattern]; dup {
+			t.Errorf("route %q is in the production table twice", rt.pattern)
+		}
+		got[rt.pattern] = rt.need
+		if rt.handler == nil {
+			t.Errorf("route %q has no handler", rt.pattern)
 		}
 		if strings.Contains(rt.pattern, stepUpProbeSegment) {
 			t.Errorf("route %q is the test-only step-up route, which no production table has", rt.pattern)
 		}
-		if rt.handler == nil {
-			t.Errorf("route %q has no handler", rt.pattern)
+	}
+	for pattern, need := range want {
+		switch gotNeed, ok := got[pattern]; {
+		case !ok:
+			t.Errorf("the list has route %q, which the production table lacks", pattern)
+		case gotNeed != need:
+			t.Errorf("route %q needs %s in the production table, want %s", pattern, needName(gotNeed), needName(need))
+		}
+	}
+	for pattern := range got {
+		if _, ok := want[pattern]; !ok {
+			t.Errorf("the production table has route %q, which the written-out list lacks", pattern)
+		}
+	}
+}
+
+// TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential walks the
+// production table itself, so that a route added later is covered without a
+// line here: before authentication nothing of a route shows, not even whether it
+// exists (§9.4), and no service is reached.
+func TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential(t *testing.T) {
+	t.Parallel()
+	a, logs, _ := newTestAPI(nil)
+	h := a.handler()
+	filler := strings.NewReplacer("{ws}", "acme", "{handle}", "bot", "{id}", "0198a000-0000-7000-8000-000000000001")
+	routes := a.routeTable()
+	for _, rt := range routes {
+		method, target, found := strings.Cut(rt.pattern, " ")
+		if !found { // a pattern for every method
+			method, target = http.MethodGet, rt.pattern
+		}
+		w := do(h, method, filler.Replace(target), nil, strings.NewReader(`{"handle":"x","kind":"agent"}`))
+		if w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" || w.Body.String() != mustJSON(t, unauthenticatedDoc) {
+			t.Errorf("%s = %d %s (WWW-Authenticate %q), want the one 401", rt.pattern, w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
+		}
+	}
+	lines := logs.lines(t)
+	if len(lines) != len(routes) {
+		t.Fatalf("%d log lines for %d requests", len(lines), len(routes))
+	}
+	for i, rt := range routes {
+		if lines[i]["failure_reason"] != "no_bearer_credential" || lines[i]["route"] != rt.pattern {
+			t.Errorf("log line of %s = %v, want its pattern and the reason no_bearer_credential", rt.pattern, lines[i])
 		}
 	}
 }
