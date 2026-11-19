@@ -1,12 +1,12 @@
 # ADR-0017: HTTP API v1, with the CLI and MCP as its clients
 
-- **Status:** Accepted
+- **Status:** Accepted. Its rule that request bodies have the same fields as the CLI's flags is to be superseded by [ADR-0018](0018-http-request-documents-use-response-field-names.md) (Proposed); the rest stands
 - **Date:** 2026-11-14
 - **Deciders:** maintainers (accepted 2026-11-17)
 
 ## Context
 
-1.0 needs one network interface that people, agents and later the dashboard use with the same rights ([06 §6.3](../06-interfaces.md#63-http-api)). The earlier sketch used workspace-less paths and `If-Match` for expected revisions, and planned a local MCP server connected to the database with its own `cohivela_agent` role. `/v1` freezes at 1.0 ([§6.5](../06-interfaces.md#65-compatibility)).
+1.0 needs one network interface that people, agents and later the dashboard use with the same rights ([06 §6.3](../06-interfaces.md#63-http-api-designed-for-10-being-built-healthz-readyz-and-get-me-with-agent-tokens-and-oidc-id-tokens-exist)). The earlier sketch used workspace-less paths and `If-Match` for expected revisions, and planned a local MCP server connected to the database with its own `cohivela_agent` role. `/v1` freezes at 1.0 ([§6.5](../06-interfaces.md#65-compatibility)).
 
 ## Decision
 

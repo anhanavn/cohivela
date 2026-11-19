@@ -41,4 +41,5 @@ Small, reversible choices inside a module do not need one.
 | [0014](0014-server-mode-identity.md) | Server mode: OIDC with step-up for people, issued tokens for agents, credentials on the server | Accepted |
 | [0015](0015-row-level-security-by-workspace.md) | Row-level security keyed on the transaction's workspace | Accepted |
 | [0016](0016-unauthenticated-error-kind.md) | An `unauthenticated` error kind | Accepted |
-| [0017](0017-http-api-v1-and-api-clients.md) | HTTP API v1, with the CLI and MCP as its clients | Accepted |
+| [0017](0017-http-api-v1-and-api-clients.md) | HTTP API v1, with the CLI and MCP as its clients | Accepted; its request-field rule is to be superseded by ADR-0018 |
+| [0018](0018-http-request-documents-use-response-field-names.md) | HTTP request documents use the field names of the response documents | Proposed |

@@ -300,7 +300,7 @@ Each item cites whole rule areas (`GO-SEC-` means every `GO-SEC-` rule), so a ru
 - [ ] Concurrency with two committing connections: `TEST-CONC-`.
 - [ ] Pure rules, tables and golden vectors: `TEST-UNIT-`.
 - [ ] Database tests: `TEST-DB-`.
-- [ ] CLI tests: `TEST-E2E-`.
+- [ ] CLI and HTTP tests: `TEST-E2E-`.
 - [ ] Architecture tests: `TEST-ARCH-`.
 - [ ] Test structure and hygiene: `TEST-GEN-`.
 - [ ] Bug fixes: `TEST-FIX-`, REV-EVID-06.
