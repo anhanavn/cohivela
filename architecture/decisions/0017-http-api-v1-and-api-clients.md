@@ -1,8 +1,10 @@
 # ADR-0017: HTTP API v1, with the CLI and MCP as its clients
 
-- **Status:** Accepted. Its rule that request bodies have the same fields as the CLI's flags is to be superseded by [ADR-0018](0018-http-request-documents-use-response-field-names.md) (Proposed); the rest stands
+- **Status:** Accepted
 - **Date:** 2026-11-14
 - **Deciders:** maintainers (accepted 2026-11-17)
+
+Its rule that request fields mirror the CLI's flags is superseded by [ADR-0018](0018-http-request-documents-use-response-field-names.md); the rest of this decision stands.
 
 ## Context
 

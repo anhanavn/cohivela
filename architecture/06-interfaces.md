@@ -90,7 +90,7 @@ There is deliberately **no** tool to accept, reject, validate, declare a depende
 
 ## 6.3 HTTP API *(designed for 1.0, being built: `/healthz`, `/readyz` and `GET /me` with agent tokens and OIDC ID tokens exist)*
 
-The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies with the CLI's fields, expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
+The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies named like the response documents ([ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md)), expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
 
 **The web dashboard and every other client use only this public API.** No client gets a private endpoint, so anything the dashboard can do, a script can do with the same rights.
 
