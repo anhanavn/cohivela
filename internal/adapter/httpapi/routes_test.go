@@ -73,6 +73,18 @@ func TestTheProductionRouteTableHasTheWrittenOutNeeds(t *testing.T) {
 		// 03 §3.7, "Accept or reject a revision" (bold).
 		"POST " + ws + "/decisions/{subject}/revisions/{n}/decision": stepUp,
 
+		// 03 §3.7, "Declare a dependency" (bold).
+		"POST " + ws + "/decisions/{subject}/dependencies": stepUp,
+		// 03 §3.7, "Record a dependency version": not bold, so no step-up; who may record is
+		// the service's check.
+		"POST " + ws + "/dependencies/{key}/versions": noStepUp,
+		// 03 §3.7, "Record a validation" (bold).
+		"POST " + ws + "/decisions/{subject}/validations": stepUp,
+		// 03 §3.7, "Run the revalidation scan": not bold, so no step-up.
+		"POST " + ws + "/revalidation/scan": noStepUp,
+		// 03 §3.7, "List revalidation items": not bold, so no step-up.
+		"GET " + ws + "/revalidation/items": noStepUp,
+
 		// The catch-alls answer 404 after authentication, and decide nothing.
 		ws:       noStepUp,
 		ws + "/": noStepUp,
@@ -115,7 +127,7 @@ func TestEveryProductionRouteAnswersTheOne401ToARequestWithoutACredential(t *tes
 	a, logs, clk := newTestAPI(nil)
 	h := a.handler()
 	filler := strings.NewReplacer("{ws}", "acme", "{handle}", "bot", "{id}", "0198a000-0000-7000-8000-000000000001",
-		"{subject}", "docs%2Fcache%3Aengine", "{n}", "1")
+		"{subject}", "docs%2Fcache%3Aengine", "{key}", "contract%3Areserve-ip", "{n}", "1")
 	routes := a.routeTable()
 	for _, rt := range routes {
 		method, target, found := strings.Cut(rt.pattern, " ")

@@ -53,6 +53,11 @@ func (a *api) routeTable() []route {
 		{"POST " + ws + "/decisions/{subject}/revisions", noStepUp, a.proposeRevision},
 		{"GET " + ws + "/decisions/{subject}", noStepUp, a.showDecision},
 		{"POST " + ws + "/decisions/{subject}/revisions/{n}/decision", stepUp, a.decideRevision},
+		{"POST " + ws + "/decisions/{subject}/dependencies", stepUp, a.declareDependency},
+		{"POST " + ws + "/dependencies/{key}/versions", noStepUp, a.recordVersion},
+		{"POST " + ws + "/decisions/{subject}/validations", stepUp, a.recordValidation},
+		{"POST " + ws + "/revalidation/scan", noStepUp, a.scanRevalidation},
+		{"GET " + ws + "/revalidation/items", noStepUp, a.listRevalidationItems},
 		// Any other path under a workspace authenticates first, so an unknown
 		// route tells an unauthenticated caller nothing (§9.4). The pattern
 		// without the final slash keeps the mux from redirecting to it.

@@ -94,3 +94,41 @@ type DecideRevisionRequest struct {
 	ContentHash string `json:"content_hash"`
 	Reason      string `json:"reason"`
 }
+
+// DeclareDependencyRequest is the body of POST /decisions/{subject}/dependencies.
+type DeclareDependencyRequest struct {
+	DependencyKey string `json:"dependency_key"`
+}
+
+// RecordVersionRequest is the body of POST /dependencies/{key}/versions. The
+// dependency is the key of the path. ContentHash is the hash of the artifact, which
+// the client computes: a file is never uploaded. ObservedAt is optional, RFC 3339:
+// nil is now, and a value that is given but empty is refused, so it is a pointer.
+// Source is optional: manual when empty.
+type RecordVersionRequest struct {
+	Label       string  `json:"label"`
+	ContentHash string  `json:"content_hash"`
+	ObservedAt  *string `json:"observed_at"`
+	Source      string  `json:"source"`
+}
+
+// CheckRequest names the version of one declared dependency that a validation
+// checked. Seq is a pointer so that a missing sequence differs from a 0.
+type CheckRequest struct {
+	DependencyKey string `json:"dependency_key"`
+	Seq           *int   `json:"seq"`
+}
+
+// ValidateRequest is the body of POST /decisions/{subject}/validations.
+// RevisionNo is the accepted revision the person checked, a pointer so that a
+// missing one differs from a 0. ContentHash is the hash of that revision's content
+// as decision show prints it, Result is supported, uncertain or unsupported, and
+// Checks names exactly the declared dependencies, each at its latest sequence. A
+// missing list is an empty one, which is right for a record that declares nothing.
+type ValidateRequest struct {
+	RevisionNo  *int           `json:"revision_no"`
+	ContentHash string         `json:"content_hash"`
+	Result      string         `json:"result"`
+	Checks      []CheckRequest `json:"checks"`
+	Rationale   string         `json:"rationale"`
+}
