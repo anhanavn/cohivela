@@ -98,7 +98,8 @@ func (a *api) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // readyz checks the database and the schema. The body names no reason: the
-// probe is unauthenticated, so the reason goes only to the log line.
+// probe is unauthenticated, so the reason goes only to the log line, with the
+// SQLSTATE when the database caused the failure.
 func (a *api) readyz(w http.ResponseWriter, r *http.Request) {
 	rec := recordOf(r.Context())
 	rec.route = r.Pattern
@@ -108,6 +109,7 @@ func (a *api) readyz(w http.ResponseWriter, r *http.Request) {
 		if e, ok := errors.AsType[*errs.Error](err); ok && e.Detail["rule"] != "" {
 			rec.reason = e.Detail["rule"]
 		}
+		rec.sqlstate = sqlStateOf(err)
 		writeJSON(w, http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "not ready", nil))
 		return
 	}

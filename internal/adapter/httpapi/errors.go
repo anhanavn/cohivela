@@ -28,6 +28,10 @@ const (
 // about which part of its credential or which slug was wrong (§9.4, ADR-0016).
 var unauthenticatedDoc = wire.NewError(string(errs.Unauthenticated), "authentication failed", nil)
 
+// internalDoc is the body of every 500: no kind of the error, no operation, no
+// detail (§9.4).
+var internalDoc = wire.NewError("internal", "unexpected error", nil)
+
 // recentLoginDoc is the body of the one 401 that is not unauthenticatedDoc
 // (§9.4). It is given only to a person who has authenticated, so it tells a
 // stranger nothing, and it names no reason beyond the rule: not whether auth_time
@@ -44,17 +48,21 @@ var errRecentLogin = errs.E(errs.Unauthenticated, "httpapi.requireStepUp", map[s
 
 // response maps an error to its HTTP status and cohivela.error.v1 document:
 // the single mapping of architecture/09-server-mode.md §9.4. An error that is
-// not an errs.Error is internal (500) unless the request deadline caused it.
+// not an errs.Error is internal (500) unless the request deadline caused it, and
+// so is an authInternalError whatever its kind.
 // The document never carries the cause chain (GO-ERR-06), a 503 that is
 // neither overloaded nor rate-limited carries no detail of the database
 // (unavailableDoc), and every 401 is unauthenticatedDoc except errRecentLogin.
 func response(err error) (int, wire.Error) {
+	if _, ok := errors.AsType[authInternalError](err); ok {
+		return http.StatusInternalServerError, internalDoc
+	}
 	var e *errs.Error
 	if !errors.As(err, &e) {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "request deadline exceeded", map[string]string{"rule": "deadline"})
 		}
-		return http.StatusInternalServerError, wire.NewError("internal", "unexpected error", nil)
+		return http.StatusInternalServerError, internalDoc
 	}
 	switch e.Kind {
 	case errs.Invalid:
@@ -79,7 +87,7 @@ func response(err error) (int, wire.Error) {
 		}
 		return http.StatusServiceUnavailable, unavailableDoc(e)
 	default:
-		return http.StatusInternalServerError, wire.NewError("internal", "unexpected error", nil)
+		return http.StatusInternalServerError, internalDoc
 	}
 }
 
@@ -107,7 +115,8 @@ func unavailableDoc(e *errs.Error) wire.Error {
 
 // sqlStateOf returns the SQLSTATE in the Detail of err's errs.Error, or "" when
 // there is none or the value is not a SQLSTATE (five characters of 0-9 and
-// A-Z): only that class code reaches the log, never another text (GO-LOG-02).
+// A-Z): only the 5-character SQLSTATE code reaches the log, never another text
+// (GO-LOG-02).
 func sqlStateOf(err error) string {
 	e, ok := errors.AsType[*errs.Error](err)
 	if !ok {
@@ -137,6 +146,9 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if status == http.StatusInternalServerError {
 		rec.internal = err
+		if wrapped, ok := errors.AsType[authInternalError](err); ok {
+			rec.internal = wrapped.cause // the type of the wrapper says nothing; the log wants the cause's
+		}
 	}
 	switch {
 	case status == http.StatusUnauthorized:

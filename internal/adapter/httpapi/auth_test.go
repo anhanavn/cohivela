@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -14,10 +15,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgproto3"
+
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi/httpapitest"
+	"github.com/anhanavn/cohivela/internal/app"
+	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/platform/ids"
 	"github.com/anhanavn/cohivela/internal/tenancy"
+)
+
+// The generic bodies of a 500 and of a 503 without a rule, written out so that
+// a change of either document is a change of this file too.
+const (
+	internalBody    = `{"schema":"cohivela.error.v1","error":{"code":"internal","message":"unexpected error","details":{}}}` + "\n"
+	unavailableBody = `{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"service unavailable","details":{}}}` + "\n"
 )
 
 // issuerUnavailableBody is the body of every 503 for an ID token that arrives
@@ -548,6 +561,199 @@ func TestRequireStepUpAsksForAPersonBeforeItLooksAtTheLogin(t *testing.T) {
 			}
 			if !errors.Is(err, errRecentLogin) || rec.reason != "recent_login_required" {
 				t.Errorf("requireStepUp = %v (reason %q), want errRecentLogin and reason recent_login_required", err, rec.reason)
+			}
+		})
+	}
+}
+
+// failingDatabase starts a server that speaks enough of the PostgreSQL protocol
+// for pgx to connect, to begin and roll back a transaction and to prepare a
+// statement, and that answers every prepared statement with an error of the
+// given SQLSTATE. It stands in for a refusal that no test role can cause (a
+// grant that refuses a lookup, 42501), so the real driver, postgres.Classify and
+// tenancy are what turn it into an errs.Error. The message and the constraint of
+// the error are canaries. It returns the database URL.
+func failingDatabase(t *testing.T, sqlstate string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen on loopback: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() { // ends when the listener is closed
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go serveFailingDatabase(conn, sqlstate) // ends when the client closes the connection
+		}
+	}()
+	return "postgres://cohivela_app@" + ln.Addr().String() + "/cohivela?sslmode=disable"
+}
+
+func serveFailingDatabase(conn net.Conn, sqlstate string) {
+	defer conn.Close()
+	be := pgproto3.NewBackend(conn, conn)
+	if _, err := be.ReceiveStartupMessage(); err != nil {
+		return
+	}
+	be.Send(&pgproto3.AuthenticationOk{})
+	be.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 1}})
+	be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+	if be.Flush() != nil {
+		return
+	}
+	for {
+		msg, err := be.Receive()
+		if err != nil {
+			return
+		}
+		switch m := msg.(type) {
+		case *pgproto3.Query: // the ping, BEGIN and ROLLBACK
+			if m.String == ";" {
+				be.Send(&pgproto3.EmptyQueryResponse{})
+			} else {
+				tag, _, _ := strings.Cut(strings.ToUpper(m.String), " ")
+				be.Send(&pgproto3.CommandComplete{CommandTag: []byte(tag)})
+			}
+			be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		case *pgproto3.Parse: // the first message of every statement: refuse it
+			be.Send(&pgproto3.ErrorResponse{
+				Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: sqlstate,
+				Message: "refused: " + canaryCause, ConstraintName: canaryCause,
+			})
+		case *pgproto3.Sync: // the end of a refused statement
+			be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		case *pgproto3.Terminate:
+			return
+		}
+		if be.Flush() != nil {
+			return
+		}
+	}
+}
+
+// databaseFailureAPI is an api whose services run on failingDatabase(sqlstate)
+// and whose ID tokens go to v.
+func databaseFailureAPI(t *testing.T, sqlstate string, v idTokenVerifier) (*caller, *syncBuffer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	svc, err := app.New(ctx, config.Config{DatabaseURL: failingDatabase(t, sqlstate)})
+	if err != nil {
+		t.Fatalf("app.New: %T", err)
+	}
+	t.Cleanup(svc.Close)
+	logs := &syncBuffer{}
+	a := newAPI(t.Context(), Options{
+		Services: svc, Logger: slog.New(slog.NewJSONHandler(logs, nil)), Clock: newManualClock(), IDs: ids.UUIDv7{},
+	})
+	a.verifier = v
+	return &caller{h: a.handler()}, logs
+}
+
+// TestAnErrorOfTheDatabaseWhileAuthenticatingIsAnInternalErrorUnlessItIsAnOutage
+// runs both kinds of credential through the real driver, postgres.Classify and
+// tenancy against a database that refuses the lookup of the credential. Before
+// authentication succeeds the caller may be a stranger, so the answer is the
+// generic 500 whatever kind Classify gave the refusal; the SQLSTATE and the type
+// of the cause go only to the log line (§9.4, §9.7). An outage stays a 503.
+func TestAnErrorOfTheDatabaseWhileAuthenticatingIsAnInternalErrorUnlessItIsAnOutage(t *testing.T) {
+	t.Parallel()
+	agentToken := tenancy.FormatToken(uuid.MustParse("0198a4c2-7d1e-7b3a-9c55-3f0a6e2b8d41"), [32]byte{1})
+	idToken := &fakeVerifier{verify: func(context.Context, string) (VerifiedIDToken, error) {
+		return VerifiedIDToken{Issuer: "https://issuer.example.com", Subject: "subject-1", AuthTime: time.Unix(1, 0).UTC()}, nil
+	}}
+	credentials := []struct {
+		name       string
+		credential string
+	}{
+		{"agent token", agentToken},
+		{"ID token", "a.b.c"},
+	}
+	tests := []struct {
+		name     string
+		sqlstate string
+		classify string // what postgres.Classify makes of it, for the failure message
+		status   int
+		level    string
+	}{
+		{"a grant refuses the lookup", "42501", "forbidden", 500, "ERROR"},
+		{"a check constraint", "23514", "invalid", 500, "ERROR"},
+		{"a foreign key", "23503", "invalid", 500, "ERROR"},
+		{"a unique constraint", "23505", "conflict", 500, "ERROR"},
+		{"too many connections", "53300", "unavailable", 503, "WARN"},
+		{"a connection exception", "08006", "unavailable", 503, "WARN"},
+	}
+	for _, tt := range tests {
+		for _, cred := range credentials {
+			t.Run(tt.name+" for an "+cred.name, func(t *testing.T) {
+				t.Parallel()
+				c, logs := databaseFailureAPI(t, tt.sqlstate, idToken)
+				w := c.me("acme", cred.credential)
+
+				want := internalBody
+				if tt.status == 503 {
+					want = unavailableBody
+				}
+				if w.Code != tt.status || w.Body.String() != want {
+					t.Errorf("response (Classify: %s) = %d %s, want %d %s", tt.classify, w.Code, w.Body, tt.status, want)
+				}
+				if w.Header().Get("WWW-Authenticate") != "" || w.Header().Get("Retry-After") != "" {
+					t.Errorf("headers = %v, want neither WWW-Authenticate nor Retry-After", w.Header())
+				}
+				for _, leaked := range []string{canaryCause, tt.sqlstate, "sqlstate", "constraint", "forbidden", "conflict"} {
+					if strings.Contains(w.Body.String(), leaked) {
+						t.Errorf("body %s carries %q", w.Body, leaked)
+					}
+				}
+
+				lines := logs.lines(t)
+				if len(lines) != 1 {
+					t.Fatalf("log has %d lines, want the one request line:\n%s", len(lines), logs)
+				}
+				line := lines[0]
+				if line["status"] != float64(tt.status) || line["level"] != tt.level || line["sqlstate"] != tt.sqlstate {
+					t.Errorf("log line = %v, want status %d at %s with sqlstate %s", line, tt.status, tt.level, tt.sqlstate)
+				}
+				if line["actor_id"] != nil || line["failure_reason"] != nil {
+					t.Errorf("log line = %v, want no actor and no failure_reason: nothing was refused", line)
+				}
+				if tt.status == 500 && (line["error"] != "internal" || line["cause_type"] != "*errs.Error") {
+					t.Errorf("log line = %v, want error internal and the type of the cause", line)
+				}
+				if strings.Contains(logs.String(), canaryCause) {
+					t.Errorf("log holds the text or the constraint of the database error:\n%s", logs)
+				}
+			})
+		}
+	}
+}
+
+// TestAnErrorOfAnotherKindFromTheVerifierIsAnInternalError: whatever an
+// errs.Error of another kind than a refusal or an outage means to the
+// verifier's caller, it is the generic 500 before authentication, and the
+// SQLSTATE it carries is in the log only.
+func TestAnErrorOfAnotherKindFromTheVerifierIsAnInternalError(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []errs.Kind{errs.Forbidden, errs.Invalid, errs.Conflict, errs.NotFound, errs.RevisionConflict, errs.IdempotencyConflict} {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			cause := errors.New(canaryCause)
+			c, logs := fakeVerifierAPI(&fakeVerifier{verify: func(context.Context, string) (VerifiedIDToken, error) {
+				return VerifiedIDToken{}, errs.E(kind, "test.Verify", map[string]string{"sqlstate": "42501", "constraint": canaryCause}, cause)
+			}})
+			w := c.me("acme", "a.b.c")
+			if w.Code != 500 || w.Body.String() != internalBody {
+				t.Errorf("response = %d %s, want the generic 500", w.Code, w.Body)
+			}
+			line := logs.lines(t)[0]
+			if line["sqlstate"] != "42501" || line["cause_type"] != "*errs.Error" || line["level"] != "ERROR" {
+				t.Errorf("log line = %v, want sqlstate, cause type and level ERROR", line)
+			}
+			if strings.Contains(logs.String(), canaryCause) || strings.Contains(w.Body.String(), canaryCause) {
+				t.Errorf("the error's text or constraint reached the log or the response:\n%s", logs)
 			}
 		})
 	}

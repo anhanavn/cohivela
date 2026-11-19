@@ -442,20 +442,56 @@ func TestIntegrationServeRefusesToStartOnADiscoveryDocumentItCannotUse(t *testin
 
 func TestStartupWarnings(t *testing.T) {
 	t.Parallel()
+	proxies := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	tests := []struct {
 		name string
 		s    httpapi.Settings
 		want []string
 	}{
-		{"TLS", httpapi.Settings{TLS: &tls.Config{MinVersion: tls.VersionTLS12}}, nil},
-		{"plain HTTP opt-in", httpapi.Settings{PlaintextOptIn: true}, []string{warnPlaintext}},
-		{"loopback without proxies", httpapi.Settings{}, []string{warnSharedAddress}},
-		{"loopback with proxies", httpapi.Settings{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}, nil},
+		{"TLS", httpapi.Settings{TLS: tlsConfig}, nil},
+		{"TLS with trusted proxies", httpapi.Settings{TLS: tlsConfig, TrustedProxies: proxies}, nil},
+		{"plain HTTP opt-in without trusted proxies", httpapi.Settings{PlaintextOptIn: true}, []string{warnPlaintext, warnSharedAddress}},
+		{"plain HTTP opt-in with trusted proxies", httpapi.Settings{PlaintextOptIn: true, TrustedProxies: proxies}, []string{warnPlaintext}},
+		{"loopback without trusted proxies", httpapi.Settings{}, []string{warnSharedAddress}},
+		{"loopback with trusted proxies", httpapi.Settings{TrustedProxies: proxies}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			if got := startupWarnings(tt.s); !slices.Equal(got, tt.want) {
+				t.Errorf("startupWarnings = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestParsedSettingsGetTheWarningsOfTheirAddress runs the warnings on what
+// ParseSettings makes of an address, so the two cannot drift apart: loopback
+// and the opt-in are the two ways to plain HTTP (09 §9.2).
+func TestParsedSettingsGetTheWarningsOfTheirAddress(t *testing.T) {
+	t.Parallel()
+	base := config.Config{OIDCIssuer: testIssuer, OIDCClientID: testClientID}
+	tests := []struct {
+		name string
+		cfg  config.Config
+		want []string
+	}{
+		{"loopback", config.Config{HTTPAddr: "127.0.0.1:8080"}, []string{warnSharedAddress}},
+		{"loopback with trusted proxies", config.Config{HTTPAddr: "127.0.0.1:8080", TrustedProxies: "127.0.0.1"}, nil},
+		{"off loopback by opt-in", config.Config{HTTPAddr: "0.0.0.0:8080", HTTPAllowPlaintext: "1"}, []string{warnPlaintext, warnSharedAddress}},
+		{"off loopback by opt-in with trusted proxies", config.Config{HTTPAddr: "0.0.0.0:8080", HTTPAllowPlaintext: "1", TrustedProxies: "10.0.0.0/8"}, []string{warnPlaintext}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := tt.cfg
+			cfg.OIDCIssuer, cfg.OIDCClientID = base.OIDCIssuer, base.OIDCClientID
+			s, err := httpapi.ParseSettings(cfg)
+			if err != nil {
+				t.Fatalf("ParseSettings = %v", err)
+			}
+			if got := startupWarnings(s); !slices.Equal(got, tt.want) {
 				t.Errorf("startupWarnings = %q, want %q", got, tt.want)
 			}
 		})

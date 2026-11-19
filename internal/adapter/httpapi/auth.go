@@ -84,6 +84,10 @@ func kindOfCredential(raw string) credentialKind {
 // pre-authentication token back, so a principal over its limit also spends its
 // address's tokens and cannot drive authentication work without bound.
 //
+// Before authentication succeeds a failure keeps its own mapping only when it is
+// a refusal of the credential, an outage or the end of the request (§9.4; see
+// preAuthError).
+//
 // A route that is not noStepUp then asks for a recent login (requireStepUp),
 // after all of that, so a failure to authenticate never shows the step-up rule.
 // The ID token's auth_time is read here and goes no further: next gets the actor
@@ -111,7 +115,7 @@ func (a *api) authed(need stepUpNeed, next workspaceHandler) http.Handler {
 			err = errAuthenticationFailed()
 		}
 		if err != nil {
-			fail(w, r, err)
+			fail(w, r, preAuthError(err))
 			return
 		}
 		rec.workspace, rec.actor, rec.actorKind = actor.WorkspaceID, actor.PrincipalID, actor.Kind
@@ -158,6 +162,35 @@ func recentLogin(authTime, now time.Time, maxAge time.Duration) bool {
 		return false
 	}
 	return !authTime.After(now.Add(authTimeSkew)) && now.Sub(authTime) <= maxAge
+}
+
+// authInternalError marks an error that came up while a credential was being
+// authenticated and is neither a refusal of the credential nor an outage. It
+// is answered as internal (response), and its cause stays reachable, so the log
+// line can carry the SQLSTATE and the type of the cause and nothing else. Its own
+// text names no cause.
+type authInternalError struct{ cause error }
+
+func (authInternalError) Error() string { return "internal error while authenticating a credential" }
+
+func (e authInternalError) Unwrap() error { return e.cause }
+
+// preAuthError is the mapping of §9.4 before authentication succeeds: there the
+// client may see only 401, the limits, unavailable and internal, because the
+// caller may be a stranger. An error that is Unauthenticated (a refusal of the
+// credential) or Unavailable (a database or an issuer that cannot serve), and an
+// error that is not an errs.Error (the end of the request's own context, which
+// response maps to the 503 deadline, or a bug, which it maps to 500) keep their
+// mapping. Any other kind, such as the Forbidden of a grant that refuses the
+// lookup of the credential (42501), the Invalid of a check constraint or a
+// Conflict, is a bug or a broken deployment: its kind and details would tell the
+// stranger about the database, so it becomes an authInternalError.
+func preAuthError(err error) error {
+	e, ok := errors.AsType[*errs.Error](err)
+	if !ok || e.Kind == errs.Unauthenticated || e.Kind == errs.Unavailable {
+		return err
+	}
+	return authInternalError{cause: err}
 }
 
 // errAuthenticationFailed is the error of every 401. It carries no reason and no
