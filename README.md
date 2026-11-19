@@ -87,7 +87,7 @@ One Go binary (`cohivela`) with a CLI, a local MCP server for agents, and later 
 
 ## Getting started (development)
 
-Prerequisites: [Go](https://go.dev/dl/) 1.27 or later, Docker with Compose v2, and `make`.
+Prerequisites: [Go](https://go.dev/dl/) 1.27.4 or later, Docker with Compose v2, and `make`.
 
 ```sh
 git clone https://github.com/anhanavn/cohivela.git
