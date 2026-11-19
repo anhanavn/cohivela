@@ -236,6 +236,7 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 |---|---|---|---|
 | Create workspace | ✓ (bootstrap via CLI) | — | — |
 | **Add a principal** | ✓ | — | — |
+| List principals | ✓ | ✓ | ✓ |
 | Create task (with optional assignee), add subject | ✓ | ✓ | ✓ |
 | Move task (except below) | ✓ | ✓ | ✓ |
 | Move task to `done` or `cancelled`, reopen | ✓ | — | — |
@@ -245,6 +246,7 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 | Record a dependency version | ✓ | — | ✓ |
 | **Record a validation** | ✓ | — | — |
 | Run the revalidation scan | ✓ | — | ✓ |
+| List revalidation items | ✓ | ✓ | ✓ |
 | Read a brief, a record or history | ✓ | ✓ | ✓ |
 | *Server mode (§9):* **disable a principal**, **link an identity**, **issue or revoke a token** | ✓ | — | — |
 | *Server mode (§9):* list tokens (never their secrets) | ✓ | — | — |

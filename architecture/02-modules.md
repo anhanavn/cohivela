@@ -201,7 +201,7 @@ Order of checks inside a mutation:
 cmd/cohivela/              entry point: main, run (signals, environment, streams)
 internal/
   adapter/cli/             command parsing, output formatting and exit codes (M1)
-  adapter/wire/            the versioned JSON documents adapters print; imported by adapters only
+  adapter/wire/            the versioned JSON documents adapters print, and the request documents of the HTTP API (not built yet); imported by adapters only
   adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
   adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0, being built: routing, errors, limits, agent-token and ID-token authentication, step-up)
   adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens)
