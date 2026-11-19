@@ -76,12 +76,13 @@ func kindOfCredential(raw string) credentialKind {
 }
 
 // authed authenticates the bearer credential within the workspace named in
-// the path before next runs (§9.4). Every failure, including an unknown slug,
-// is the same 401; the internal reason goes only to the log. A request that
-// authenticates is charged to its principal's limiter; only when that admits
-// it does it get its pre-authentication token back, so a principal over its
-// limit also spends its address's tokens and cannot drive authentication work
-// without bound.
+// the path before next runs (§9.4). Every failure, including an unknown slug, is
+// the same 401, except the limits of §9.7, a failure of the database or the
+// server (unavailable, internal) and the 503 issuer_unavailable; the internal
+// reason of a 401 goes only to the log. A request that authenticates is charged
+// to its principal's limiter; only when that admits it does it get its
+// pre-authentication token back, so a principal over its limit also spends its
+// address's tokens and cannot drive authentication work without bound.
 //
 // A route that is not noStepUp then asks for a recent login (requireStepUp),
 // after all of that, so a failure to authenticate never shows the step-up rule.

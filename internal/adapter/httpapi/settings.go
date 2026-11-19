@@ -113,17 +113,34 @@ func (s *Settings) parseOIDC(cfg config.Config) error {
 }
 
 // checkIssuer requires an https URL with a host and without user information,
-// query or fragment, within the length an identity's issuer may have.
+// query or fragment, in printable ASCII without spaces (the characters an
+// identity's issuer may have, tenancy.LinkIdentity) and within the length it may
+// have. The checks that need no parsing come first, so a value with a control
+// or space character of any kind is refused as it is, whatever url.Parse makes
+// of it.
 func checkIssuer(v string) error {
 	if v == "" {
 		return invalidSetting(config.EnvOIDCIssuer, "required")
 	}
+	if !printableASCII(v) || len(v) > tenancy.MaxIssuerChars {
+		return invalidSetting(config.EnvOIDCIssuer, "malformed")
+	}
 	u, err := url.Parse(v)
-	if err != nil || !strings.HasPrefix(v, "https://") || u.Hostname() == "" || u.User != nil ||
-		strings.ContainsAny(v, "?#") || !plainText(v) || utf8.RuneCountInString(v) > tenancy.MaxIssuerChars {
+	if err != nil || !strings.HasPrefix(v, "https://") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(v, "?#") {
 		return invalidSetting(config.EnvOIDCIssuer, "malformed")
 	}
 	return nil
+}
+
+// printableASCII reports whether every byte of s is in 0x21 to 0x7E: no space,
+// no control character, no DEL and nothing outside ASCII.
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '!' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // checkClientID requires 1 to maxClientIDChars characters without whitespace

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/anhanavn/cohivela/internal/platform/errs"
+	"github.com/anhanavn/cohivela/internal/platform/ids"
 	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
@@ -18,6 +20,23 @@ import (
 
 // canary marks content; it must never appear in an error (TEST-NEG-08).
 const canary = "canary-tenancy-content-5"
+
+// hostileIssuers are issuers every operation that takes one must refuse before it
+// writes anything: an "https://" URL with one character that is not printable
+// ASCII (09 §9.3). A vertical tab passed the service's former pattern (\S) and
+// failed at the insert; the Unicode spaces and line separators pass it too, and
+// whether PostgreSQL's \s refuses them depends on the database's locale.
+var hostileIssuers = func() []struct{ name, issuer string } {
+	var out []struct{ name, issuer string }
+	for _, c := range []struct{ name, char string }{
+		{"tab", "\t"}, {"newline", "\n"}, {"vertical tab", "\v"}, {"form feed", "\f"}, {"carriage return", "\r"},
+		{"space", " "}, {"NEL", "\u0085"}, {"non-breaking space", "\u00a0"}, {"line separator", "\u2028"},
+		{"ideographic space", "\u3000"}, {"DEL", "\x7f"}, {"accented letter", "\u00e9"}, {"CJK character", "\u65e5"},
+	} {
+		out = append(out, struct{ name, issuer string }{c.name, "https://idp.example.com/a" + c.char + "b/" + canary})
+	}
+	return out
+}()
 
 // requireKind fails unless err has the kind and, when field is not "", that field in Detail.
 func requireKind(t testing.TB, err error, kind errs.Kind, field string) {
@@ -211,26 +230,71 @@ func TestIntegrationCreateWorkspaceWithoutAnIdentityLinksNone(t *testing.T) {
 	}
 }
 
-// An identity the service accepts can still fail at the insert: a vertical tab
-// is not whitespace to the service's pattern (\S) but is to PostgreSQL's
-// (\s), so identities_issuer_check refuses it. The failure comes after the
-// workspace and the principal were written, so the whole creation must roll back.
-func TestIntegrationCreateWorkspaceRollsBackWhenTheIdentityInsertFails(t *testing.T) {
+// repeatingIDs wraps the production generator so that its call number call
+// returns id instead of a fresh ID, and every other call a fresh one. A rollback
+// test uses it with an ID the test itself created in its own workspace, to force
+// a key violation after earlier writes of the same transaction (TEST-DB-07).
+type repeatingIDs struct {
+	ids.Generator
+	call int32 // the 1-based call that returns id
+	id   uuid.UUID
+	n    atomic.Int32
+}
+
+func (g *repeatingIDs) New() uuid.UUID {
+	if g.n.Add(1) == g.call {
+		return g.id
+	}
+	return g.Generator.New()
+}
+
+// The workspace row is written before the first human, so a failure of a later
+// insert must take the workspace with it. The failure is forced with a generator
+// that gives the first human the ID of a principal this test created in its own
+// workspace (TEST-DB-07): principals_pkey is on the ID alone, so the insert of
+// the new workspace's first human collides with it after the workspace row is in.
+func TestIntegrationCreateWorkspaceRollsBackWhenThePrincipalInsertFails(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
+	_, existing := env.Workspace(t)
+	// CreateWorkspace takes the workspace's ID first and the first human's second.
+	replaying := tenancy.NewService(env.Pool, env.Clock, &repeatingIDs{Generator: env.IDs, call: 2, id: existing.PrincipalID})
 	slug := env.IDs.New().String()
-	_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead",
-		FirstHumanIssuer: "https://idp.example.com/a\vb", FirstHumanSubject: canary})
-	requireKind(t, err, errs.Invalid, "")
-	if !strings.Contains(err.Error(), "constraint=identities_issuer_check") {
-		t.Fatalf("error = %v, want the identity insert to be what failed", err)
+	in := tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead", FirstHumanIssuer: issuer, FirstHumanSubject: canary}
+	_, err := replaying.CreateWorkspace(postgrestest.Context(t), in)
+	requireKind(t, err, errs.Conflict, "")
+	if !strings.Contains(err.Error(), "constraint=principals_pkey") {
+		t.Fatalf("error = %v, want the insert of the first human to be what failed (principals_pkey)", err)
 	}
 	if n := workspaceCount(t, env, slug); n != 0 {
-		t.Errorf("workspaces with the slug = %d, want 0: the workspace and its first human roll back with the identity", n)
+		t.Errorf("workspaces with the slug = %d, want 0: the workspace rolls back with the first human", n)
 	}
 	// The slug and the handle are free again.
-	if _, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead"}); err != nil {
+	if _, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), in); err != nil {
 		t.Errorf("CreateWorkspace with the same slug after the rollback = %v, want nil", err)
+	}
+}
+
+// A first-human issuer the service accepts must not fail at the insert, where
+// the whole creation would roll back: the service refuses every value that is
+// not printable ASCII first, so nothing is written (09 §9.3).
+func TestIntegrationCreateWorkspaceRefusesAnIssuerThatIsNotPrintableASCII(t *testing.T) {
+	t.Parallel()
+	env := tenancytest.NewEnv(t)
+	for _, bad := range hostileIssuers {
+		t.Run(bad.name, func(t *testing.T) {
+			t.Parallel()
+			slug := env.IDs.New().String()
+			_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: "N", FirstHumanHandle: "lead",
+				FirstHumanIssuer: bad.issuer, FirstHumanSubject: "s"})
+			requireKind(t, err, errs.Invalid, "first_human_issuer")
+			if !strings.Contains(err.Error(), "rule=https_url") {
+				t.Errorf("error = %v, want rule=https_url", err)
+			}
+			if n := workspaceCount(t, env, slug); n != 0 {
+				t.Errorf("workspaces with the slug = %d, want 0", n)
+			}
+		})
 	}
 }
 

@@ -1031,6 +1031,41 @@ func discoverWithinBound(t testing.TB, v *oidcVerifier, ctx context.Context) err
 	}
 }
 
+// deadlineContext is a context whose deadline passes when the test says so, after
+// the fake issuer has received the request. It ends like one that
+// context.WithTimeout ended: Done is closed and Err is context.DeadlineExceeded.
+// A timer cannot do that without a race. The TLS handshake with the fake issuer
+// can take longer than any deadline short enough to keep the test fast, and under
+// load the request then never reaches the issuer. Deadline reports a date far
+// ahead, so nothing derived from the context ends by itself before pass.
+type deadlineContext struct {
+	context.Context // Background: no values, and no cancellation of its own
+	done            chan struct{}
+	once            sync.Once
+}
+
+func newDeadlineContext() *deadlineContext {
+	return &deadlineContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *deadlineContext) Deadline() (time.Time, bool) {
+	return time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC), true
+}
+
+func (c *deadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *deadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// pass lets the deadline pass; calling it again does nothing.
+func (c *deadlineContext) pass() { c.once.Do(func() { close(c.done) }) }
+
 // The start-up read ends with the context serve gives it, so Ctrl-C or SIGTERM and
 // the start timeout stop it: it does not run on a context cut off from them.
 func TestDiscoverEndsWhenItsContextEnds(t *testing.T) {
@@ -1045,10 +1080,9 @@ func TestDiscoverEndsWhenItsContextEnds(t *testing.T) {
 			ctx, cancel := context.WithCancel(oidcCtx(t))
 			return ctx, func() { <-entered; cancel() }
 		}, context.Canceled, 1},
-		{"a deadline passes while the issuer is silent", func(t *testing.T, _ <-chan struct{}) (context.Context, func()) {
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			t.Cleanup(cancel)
-			return ctx, func() {}
+		{"a deadline passes while the issuer is silent", func(t *testing.T, entered <-chan struct{}) (context.Context, func()) {
+			ctx := newDeadlineContext()
+			return ctx, func() { <-entered; ctx.pass() }
 		}, context.DeadlineExceeded, 1},
 		{"already cancelled", func(t *testing.T, _ <-chan struct{}) (context.Context, func()) {
 			ctx, cancel := context.WithCancel(t.Context())

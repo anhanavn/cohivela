@@ -25,6 +25,11 @@ func TestIntegrationTenancyLimitsAtTheBoundary(t *testing.T) {
 		_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: slug, Name: name, FirstHumanHandle: "lead"})
 		return err
 	}
+	firstHumanIssuer := func(issuer string) error {
+		_, err := env.Tenancy.CreateWorkspace(postgrestest.Context(t), tenancy.CreateWorkspaceInput{Slug: env.IDs.New().String(), Name: "N", FirstHumanHandle: "lead",
+			FirstHumanIssuer: issuer, FirstHumanSubject: "s"})
+		return err
+	}
 	principal := func(handle, displayName string) error {
 		_, err := env.Tenancy.AddPrincipal(postgrestest.Context(t), human, tenancy.AddPrincipalInput{Handle: handle, DisplayName: displayName,
 			Kind: tenancy.KindAgent, IdempotencyKey: tenancytest.NewKey()})
@@ -53,6 +58,12 @@ func TestIntegrationTenancyLimitsAtTheBoundary(t *testing.T) {
 		{"slug of 65 characters", func() error { return workspace(unique(65), "N") }, false},
 		{"name of 200 characters", func() error { return workspace("", strings.Repeat("é", 200)) }, true},
 		{"name of 201 characters", func() error { return workspace("", strings.Repeat("é", 201)) }, false},
+		{"first human issuer of 2,048 characters", func() error {
+			return firstHumanIssuer("https://" + strings.Repeat("i", tenancy.MaxIssuerChars-len("https://")))
+		}, true},
+		{"first human issuer of 2,049 characters", func() error {
+			return firstHumanIssuer("https://" + strings.Repeat("i", tenancy.MaxIssuerChars-len("https://")+1))
+		}, false},
 		{"handle of 64 characters", func() error { return principal(unique(64), "") }, true},
 		{"handle of 65 characters", func() error { return principal(unique(65), "") }, false},
 		{"display name of 200 characters", func() error { return principal(unique(10), strings.Repeat("é", 200)) }, true},
