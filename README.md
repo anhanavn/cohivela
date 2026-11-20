@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 1. **Capture.** An agent or a person proposes a decision for a subject, such as `contract:reserve-ip`: the chosen option with its rationale, and every alternative that was rejected, each with a reason.
-2. **Decide.** A human accepts or rejects that exact revision. The decision is bound to the revision's content hash, so it can never silently apply to edited text. Agent principals cannot decide; in local mode this relies on the operating-system user, and server mode will enforce it with authentication (see the [trust model](architecture/07-cross-cutting.md#71-trust-model)).
+2. **Decide.** A human accepts or rejects that exact revision. The decision is bound to the revision's content hash, so it can never silently apply to edited text. Agent principals cannot decide; in local mode this relies on the operating-system user, and server mode enforces it with authentication: over its HTTP API an agent token cannot accept, reject, declare or validate (see the [trust model](architecture/07-cross-cutting.md#71-trust-model); the CLI's remote mode and MCP, its clients, are not built yet).
 3. **Validate.** A human records that the decision holds against specific versions of what it depends on, such as an API contract.
 4. **Revalidate.** When a newer version of a dependency is recorded, the decision shows *needs revalidation* and its owner gets exactly one item for that change.
 5. **Brief.** An agent starting a task reads a brief with the accepted decisions, the rejected alternatives and their reasons, and the current validity of each.
@@ -76,7 +76,7 @@ Agents read the same brief as one JSON document with `--json`.
 
 ## Architecture
 
-One Go binary (`cohivela`) with a CLI, a local MCP server for agents, and later an HTTP API, all calling the same application services over PostgreSQL.
+One Go binary (`cohivela`) with a CLI and an HTTP API, both calling the same application services over PostgreSQL. In server mode the CLI's remote mode and an MCP server for agents are clients of the HTTP API, with no database access of their own (not built yet).
 
 | Read | For |
 |---|---|
@@ -149,7 +149,7 @@ Early and subject to change.
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1 Walking skeleton** | Headless core and CLI: workspaces, tasks, decision records with alternatives, exact-revision human decisions, validations, revalidation, briefs, re-proposal flags | Done (local mode) |
-| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for human-only actions, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, the `serve` skeleton, OIDC ID-token verification and the step-up check (no route needs it yet) done; the other endpoints, the CLI's remote mode and MCP are not |
+| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for decisions and changes of authority, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, `cohivela serve` with every route of the HTTP API, OIDC ID-token verification and step-up done; the CLI's remote mode and MCP are not |
 | **Later: agent access** | Search and listing tools, import of existing ADR and spec Markdown | Planned |
 | **Later: durable execution** | Worker, durable jobs, schedules, governed automations | Planned |
 

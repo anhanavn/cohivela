@@ -64,7 +64,7 @@ make test-db            # must pass, not skip (make test-integration and make te
 ```
 cmd/cohivela/        entry point
 internal/            all Go code; see architecture/02-modules.md
-test/e2e/            end-to-end scenario through the CLI
+test/e2e/            end-to-end scenarios through the CLI and over the HTTP API
 .github/             CI workflow, issue and pull request templates
 architecture/        design documents and decision records
 conventions/         binding engineering and review conventions, with rule IDs

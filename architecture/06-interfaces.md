@@ -26,7 +26,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | Command | Service call | Notes |
 |---|---|---|
 | `doctor` | — | Configuration and database reachability *(exists)* |
-| `serve` | `app.NewServer`, `adapter/httpapi` | Runs the HTTP API until `SIGTERM` *(being built: health checks, `GET /me`, agent-token and OIDC ID-token authentication, the step-up check; [§9](09-server-mode.md))*. Needs `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`. Refuses a role that bypasses row-level security, a schema that is not current and an issuer discovery document it cannot use; an issuer that cannot be reached is a warning ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
+| `serve` | `app.NewServer`, `adapter/httpapi` | Runs the HTTP API until `SIGTERM` *(being built: health checks and every route of [§9.4](09-server-mode.md#94-requests-and-errors), with agent-token and OIDC ID-token authentication and step-up, exist; the clients of §9.6 do not)*. Needs `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`. Refuses a role that bypasses row-level security, a schema that is not current and an issuer discovery document it cannot use; an issuer that cannot be reached is a warning ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | `migrate up \| status` | migrations | Owner role *(exists)*. `up` applies pending migrations and prints one `applied <file>` line each, or `schema is up to date`; `status` prints `applied <file> <time>` or `pending <file>` per migration. A failing migration is rolled back and reported as `unavailable` with the migration version and SQLSTATE; earlier migrations stay applied |
 | `workspace create <slug> --name --first-human <handle> [--first-human-name] [--first-human-issuer <url> --first-human-subject <sub>]` | `tenancy.CreateWorkspace` | Bootstrap; also creates the first human principal, who then acts for all later setup. The two identity flags, given together or not at all, also link that human to the OIDC identity in the same transaction, so they can log in to `serve`; the issuer must equal `COHIVELA_OIDC_ISSUER` string for string, else `invalid` with `rule=issuer_mismatch` and nothing is written ([§9.3](09-server-mode.md#93-identities-and-credentials)). A linked identity adds the text line `<handle> linked to <issuer> <subject>` and the `--json` field `first_human_identity` |
 | `principal add <handle> --kind human\|agent\|service [--name]` | `tenancy.AddPrincipal` | |
@@ -88,7 +88,9 @@ Exit codes are stable. A value never changes meaning once released.
 
 There is deliberately **no** tool to accept, reject, validate, declare a dependency, record a dependency version or change permissions, and the server refuses those operations for an agent anyway. Tool descriptions are hints for the model, not controls. Search and listing tools arrive with search (M2). Protocol details (target revision, SDK version, compatibility tests) are recorded in a decision record when the work package starts.
 
-## 6.3 HTTP API *(designed for 1.0, being built: `/healthz`, `/readyz` and `GET /me` with agent tokens and OIDC ID tokens exist)*
+## 6.3 HTTP API
+
+*Designed for 1.0, being built: every route of [§9.4](09-server-mode.md#94-requests-and-errors) exists, with agent tokens and OIDC ID tokens; the CLI's remote mode and MCP, its clients, do not ([§9.6](09-server-mode.md#96-clients)).*
 
 The HTTP API is specified in [§9.4](09-server-mode.md#94-requests-and-errors) and [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md): every route under `/v1/workspaces/{slug}/…`, strict JSON bodies named like the response documents ([ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md)), expected revisions in the body, the `Idempotency-Key` header, and the CLI's `--json` documents as responses. People authenticate with OIDC ID tokens, agents with issued tokens; a workspace in a URL selects a target, and a credential authenticates only within it.
 

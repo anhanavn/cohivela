@@ -32,11 +32,11 @@ We coordinate the disclosure date with you, credit you in the advisory unless yo
 
 ## Scope and known limits
 
-The trust model is documented in [architecture/07-cross-cutting.md](architecture/07-cross-cutting.md#71-trust-model). In particular, **local CLI and local MCP modes trust the operating-system user**: anyone who can run the CLI with the database credentials can act as any principal. Reports that only restate this documented limit are not vulnerabilities, but reports showing that a mode is weaker than documented are.
+The trust model is documented in [architecture/07-cross-cutting.md](architecture/07-cross-cutting.md#71-trust-model). In particular, **local mode (the CLI with a database URL) trusts the operating-system user**: anyone who can run the CLI with the database credentials can act as any principal. Reports that only restate this documented limit are not vulnerabilities, but reports showing that a mode is weaker than documented are.
 
 In scope, for example:
 
-- an agent principal recording a human decision or validation without human credentials, beyond the documented local trust (for example through the MCP server or its database role);
+- an agent principal recording a human decision or validation without human credentials, beyond the documented local trust (for example through the HTTP API with an agent token);
 - reading or linking data across workspaces;
 - modifying or deleting rows that are documented as immutable;
 - credentials or content appearing in logs or error messages.

@@ -8,7 +8,7 @@ Its rule that request fields mirror the CLI's flags is superseded by [ADR-0018](
 
 ## Context
 
-1.0 needs one network interface that people, agents and later the dashboard use with the same rights ([06 §6.3](../06-interfaces.md#63-http-api-designed-for-10-being-built-healthz-readyz-and-get-me-with-agent-tokens-and-oidc-id-tokens-exist)). The earlier sketch used workspace-less paths and `If-Match` for expected revisions, and planned a local MCP server connected to the database with its own `cohivela_agent` role. `/v1` freezes at 1.0 ([§6.5](../06-interfaces.md#65-compatibility)).
+1.0 needs one network interface that people, agents and later the dashboard use with the same rights ([06 §6.3](../06-interfaces.md#63-http-api)). The earlier sketch used workspace-less paths and `If-Match` for expected revisions, and planned a local MCP server connected to the database with its own `cohivela_agent` role. `/v1` freezes at 1.0 ([§6.5](../06-interfaces.md#65-compatibility)).
 
 ## Decision
 

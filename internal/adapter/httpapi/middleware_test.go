@@ -236,7 +236,7 @@ func TestObserveGivesEachRequestAnIDAndRecoversPanics(t *testing.T) {
 
 // TestRequestLogCarriesTheSQLStateOfAServerError: the body of a 503 hides the
 // SQLSTATE from the caller, so the operator's log line has it (GO-LOG-02 allows
-// a SQLSTATE: it is a class code, never content).
+// a SQLSTATE: it is the 5-character SQLSTATE code, never content).
 func TestRequestLogCarriesTheSQLStateOfAServerError(t *testing.T) {
 	t.Parallel()
 	cause := errors.New(canaryCause)

@@ -159,7 +159,7 @@ flowchart TB
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
 | `adapter/cli` | — | `app` services, `adapter/wire`, `adapter/httpapi` (`serve`) | `cmd/cohivela` |
-| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons, `RequireKind`, identity limits, the input types of its credential operations, `PrincipalByHandle` to resolve handles); the input and result types of `task`, `decision` and `validity` for the routes of [§9.4](09-server-mode.md#94-requests-and-errors) *(not built yet)* | `adapter/cli` (`serve`) |
+| `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons, `RequireKind`, identity limits, the input types of its credential operations, `PrincipalByHandle` to resolve handles); the input and result types of `task`, `decision` and `validity` for the routes of [§9.4](09-server-mode.md#94-requests-and-errors) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
 | `tenancy` | `workspaces`, `principals`, `identities`, `tokens`, `token_revocations`, `principal_disablements` | `idempotency`, `postgres`, `hashing` | adapters (resolve actor), app |
@@ -273,7 +273,7 @@ Forbidden edges (enforced):
 | A domain module must not import another domain module, **except** `brief → task, decision, validity`, `validity → decision`, and any module `→ tenancy` | Keeps the module call graph of [§8.3](#83-hld-3--components) |
 | Adapters must not import `platform/postgres` or `platform/idempotency` | Adapters reach the database only through services |
 
-Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles, parse tokens, read the reason of a failed authentication, require an actor kind and read the identity limits; the HTTP adapter imports `task`, `decision` and `validity` for the input types of its routes *(not built yet)*. Only `app` **constructs** services.
+Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles, parse tokens, read the reason of a failed authentication, require an actor kind and read the identity limits; the HTTP adapter imports `task`, `decision` and `validity` for the input types of its routes. Only `app` **constructs** services.
 
 ## 8.7 LLD 2 — Types per module
 
@@ -779,7 +779,7 @@ sequenceDiagram
   Main->>OS: os.Exit(code), after pool.Close()
 ```
 
-The same decision over HTTP, `POST /v1/workspaces/{ws}/decisions/{subject}/revisions/{n}/decision` *(the route is not built yet)*. The order of the checks is that of [§9.4](09-server-mode.md#94-requests-and-errors).
+The same decision over HTTP, `POST /v1/workspaces/{ws}/decisions/{subject}/revisions/{n}/decision`. The order of the checks is that of [§9.4](09-server-mode.md#94-requests-and-errors).
 
 ```mermaid
 sequenceDiagram

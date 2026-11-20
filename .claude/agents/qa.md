@@ -25,7 +25,7 @@ Before work starts, produce numbered, testable criteria. Include only the catego
 - **Missing data**: no validation is `unknown`, never `current`; an unavailable source is not zero ([invariant 5](../../architecture/README.md#design-invariants)).
 - **Permissions and isolation**: a target in another workspace is `not_found` (TEST-NEG-01); every cell the authority matrix denies to `agent` or `service` (TEST-NEG-02); a disabled principal (TEST-NEG-09).
 - **No content or secrets in output**: canaries in content fields and connection URLs (TEST-NEG-07, TEST-NEG-08).
-- **CLI contract**: output, `--json` shape and exit code through the CLI (`TEST-E2E-`).
+- **CLI and HTTP contract**: output, `--json` shape and exit code through the CLI; status, headers and the decoded document of every HTTP route, the route table with its step-up needs, and the scenario over HTTP (`TEST-E2E-`).
 
 For each criterion give the setup, action, expected outcome, the architecture section it comes from, and the evidence that will prove it: a test name and its `go test -run '<Name>' -v` output, or a command and its output. Return the list as your answer; you write no files.
 
