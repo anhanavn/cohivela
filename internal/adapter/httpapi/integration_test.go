@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi/httpapitest"
 	"github.com/anhanavn/cohivela/internal/app"
@@ -23,9 +24,11 @@ import (
 )
 
 // fixture is a workspace with a human, an agent and the agent's token, made
-// through the services with the system clock, like the server uses.
+// through the services with the system clock, like the server uses. pool is the
+// application role's, for assertion-only SELECTs (TEST-DB-08).
 type fixture struct {
 	svc   *app.Services
+	pool  *pgxpool.Pool
 	ws    tenancy.Workspace
 	human tenancy.Actor
 	agent tenancy.Principal
@@ -55,7 +58,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{svc: svc, ws: res.Workspace, human: human, agent: agent, token: token}
+	return fixture{svc: svc, pool: postgrestest.Pool(t, postgrestest.URL(t)), ws: res.Workspace, human: human, agent: agent, token: token}
 }
 
 // server runs the real handler over HTTP with a frozen clock, so the rate

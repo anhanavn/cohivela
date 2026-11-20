@@ -926,6 +926,39 @@ func TestIntegrationADecisionRequestDocumentIsDecodedStrictly(t *testing.T) {
 			{"another charset", "application/json; charset=latin1", rt.valid, "content_type"},
 			{"a body over 1 MiB", "", `{"` + rt.first + `":"` + strings.Repeat("h", maxBody) + `"}`, "too_large"},
 		}
+		for _, c := range strictMemberCases(rt.valid, rt.first) {
+			tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+		}
+		// What a person decided is the document they signed: a second or a
+		// capitalised member must not change the outcome or the hash it names.
+		if rt.name == "decide" {
+			hashA, hashB := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+			for _, c := range []strictCase{
+				{"the outcome in two cases", `{"outcome":"reject","OUTCOME":"accept","content_hash":"` + hashA + `","reason":"no"}`},
+				{"the hash in two cases", `{"outcome":"accept","content_hash":"` + hashA + `","CONTENT_HASH":"` + hashB + `"}`},
+				{"the hash twice", `{"outcome":"accept","content_hash":"` + hashA + `","content_hash":"` + hashB + `"}`},
+				{"the reason twice", `{"outcome":"reject","content_hash":"` + hashA + `","reason":"a","reason":"b"}`},
+			} {
+				tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+			}
+		}
+		// Inside the nested shapes of a proposal.
+		if rt.name == "propose" {
+			for _, c := range []strictCase{
+				{"a chosen option with its key twice", strings.Replace(rt.valid, `"chosen":{"key":"redis",`, `"chosen":{"key":"redis","key":"redis",`, 1)},
+				{"a chosen option with a member in capitals", strings.Replace(rt.valid, `"chosen":{"key":"redis",`, `"chosen":{"KEY":"redis",`, 1)},
+				{"an alternative with its key twice", strings.Replace(rt.valid, `"alternatives":[{"key":"memcached",`, `"alternatives":[{"key":"memcached","key":"memcached",`, 1)},
+				{"an alternative with a member in capitals", strings.Replace(rt.valid, `"alternatives":[{"key":"memcached",`, `"alternatives":[{"Key":"memcached",`, 1)},
+				{"a reference with its url twice", strings.Replace(rt.valid, `"url":"https://example.com/bench"`, `"url":"https://example.com/bench","url":"https://example.com/other"`, 1)},
+				{"a reference with a member in capitals", strings.Replace(rt.valid, `"url":"https://example.com/bench"`, `"URL":"https://example.com/bench"`, 1)},
+				{"a chosen option with text that is not UTF-8", strings.Replace(rt.valid, `"chosen":{"key":"redis",`, "\"chosen\":{\"key\":\"redis\xff\",", 1)},
+			} {
+				if c.body == rt.valid {
+					t.Fatalf("%s: the case changes nothing in %s", c.name, rt.valid)
+				}
+				tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+			}
+		}
 		for _, tt := range tests {
 			r := jsonPost(rt.path, h.fresh(), uuid.NewString(), tt.body)
 			r.contentType = tt.contentType

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -571,24 +572,56 @@ func TestRequireStepUpAsksForAPersonBeforeItLooksAtTheLogin(t *testing.T) {
 // statement, and that answers every prepared statement with an error of the
 // given SQLSTATE. It stands in for a refusal that no test role can cause (a
 // grant that refuses a lookup, 42501), so the real driver, postgres.Classify and
-// tenancy are what turn it into an errs.Error. The message and the constraint of
-// the error are canaries. It returns the database URL.
+// tenancy are what turn it into an errs.Error (TEST-DB-01 names this exception).
+// The message and the constraint of the error are canaries. It returns the
+// database URL. When the test ends it closes the listener and every connection
+// and waits for the goroutines that served them, so none outlives the test.
 func failingDatabase(t *testing.T, sqlstate string) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen on loopback: %v", err)
 	}
-	t.Cleanup(func() { _ = ln.Close() })
-	go func() { // ends when the listener is closed
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex // guards closed and conns
+		closed bool
+		conns  []net.Conn
+	)
+	// track records conn so that the cleanup can close it, and reports false
+	// when the cleanup has run already and the caller must close it itself.
+	track := func(conn net.Conn) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return false
+		}
+		conns = append(conns, conn)
+		return true
+	}
+	t.Cleanup(func() {
+		_ = ln.Close() // ends the accept loop
+		mu.Lock()
+		closed = true
+		for _, conn := range conns {
+			_ = conn.Close() // ends the goroutine that serves it
+		}
+		mu.Unlock()
+		wg.Wait()
+	})
+	wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go serveFailingDatabase(conn, sqlstate) // ends when the client closes the connection
+			if !track(conn) {
+				_ = conn.Close()
+				return
+			}
+			wg.Go(func() { serveFailingDatabase(conn, sqlstate) })
 		}
-	}()
+	})
 	return "postgres://cohivela_app@" + ln.Addr().String() + "/cohivela?sslmode=disable"
 }
 

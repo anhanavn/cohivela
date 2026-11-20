@@ -156,16 +156,30 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	case status == http.StatusTooManyRequests, doc.Error.Details["rule"] == ruleOverloaded:
 		w.Header().Set("Retry-After", "1")
 	}
-	writeJSON(w, status, doc)
+	writeErrorJSON(w, status, doc)
 }
 
-// writeJSON writes v as the response body. Responses may hold workspace data,
-// so no cache may keep them.
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// writeJSON writes the document v of a success as the response body, in the bytes
+// the CLI's --json writes: a string keeps <, > and & as they are, where
+// encoding/json's default would write them as \u003c and so on. So the body of a
+// success is byte for byte the CLI's document (09 §9.4). Responses may hold
+// workspace data, so no cache may keep them.
+func writeJSON(w http.ResponseWriter, status int, v any) { writeDocument(w, status, v, false) }
+
+// writeErrorJSON writes an error document with the escapes of encoding/json's
+// default, which is how the CLI writes its own error document (cli.report), so
+// the two stay byte for byte alike here as well.
+func writeErrorJSON(w http.ResponseWriter, status int, doc wire.Error) {
+	writeDocument(w, status, doc, true)
+}
+
+func writeDocument(w http.ResponseWriter, status int, v any, escapeHTML bool) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v) // the client went away; the status is already logged
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(escapeHTML)
+	_ = enc.Encode(v) // the client went away; the status is already logged
 }

@@ -143,6 +143,20 @@ func (c *cmd) print(doc any, text func(w io.Writer)) error {
 	return nil
 }
 
+// escape replaces the control characters of s with "?": C0 and C1, and DEL,
+// except newline and tab. Every field a principal wrote goes through it in the
+// text output, so that text from an agent cannot rewrite the terminal before a
+// person decides (09 §9.6); --json carries the text unchanged, as data. It takes
+// the named string types of the domain as well as string.
+func escape[S ~string](s S) string {
+	return strings.Map(func(r rune) rune {
+		if (r < 0x20 && r != '\n' && r != '\t') || (r >= 0x7f && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, string(s))
+}
+
 // flags is a flag set whose parse errors are usage errors and print nothing.
 type flags struct{ *flag.FlagSet }
 

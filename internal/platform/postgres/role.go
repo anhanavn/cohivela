@@ -27,6 +27,14 @@ const OwnerRole = "cohivela_owner"
 // superuser-level access. Membership of pg_read_all_data is not read: it does
 // not bypass row-level security, and the application role reads its tables
 // anyway.
+//
+// The last two columns close the remaining ways round the policies. The
+// REPLICATION attribute lets a role open a replication connection and read every
+// change of every table, whatever the policies say. Membership of another role
+// that is a superuser or has BYPASSRLS gives the bypass whenever the member
+// chooses to SET ROLE, so it counts direct or through other roles and whether
+// or not it is inherited (pg_has_role MEMBER, as for the roles above). The
+// role itself is left out of that column: its own attributes are the first two.
 const roleQuery = `
 SELECT r.rolsuper,
        r.rolbypassrls,
@@ -37,15 +45,21 @@ SELECT r.rolsuper,
                WHERE pg_has_role(current_user, c.relowner, 'MEMBER')),
        pg_has_role(current_user, 'pg_execute_server_program', 'MEMBER'),
        pg_has_role(current_user, 'pg_read_server_files', 'MEMBER'),
-       pg_has_role(current_user, 'pg_write_server_files', 'MEMBER')
+       pg_has_role(current_user, 'pg_write_server_files', 'MEMBER'),
+       r.rolreplication,
+       EXISTS (SELECT 1 FROM pg_roles b
+               WHERE (b.rolsuper OR b.rolbypassrls)
+                 AND b.oid <> r.oid
+                 AND pg_has_role(current_user, b.oid, 'MEMBER'))
 FROM pg_roles r
 WHERE r.rolname = current_user`
 
 // CheckAppRole returns errs.Invalid with the broken rule in Detail unless the
 // pool's role is subject to row-level security and the grants: not a
 // superuser, no BYPASSRLS, not a member of pg_write_all_data or of the owner
-// role, owner of no relation, and not a member of pg_execute_server_program,
-// pg_read_server_files or pg_write_server_files.
+// role, owner of no relation, not a member of pg_execute_server_program,
+// pg_read_server_files or pg_write_server_files, no REPLICATION, and not a
+// member of any role that is a superuser or has BYPASSRLS.
 // `serve` refuses to start otherwise, because the policies would be bypassed
 // silently (architecture/09-server-mode.md §9.2).
 func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
@@ -64,13 +78,14 @@ func CheckAppRole(ctx context.Context, pool *pgxpool.Pool) error {
 type roleFacts struct {
 	super, bypassRLS, writesAll, ownerMember, ownsTable bool
 	runsPrograms, readsFiles, writesFiles               bool
+	replicates, reachesBypass                           bool
 }
 
 func readRoleFacts(ctx context.Context, pool *pgxpool.Pool) (roleFacts, error) {
 	var f roleFacts
 	err := pool.QueryRow(ctx, roleQuery, OwnerRole).Scan(
 		&f.super, &f.bypassRLS, &f.writesAll, &f.ownerMember, &f.ownsTable,
-		&f.runsPrograms, &f.readsFiles, &f.writesFiles)
+		&f.runsPrograms, &f.readsFiles, &f.writesFiles, &f.replicates, &f.reachesBypass)
 	if err != nil {
 		return roleFacts{}, fmt.Errorf("read role facts: %w", err)
 	}
@@ -81,7 +96,10 @@ func readRoleFacts(ctx context.Context, pool *pgxpool.Pool) (roleFacts, error) {
 // order is the one of architecture/09-server-mode.md §9.2: the five properties
 // that bypass row-level security or the grants come first, in the order they
 // have always been reported, then the three that reach the server's operating
-// system, from running programs to reading files to writing them.
+// system, from running programs to reading files to writing them, then the
+// REPLICATION attribute, then membership of a role that is a superuser or has
+// BYPASSRLS. A role that breaks several rules is told the first, so adding a
+// rule never changes what a role that already failed is told.
 func (f roleFacts) brokenRule() string {
 	switch {
 	case f.super:
@@ -100,6 +118,10 @@ func (f roleFacts) brokenRule() string {
 		return "role_reads_server_files"
 	case f.writesFiles:
 		return "role_writes_server_files"
+	case f.replicates:
+		return "role_can_replicate"
+	case f.reachesBypass:
+		return "role_reaches_bypassrls"
 	default:
 		return ""
 	}

@@ -30,8 +30,9 @@ type route struct {
 	handler workspaceHandler
 }
 
-// routeTable is every route under /v1/workspaces/{ws} of §9.4 built so far, with
-// the step-up need of each: the step-up operations of 03 §3.7 say stepUp, and
+// routeTable is the whole table of routes under /v1/workspaces/{ws} of §9.4, the
+// routes of its table and then the two catch-alls for a path that matches none.
+// Each says its step-up need: the step-up operations of 03 §3.7 say stepUp, and
 // every other route says noStepUp in so many words. Tests mount a step-up route
 // of their own through handlerFor and never through this table.
 func (a *api) routeTable() []route {
@@ -131,13 +132,17 @@ func (a *api) readyz(w http.ResponseWriter, r *http.Request) {
 			rec.reason = e.Detail["rule"]
 		}
 		rec.sqlstate = sqlStateOf(err)
-		writeJSON(w, http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "not ready", nil))
+		writeErrorJSON(w, http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "not ready", nil))
 		return
 	}
 	writeJSON(w, http.StatusOK, status{Status: "ok"})
 }
 
 func (a *api) me(w http.ResponseWriter, r *http.Request, actor tenancy.Actor) {
+	if _, err := queryParams(r); err != nil { // the route lists no parameter (§9.4)
+		fail(w, r, err)
+		return
+	}
 	p, err := a.svc.Tenancy.Self(r.Context(), actor)
 	if err != nil {
 		fail(w, r, err)

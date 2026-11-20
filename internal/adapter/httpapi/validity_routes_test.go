@@ -1019,6 +1019,22 @@ func TestIntegrationAValidityRequestDocumentIsDecodedStrictly(t *testing.T) {
 			{"another charset", "application/json; charset=latin1", rt.valid, "content_type"},
 			{"a body over 1 MiB", "", `{"` + rt.first + `":"` + strings.Repeat("h", maxBody) + `"}`, "too_large"},
 		}
+		for _, c := range strictMemberCases(rt.valid, rt.first) {
+			tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+		}
+		// Inside the checks of a validation, which name the versions a person saw.
+		if rt.name == "validate" {
+			hash := strings.Repeat("ab", 32)
+			head := `{"revision_no":1,"content_hash":"` + hash + `","result":"supported","rationale":"ok","checks":[`
+			for _, c := range []strictCase{
+				{"a check with its seq twice", head + `{"dependency_key":"contract:x","seq":1,"seq":2}]}`},
+				{"a check with a member in capitals", head + `{"dependency_key":"contract:x","Seq":1}]}`},
+				{"a check with its key in capitals next to its own", head + `{"dependency_key":"contract:x","DEPENDENCY_KEY":"contract:y","seq":1}]}`},
+				{"the revision twice", `{"revision_no":1,"revision_no":2,"content_hash":"` + hash + `","result":"supported","rationale":"ok"}`},
+			} {
+				tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+			}
+		}
 		for _, tt := range tests {
 			r := jsonPost(rt.path, h.fresh(), uuid.NewString(), tt.body)
 			r.contentType = tt.contentType

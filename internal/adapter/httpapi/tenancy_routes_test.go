@@ -218,10 +218,13 @@ func (r reply) recentLogin(t *testing.T, name string) {
 
 // state is what a failed request must leave as it was: the principals and
 // tokens of the workspace, as the services list them, with who is disabled and
-// what is revoked.
+// what is revoked, and the rows no list shows: the linked identities and the
+// idempotency keys that were claimed.
 type state struct {
 	principals []string // handle, with "!" after a disabled one
 	tokens     []string // ID, with "!" after a revoked one
+	identities int
+	keys       int
 }
 
 func (h *tenancyAPI) snapshot(t *testing.T) state { return snapshotOf(t, h.f) }
@@ -243,6 +246,12 @@ func snapshotOf(t *testing.T, f fixture) state {
 	}
 	for _, tk := range ts {
 		s.tokens = append(s.tokens, tk.ID.String()+marked(tk.Revocation != nil))
+	}
+	err = postgrestest.In(f.pool, f.ws.ID).QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM identities WHERE workspace_id = $1),
+		(SELECT count(*) FROM idempotency_keys WHERE workspace_id = $1)`, f.ws.ID).Scan(&s.identities, &s.keys)
+	if err != nil {
+		t.Fatalf("count identities and idempotency keys: %v", err)
 	}
 	return s
 }
@@ -362,6 +371,7 @@ func TestIntegrationGETPrincipalsListsEveryPrincipalByHandle(t *testing.T) {
 	}
 
 	// Only a route's own query parameters are accepted, and this one lists none.
+	before := h.snapshot(t)
 	res := h.do(t, request{method: http.MethodGet, path: "/principals", query: "limit=1", credential: h.fresh()})
 	res.failure(t, "an unknown query parameter", 400, "invalid", map[string]string{"field": "query", "rule": "unknown_parameter"})
 	res = h.do(t, request{method: http.MethodGet, path: "/principals", query: "%zz", credential: h.fresh()})
@@ -369,6 +379,7 @@ func TestIntegrationGETPrincipalsListsEveryPrincipalByHandle(t *testing.T) {
 	// A GET never reads its body.
 	res = h.do(t, request{method: http.MethodGet, path: "/principals", credential: h.fresh(), body: "not json", contentType: "text/plain"})
 	res.success(t, "a GET with a body", "cohivela.principals.v1")
+	h.wantUnchanged(t, "the refused queries", before)
 }
 
 func TestIntegrationPOSTPrincipalsAddsAPrincipalAndAReplayReturnsTheSameDocument(t *testing.T) {
@@ -545,12 +556,14 @@ func TestIntegrationPOSTPrincipalIdentitiesLinksAnIdentityOfTheConfiguredIssuer(
 	if replay.body != first.body {
 		t.Errorf("replay = %s, want the first document %s", replay.body, first.body)
 	}
+	linked := h.snapshot(t)
 	h.do(t, jsonPost("/principals/grace/identities", h.fresh(), key, `{"issuer":"`+issuer+`","subject":"another"}`)).
 		failure(t, "the same key, another subject", 409, "idempotency_conflict", nil)
 	h.do(t, jsonPost("/principals/grace/identities", h.fresh(), uuid.NewString(), body)).
 		failure(t, "an identity that is linked already", 409, "conflict", nil)
 	h.do(t, jsonPost("/principals/ada/identities", h.fresh(), uuid.NewString(), `{"issuer":"`+issuer+`","subject":"ada-second"}`)).
 		failure(t, "a person who has an identity of this issuer", 409, "conflict", map[string]string{"rule": "principal_has_identity_of_issuer"})
+	h.wantUnchanged(t, "the conflicts of linking an identity", linked)
 
 	// Over HTTP the issuer must be COHIVELA_OIDC_ISSUER, string for string
 	// (09 §9.4): the server accepts only its tokens, so nothing else is written.
@@ -574,6 +587,7 @@ func TestIntegrationPOSTPrincipalIdentitiesLinksAnIdentityOfTheConfiguredIssuer(
 	h.do(t, jsonPost("/principals/heidi/identities", h.fresh(), mismatchKey, `{"issuer":"`+issuer+`","subject":"mallory"}`)).
 		success(t, "the key of a refused request, used again", "cohivela.identity.v1")
 
+	before = h.snapshot(t)
 	for _, tc := range []struct {
 		name, path, body  string
 		status            int
@@ -588,6 +602,7 @@ func TestIntegrationPOSTPrincipalIdentitiesLinksAnIdentityOfTheConfiguredIssuer(
 		h.do(t, jsonPost(tc.path, h.fresh(), uuid.NewString(), tc.body)).
 			failure(t, tc.name, tc.status, tc.code, map[string]string{"field": tc.field, "rule": tc.rule})
 	}
+	h.wantUnchanged(t, "the refused identity links", before)
 	if strings.Contains(h.logs.String(), tenancyCanary) {
 		t.Errorf("the log holds the subject:\n%s", h.logs)
 	}
@@ -636,6 +651,7 @@ func TestIntegrationGETTokensListsTheWorkspacesTokensNeverTheirSecrets(t *testin
 		t.Errorf("request line = %v", line)
 	}
 
+	before := h.snapshot(t)
 	for _, c := range []struct{ who, credential, kind string }{
 		{"an agent", h.f.token.Secret, "agent"},
 		{"a service", h.robotToken.Secret, "service"},
@@ -645,6 +661,7 @@ func TestIntegrationGETTokensListsTheWorkspacesTokensNeverTheirSecrets(t *testin
 	}
 	h.do(t, request{method: http.MethodGet, path: "/tokens", query: "state=open", credential: h.fresh()}).
 		failure(t, "an unknown query parameter", 400, "invalid", map[string]string{"field": "query", "rule": "unknown_parameter"})
+	h.wantUnchanged(t, "the refused lists", before)
 }
 
 func TestIntegrationPOSTTokensIssuesATokenWhoseSecretIsShownOnce(t *testing.T) {
@@ -746,11 +763,13 @@ func TestIntegrationPOSTTokensIssuesATokenWhoseSecretIsShownOnce(t *testing.T) {
 		failure(t, "a disabled holder", 400, "invalid", map[string]string{"field": "holder", "rule": "principal_disabled"})
 	h.wantUnchanged(t, "a disabled holder", before)
 
-	// The secret, its parts and the label reach no log line.
+	// The secret, its parts and the label reach no log line. A failure names the
+	// candidate by its position, never by its text: three of the four are the
+	// token's secret.
 	logs := h.logs.String()
-	for _, leak := range []string{secret, secret[len(secret)-20:], secret[strings.LastIndex(secret, "_")+1:], tenancyCanary} {
+	for i, leak := range []string{secret, secret[len(secret)-20:], secret[strings.LastIndex(secret, "_")+1:], tenancyCanary} {
 		if strings.Contains(logs, leak) {
-			t.Errorf("a log line holds %.12s…", leak)
+			t.Errorf("a log line holds candidate %d (0: the secret, 1 and 2: parts of it, 3: the label)", i)
 		}
 	}
 }
@@ -822,6 +841,7 @@ func TestIntegrationPOSTTokenRevokeRevokesAndRevokingAgainReturnsTheRevocation(t
 	// An unknown token is 404, and so is a token of another workspace, which is
 	// not revoked (TEST-NEG-01).
 	other := newFixture(t)
+	otherBefore := snapshotOf(t, other)
 	for name, unknown := range map[string]string{"a token nobody issued": uuid.NewString(), "a token of another workspace": other.token.ID.String()} {
 		post(request{path: "/tokens/" + unknown + "/revoke", credential: h.fresh()}).
 			failure(t, name, 404, "not_found", map[string]string{"rule": "no_such_token"})
@@ -832,6 +852,10 @@ func TestIntegrationPOSTTokenRevokeRevokesAndRevokingAgainReturnsTheRevocation(t
 	// An unknown method on the route is an unknown route.
 	h.do(t, request{method: http.MethodGet, path: path, credential: h.fresh()}).
 		failure(t, "GET on a POST route", 404, "not_found", map[string]string{"rule": "no_such_route"})
+	h.wantUnchanged(t, "the revokes of tokens that are not this workspace's", before)
+	if got := snapshotOf(t, other); !reflect.DeepEqual(got, otherBefore) {
+		t.Errorf("the other workspace changed: now %v, was %v", got, otherBefore)
+	}
 }
 
 // The five step-up routes, each with a request that is valid in every respect
@@ -973,6 +997,9 @@ func TestIntegrationARequestDocumentIsDecodedStrictly(t *testing.T) {
 		{"another charset", "application/json; charset=latin1", valid, "content_type"},
 		{"a body over 1 MiB", "", `{"handle":"` + strings.Repeat("h", maxBody) + `","kind":"agent"}`, "too_large"},
 	}
+	for _, c := range strictMemberCases(valid, "handle") {
+		tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+	}
 	for _, tt := range tests {
 		r := jsonPost("/principals", h.fresh(), uuid.NewString(), tt.body)
 		r.contentType = tt.contentType
@@ -1035,6 +1062,7 @@ func TestIntegrationAHandleOrTokenOfAnotherWorkspaceIsNotFound(t *testing.T) {
 func TestIntegrationAnUnknownRouteOrMethodOfTheTenancyRoutesIsNotFoundAfterAuthentication(t *testing.T) {
 	t.Parallel()
 	h := newTenancyAPI(t)
+	before := h.snapshot(t)
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, "/principals/bot/disable"},    // a POST route
 		{http.MethodPut, "/principals"},                // a route with another method
@@ -1051,6 +1079,68 @@ func TestIntegrationAnUnknownRouteOrMethodOfTheTenancyRoutesIsNotFoundAfterAuthe
 			t.Errorf("%s %s without a credential = %d %s, want the one 401", c.method, c.path, res.status, res.body)
 		}
 	}
+	h.wantUnchanged(t, "the requests of no route", before)
+}
+
+// TestIntegrationGETMeTakesNoQueryParameter: GET /me lists no query parameter, so,
+// like every route that lists none, it refuses one before it reads anything
+// (09 §9.4), under either kind of caller.
+func TestIntegrationGETMeTakesNoQueryParameter(t *testing.T) {
+	t.Parallel()
+	h := newTenancyAPI(t)
+	h.do(t, request{method: http.MethodGet, path: "/me", credential: h.fresh()}).success(t, "no query", "cohivela.me.v1")
+	before := h.snapshot(t)
+	for _, tc := range []struct{ name, query, rule string }{
+		{"a parameter", "x=1", "unknown_parameter"},
+		{"a parameter with no value", "x", "unknown_parameter"},
+		{"a parameter of another route", "state=open", "unknown_parameter"},
+		{"a query that does not parse", "%zz", "malformed"},
+	} {
+		for who, credential := range map[string]string{"a person": h.fresh(), "an agent": h.f.token.Secret} {
+			h.do(t, request{method: http.MethodGet, path: "/me", query: tc.query, credential: credential}).
+				failure(t, who+" with "+tc.name, 400, "invalid", map[string]string{"field": "query", "rule": tc.rule})
+		}
+	}
+	h.wantUnchanged(t, "the refused queries", before)
+}
+
+// TestIntegrationHEADIsAGETWithoutABodyAndOtherwiseNoRoute: a HEAD request is
+// served by the route of the GET it names, authenticated and checked like it,
+// and its answer has no body (the ServeMux and HTTP semantics); a path with no GET
+// route is not_found after authentication, as for every other method (09 §9.4).
+func TestIntegrationHEADIsAGETWithoutABodyAndOtherwiseNoRoute(t *testing.T) {
+	t.Parallel()
+	h := newTenancyAPI(t)
+	before := h.snapshot(t)
+
+	res := h.do(t, request{method: http.MethodHead, path: "/me", credential: h.fresh()})
+	if res.status != 200 || res.body != "" || res.header.Get("Content-Type") != jsonContentType ||
+		res.header.Get("Cache-Control") != "no-store" || res.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("HEAD /me = %d %q (%v), want 200 with no body and the headers of GET", res.status, res.body, res.header)
+	}
+	// It is checked like the GET: a query it does not list is refused, and a
+	// request with no credential gets the one 401, with no body.
+	res = h.do(t, request{method: http.MethodHead, path: "/me", query: "x=1", credential: h.fresh()})
+	if res.status != 400 || res.body != "" {
+		t.Errorf("HEAD /me?x=1 = %d %q, want 400 with no body", res.status, res.body)
+	}
+	res = h.do(t, request{method: http.MethodHead, path: "/me"})
+	if res.status != 401 || res.body != "" || res.header.Get("WWW-Authenticate") != "Bearer" {
+		t.Errorf("HEAD /me without a credential = %d %q (%v), want the 401 with no body", res.status, res.body, res.header)
+	}
+
+	// A path that only POST has is no route for HEAD, after authentication.
+	for _, path := range []string{"/tokens/" + uuid.NewString() + "/revoke", "/principals/bot/disable", "/tasks/" + uuid.NewString() + "/transitions"} {
+		res = h.do(t, request{method: http.MethodHead, path: path, credential: h.fresh()})
+		if res.status != 404 || res.body != "" || res.header.Get("Content-Type") != jsonContentType {
+			t.Errorf("HEAD %s = %d %q (%v), want 404 with no body", path, res.status, res.body, res.header)
+		}
+		res = h.do(t, request{method: http.MethodHead, path: path})
+		if res.status != 401 {
+			t.Errorf("HEAD %s without a credential = %d, want 401", path, res.status)
+		}
+	}
+	h.wantUnchanged(t, "the HEAD requests", before)
 }
 
 // TestLinkIdentityComparesTheIssuerWithTheConfiguredOneBeforeAnyService calls the

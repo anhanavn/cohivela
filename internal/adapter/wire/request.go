@@ -3,10 +3,12 @@ package wire
 // The request documents of the HTTP API (09 §9.4, ADR-0018): one struct per
 // route that takes a body, with the field names of the response documents. A
 // request document has no schema field; the version is the /v1 of the path. The
-// HTTP adapter decodes them strictly, so an unknown field is invalid, and takes
-// a required text field that is empty to be missing. A field whose absence must
-// differ from its zero value is a pointer. The client of 09 §9.6 encodes the
-// same structs.
+// HTTP adapter decodes them strictly (09 §9.4): an unknown field, a member name
+// that repeats, one in another letter case than the field's and text that is not
+// UTF-8 are invalid, so the field names below are exactly what a client may send.
+// It takes a required text field that is empty to be missing. A field whose
+// absence must differ from its zero value is a pointer. The client of 09 §9.6
+// encodes the same structs.
 
 // AddPrincipalRequest is the body of POST /principals. DisplayName is optional:
 // the handle when it is empty.

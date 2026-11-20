@@ -31,20 +31,20 @@ func wantInvalidRequest(t *testing.T, name string, err error, field, rule string
 	}
 }
 
-func TestPathUUIDAcceptsOnlyTheCanonicalForm(t *testing.T) {
+func TestPathUUIDAcceptsOnlyTheCanonicalLowerCaseForm(t *testing.T) {
 	t.Parallel()
 	id := uuid.MustParse("0198a000-0000-7000-8000-00000000abcd")
 	mux := http.NewServeMux()
 	var got uuid.UUID
 	var err error
 	mux.HandleFunc("GET /t/{id}", func(_ http.ResponseWriter, r *http.Request) { got, err = pathUUID(r, "id", "token_id") })
-	for _, s := range []string{id.String(), strings.ToUpper(id.String())} {
-		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/t/"+s, nil))
-		if err != nil || got != id {
-			t.Errorf("pathUUID(%q) = (%v, %v), want %v", s, got, err, id)
-		}
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/t/"+id.String(), nil))
+	if err != nil || got != id {
+		t.Errorf("pathUUID(%q) = (%v, %v), want %v", id, got, err, id)
 	}
 	for name, s := range map[string]string{
+		"upper case":   strings.ToUpper(id.String()),
+		"mixed case":   id.String()[:30] + strings.ToUpper(id.String()[30:]),
 		"no hyphens":   strings.ReplaceAll(id.String(), "-", ""),
 		"braces":       "%7B" + id.String() + "%7D",
 		"urn":          "urn:uuid:" + id.String(),

@@ -141,6 +141,11 @@ func TestIntegrationTheDecisionOverHTTPIsTheCLIsJSONDecision(t *testing.T) {
 		if !reflect.DeepEqual(viaHTTP, viaCLI) {
 			t.Errorf("%s: the record over HTTP differs from the CLI's --json decision show:\n http %v\n  cli %v", name, viaHTTP, viaCLI)
 		}
+		// Not only the same document once decoded: the same bytes, including the
+		// <, > and & the record holds, which neither side escapes (09 §9.4).
+		if body != stdout {
+			t.Errorf("%s: the body over HTTP is not the bytes of the CLI's --json decision show:\n http %s\n  cli %s", name, body, stdout)
+		}
 	}
 
 	// A revision the record lacks is not_found with the same rule in both.

@@ -27,7 +27,7 @@ func dependencyDeclare(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.print(wire.NewDeclared(d, key), func(w io.Writer) { fmt.Fprintf(w, "%s depends on %s\n", pos[0], pos[1]) })
+	return c.print(wire.NewDeclared(d, key), func(w io.Writer) { fmt.Fprintf(w, "%s depends on %s\n", escape(pos[0]), escape(pos[1])) })
 }
 
 func dependencyRecord(c *cmd, args []string) error {
@@ -75,7 +75,7 @@ func dependencyRecord(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewVersion(v, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "%s version %d (%s) recorded\n  content hash: %s\n", v.DependencyKey, v.Seq, v.Label, wire.Hex(v.ContentHash))
+		fmt.Fprintf(w, "%s version %d (%s) recorded\n  content hash: %s\n", escape(v.DependencyKey), v.Seq, escape(v.Label), wire.Hex(v.ContentHash))
 	})
 }
 
@@ -146,7 +146,7 @@ func validationRecord(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewValidation(v, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "validation of %s revision %d: %s (%d dependencies checked)\n", pos[0], v.RevisionNo, v.Result, len(v.Checks))
+		fmt.Fprintf(w, "validation of %s revision %d: %s (%d dependencies checked)\n", escape(pos[0]), v.RevisionNo, v.Result, len(v.Checks))
 	})
 }
 
@@ -183,7 +183,7 @@ func revalidationList(c *cmd, args []string) error {
 	}
 	return c.print(wire.NewItems(items), func(w io.Writer) {
 		for _, it := range items {
-			fmt.Fprintf(w, "%s\t%s\t%s\tdecision %s revision %d\t%s→%s\n", it.ID, it.State, it.DependencyKey, it.DecisionID, it.AcceptedRevisionNo,
+			fmt.Fprintf(w, "%s\t%s\t%s\tdecision %s revision %d\t%s→%s\n", it.ID, it.State, escape(it.DependencyKey), it.DecisionID, it.AcceptedRevisionNo,
 				seqText(it.ValidatedSeq), seqText(it.LatestSeq))
 		}
 	})

@@ -75,9 +75,44 @@ func TestFailMapsEveryKindToItsStatus(t *testing.T) {
 	}
 }
 
-// TestUnavailableBodyNeverCarriesTheDatabaseState: an outside caller learns
-// from a 503 at most the rule, never a SQLSTATE or any other detail of the
-// database's state, also before authentication (the CLI still prints them).
+// TestASuccessDocumentKeepsHTMLCharactersAndAnErrorDocumentEscapesThem: the body of
+// a success is the CLI's --json bytes, which write <, > and & as they are, and an
+// error document is written as the CLI writes its own, with the escapes of
+// encoding/json's default (09 §9.4).
+func TestASuccessDocumentKeepsHTMLCharactersAndAnErrorDocumentEscapesThem(t *testing.T) {
+	t.Parallel()
+	const text = "a <b> & c"
+	var cliBytes strings.Builder
+	enc := json.NewEncoder(&cliBytes)
+	enc.SetEscapeHTML(false) // what cli.print does for --json
+	doc := map[string]string{"schema": "x", "text": text}
+	if err := enc.Encode(doc); err != nil {
+		t.Fatal(err)
+	}
+
+	ok := httptest.NewRecorder()
+	writeJSON(ok, http.StatusOK, doc)
+	if got := ok.Body.String(); got != cliBytes.String() || !strings.Contains(got, text) {
+		t.Errorf("success body = %q, want the CLI's %q", got, cliBytes.String())
+	}
+
+	bad := httptest.NewRecorder()
+	writeErrorJSON(bad, http.StatusBadRequest, wire.NewError("invalid", text, nil))
+	var want strings.Builder
+	if err := json.NewEncoder(&want).Encode(wire.NewError("invalid", text, nil)); err != nil { // cli.report
+		t.Fatal(err)
+	}
+	if got := bad.Body.String(); got != want.String() || strings.Contains(got, text) || !strings.Contains(got, `a \u003cb\u003e \u0026 c`) {
+		t.Errorf("error body = %q, want the CLI's %q", got, want.String())
+	}
+	for name, rec := range map[string]*httptest.ResponseRecorder{"success": ok, "error": bad} {
+		if rec.Header().Get("Content-Type") != "application/json; charset=utf-8" || rec.Header().Get("Cache-Control") != "no-store" ||
+			rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s headers = %v", name, rec.Header())
+		}
+	}
+}
+
 func TestUnavailableBodyNeverCarriesTheDatabaseState(t *testing.T) {
 	t.Parallel()
 	cause := errors.New(canaryCause)

@@ -687,6 +687,9 @@ func TestIntegrationATaskRequestDocumentIsDecodedStrictly(t *testing.T) {
 			{"another charset", "application/json; charset=latin1", rt.valid, "content_type"},
 			{"a body over 1 MiB", "", `{"` + rt.first + `":"` + strings.Repeat("h", maxBody) + `"}`, "too_large"},
 		}
+		for _, c := range strictMemberCases(rt.valid, rt.first) {
+			tests = append(tests, struct{ name, contentType, body, rule string }{c.name, "", c.body, "malformed"})
+		}
 		for _, tt := range tests {
 			r := jsonPost(rt.path, h.fresh(), uuid.NewString(), tt.body)
 			r.contentType = tt.contentType

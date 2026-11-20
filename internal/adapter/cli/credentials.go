@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
@@ -33,7 +32,7 @@ func principalDisable(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s disabled\n", p.Handle) })
+	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s disabled\n", escape(p.Handle)) })
 }
 
 func identityLink(c *cmd, args []string) error {
@@ -61,7 +60,7 @@ func identityLink(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewIdentity(i, key), func(w io.Writer) {
-		fmt.Fprintf(w, "%s linked to %s %s\n", pos[0], escape(i.Issuer), escape(i.Subject))
+		fmt.Fprintf(w, "%s linked to %s %s\n", escape(pos[0]), escape(i.Issuer), escape(i.Subject))
 	})
 }
 
@@ -99,7 +98,7 @@ func tokenIssue(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewIssuedToken(t, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, pos[0], t.ExpiresAt.Format(time.RFC3339))
+		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, escape(pos[0]), t.ExpiresAt.Format(time.RFC3339))
 		if t.SecretShown {
 			fmt.Fprintf(w, "secret (shown once; give it to the agent as COHIVELA_TOKEN): %s\n", t.Secret)
 		} else {
@@ -151,15 +150,4 @@ func tokenRevoke(c *cmd, args []string) error {
 	return c.print(wire.NewRevocation(r), func(w io.Writer) {
 		fmt.Fprintf(w, "token %s revoked at %s\n", r.TokenID, r.RevokedAt.Format(time.RFC3339))
 	})
-}
-
-// escape replaces control characters, except newline and tab, so text from a
-// principal cannot rewrite the terminal (09 §9.6).
-func escape(s string) string {
-	return strings.Map(func(r rune) rune {
-		if (r < 0x20 && r != '\n' && r != '\t') || (r >= 0x7f && r < 0xa0) {
-			return '?'
-		}
-		return r
-	}, s)
 }

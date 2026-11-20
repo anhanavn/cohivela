@@ -24,19 +24,15 @@ import (
 // idempotencyKeyHeader carries the key of an operation of 07 §7.4.
 const idempotencyKeyHeader = "Idempotency-Key"
 
-// uuidLen is the length of the canonical text form of a UUID, 8-4-4-4-12.
-const uuidLen = 36
-
 // pathUUID returns the path parameter name as a UUID, or errs.Invalid with
-// field and rule uuid. Only the canonical form is a UUID here: the library also
-// takes braces, a "urn:uuid:" prefix and no hyphens, which would give one
-// resource several paths.
+// field and rule uuid. Only the canonical form is a UUID here: 36 characters,
+// 8-4-4-4-12 hexadecimal digits in lower case, which is the form uuid.UUID
+// prints. The library also takes braces, a "urn:uuid:" prefix, no hyphens and
+// upper-case digits, which would give one resource several paths.
 func pathUUID(r *http.Request, name, field string) (uuid.UUID, error) {
 	s := r.PathValue(name)
-	if len(s) == uuidLen {
-		if id, err := uuid.Parse(s); err == nil {
-			return id, nil
-		}
+	if id, err := uuid.Parse(s); err == nil && id.String() == s {
+		return id, nil
 	}
 	return uuid.Nil, errs.InvalidField("httpapi.pathUUID", field, "uuid")
 }
