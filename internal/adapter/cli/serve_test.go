@@ -166,25 +166,47 @@ func (r *serveRun) nextRequest() []map[string]any {
 // get sends a GET to the running server and waits for its request line.
 func (r *serveRun) get(path, credential string) (int, string, []map[string]any) {
 	r.t.Helper()
+	return r.send(http.MethodGet, path, credential, "", "")
+}
+
+// post sends a JSON POST with an Idempotency-Key to the running server and waits
+// for its request line.
+func (r *serveRun) post(path, credential, key, body string) (int, string, []map[string]any) {
+	r.t.Helper()
+	return r.send(http.MethodPost, path, credential, key, body)
+}
+
+func (r *serveRun) send(method, path, credential, key, body string) (int, string, []map[string]any) {
+	r.t.Helper()
 	ctx, cancel := context.WithTimeout(r.t.Context(), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.addr+path, nil)
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+r.addr+path, rdr)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	if credential != "" {
 		req.Header.Set("Authorization", "Bearer "+credential)
 	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		r.t.Fatalf("GET %s: %v", path, err)
+		r.t.Fatalf("%s %s: %v", method, path, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return resp.StatusCode, string(body), r.nextRequest()
+	return resp.StatusCode, string(b), r.nextRequest()
 }
 
 // stop ends the server as SIGTERM does and returns the lines it logs on the way
@@ -398,6 +420,67 @@ func TestIntegrationServeStartsWithAnUnreachableIssuerAndRecovers(t *testing.T) 
 	code, body, _ = r.get(me, token())
 	if code != 200 || !strings.Contains(body, human.PrincipalID.String()) {
 		t.Errorf("GET /me after recovery = %d %s, want 200 for the human", code, body)
+	}
+	if _, err := r.stop(); err != nil {
+		t.Errorf("serve = %v, want nil after a graceful stop", err)
+	}
+}
+
+const recentLoginBody = `{"schema":"cohivela.error.v1","error":{"code":"unauthenticated","message":"recent login required","details":{"rule":"recent_login_required"}}}` + "\n"
+
+// TestIntegrationServeAppliesTheStepUpWindowOfItsSettings: COHIVELA_STEP_UP_MAX_AGE
+// reaches the step-up check through serve's own settings. With 2m, a login exactly
+// 120 seconds old is let through to a step-up route and one of 121 seconds is told
+// to log in again, before the service is called (09 §9.3).
+func TestIntegrationServeAppliesTheStepUpWindowOfItsSettings(t *testing.T) {
+	t.Parallel()
+	iss := httpapitest.NewIssuer(t)
+	const subject = "ada-subject"
+	slug, _ := workspaceWithHuman(t, iss.URL(), subject)
+	clk := &movingClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := config.Config{DatabaseURL: postgrestest.URL(t), HTTPAddr: "127.0.0.1:0", OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID, StepUpMaxAge: "2m"}
+	r, _ := startServe(t, cfg, serveDeps{clock: clk, oidcTransport: iss.Transport()})
+
+	// The clock does not move, so each token's login is exactly as old as asked.
+	login := func(age time.Duration) string {
+		return iss.Mint(iss.Claims(clk.Now(), map[string]any{"sub": subject, "auth_time": clk.Now().Add(-age).Unix()}))
+	}
+	principals := "/v1/workspaces/" + slug + "/principals"
+	add := func(handle string, age time.Duration) (int, string, []map[string]any) {
+		return r.post(principals, login(age), uuid.NewString(), `{"handle":"`+handle+`","kind":"agent"}`)
+	}
+	code, body, _ := add("login-at-the-window", 120*time.Second)
+	var added struct {
+		Schema string `json:"schema"`
+		Handle string `json:"handle"`
+	}
+	if err := json.Unmarshal([]byte(body), &added); err != nil || code != 200 || added.Schema != "cohivela.principal.v1" || added.Handle != "login-at-the-window" {
+		t.Errorf("a login of 120 s with a window of 2m = %d %s (%v), want 200 and the principal added", code, body, err)
+	}
+	code, body, lines := add("login-past-the-window", 121*time.Second)
+	if code != 401 || body != recentLoginBody {
+		t.Errorf("a login of 121 s with a window of 2m = %d %s, want the recent_login_required 401", code, body)
+	}
+	if last := lines[len(lines)-1]; last["failure_reason"] != "recent_login_required" || last["status"] != float64(401) {
+		t.Errorf("request line = %v, want status 401 and failure_reason recent_login_required", last)
+	}
+
+	// The refused request wrote nothing: the first principal is there, the second is not.
+	code, body, _ = r.get(principals, login(0))
+	var list struct {
+		Principals []struct {
+			Handle string `json:"handle"`
+		} `json:"principals"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != 200 {
+		t.Fatalf("GET principals = %d %s (%v), want 200", code, body, err)
+	}
+	var handles []string
+	for _, p := range list.Principals {
+		handles = append(handles, p.Handle)
+	}
+	if !slices.Contains(handles, "login-at-the-window") || slices.Contains(handles, "login-past-the-window") {
+		t.Errorf("principals = %v, want login-at-the-window and not login-past-the-window", handles)
 	}
 	if _, err := r.stop(); err != nil {
 		t.Errorf("serve = %v, want nil after a graceful stop", err)
