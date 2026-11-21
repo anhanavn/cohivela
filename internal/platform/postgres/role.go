@@ -31,10 +31,11 @@ const OwnerRole = "cohivela_owner"
 // The last two columns close the remaining ways round the policies. The
 // REPLICATION attribute lets a role open a replication connection and read every
 // change of every table, whatever the policies say. Membership of another role
-// that is a superuser or has BYPASSRLS gives the bypass whenever the member
-// chooses to SET ROLE, so it counts direct or through other roles and whether
-// or not it is inherited (pg_has_role MEMBER, as for the roles above). The
-// role itself is left out of that column: its own attributes are the first two.
+// that is a superuser or has BYPASSRLS can give the bypass, so any membership
+// counts: direct or through other roles, and whatever options it was granted
+// with, even WITH INHERIT FALSE or WITH SET FALSE (pg_has_role MEMBER ignores
+// them, as for the roles above), which fails closed. The role itself is left out
+// of that column: its own attributes are the first two.
 const roleQuery = `
 SELECT r.rolsuper,
        r.rolbypassrls,

@@ -36,6 +36,9 @@ func strictMemberCases(valid, first string) []strictCase {
 		{"a member and the same in capitals", `{"` + first + `":"a","` + upper + `":"b"}`},
 		{"text that is not UTF-8", "{\"" + first + "\":\"x\xff\"}"},
 		{"text cut in the middle of a character", "{\"" + first + "\":\"x\xe2\x82\"}"},
+		{"an escaped lone high surrogate", "{\"" + first + "\":\"x\\ud800\"}"},
+		{"an escaped lone low surrogate", "{\"" + first + "\":\"x\\udc00\"}"},
+		{"an escaped reversed pair", "{\"" + first + "\":\"x\\ude00\\ud83d\"}"},
 	}
 }
 
@@ -50,6 +53,7 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 		Items []struct {
 			Key string `json:"key"`
 		} `json:"items"`
+		Extra map[string]string `json:"extra"`
 	}
 	big := `{"title":"` + strings.Repeat("a", maxBody) + `"}`
 	tests := []struct {
@@ -86,6 +90,26 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 		{"a member of a list in capitals", "application/json", `{"title":"t","items":[{"key":"a"},{"Key":"b"}]}`, "malformed"},
 		{"text that is not UTF-8", "application/json", "{\"title\":\"t\xff\"}", "malformed"},
 		{"text cut in the middle of a character", "application/json", "{\"title\":\"t\xe2\x82\"}", "malformed"},
+
+		// A surrogate written as an escape is ASCII, so it is valid UTF-8, and
+		// encoding/json would turn each half that has no partner into U+FFFD.
+		{"a lone high surrogate", "application/json", `{"title":"t\ud800"}`, "malformed"},
+		{"a lone high surrogate before text", "application/json", `{"title":"\ud83dx"}`, "malformed"},
+		{"a lone high surrogate before an escape", "application/json", `{"title":"\ud83d\n"}`, "malformed"},
+		{"a lone high surrogate at the end of the string", "application/json", `{"title":"\udbff"}`, "malformed"},
+		{"a lone low surrogate", "application/json", `{"title":"t\udc00"}`, "malformed"},
+		{"a lone low surrogate in upper case", "application/json", `{"title":"t\uDFFF"}`, "malformed"},
+		{"a high surrogate before a character escape that is not a low one", "application/json", `{"title":"\ud83d\u0041"}`, "malformed"},
+		{"a high surrogate before another high one", "application/json", `{"title":"\ud83d\ud83d\ude00"}`, "malformed"},
+		{"a high surrogate before a low one beyond the range", "application/json", `{"title":"\ud83d\ue000"}`, "malformed"},
+		{"a reversed pair", "application/json", `{"title":"\ude00\ud83d"}`, "malformed"},
+		{"a pair with a lone half after it", "application/json", `{"title":"\ud83d\ude00\ude00"}`, "malformed"},
+		{"a pair cut by a character", "application/json", `{"title":"\ud83d\ude00\ud83dx"}`, "malformed"},
+		{"a lone surrogate in a member name", "application/json", `{"title":"t","extra":{"k\ud800":"v"}}`, "malformed"},
+		{"a lone surrogate in a nested value", "application/json", `{"title":"t","chosen":{"key":"\udc00"}}`, "malformed"},
+		{"a lone surrogate in a value of a list", "application/json", `{"title":"t","items":[{"key":"a"},{"key":"b\ud800"}]}`, "malformed"},
+		{"a lone surrogate after a string that holds an escaped quote", "application/json", `{"title":"a\"b","extra":{"k":"\ud800"}}`, "malformed"},
+		{"a lone surrogate after an escaped backslash and a pair", "application/json", `{"title":"\\\ud83d\ude00\udc00"}`, "malformed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,6 +133,51 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 			}
 			if strings.Contains(e.Message(), "canary") {
 				t.Errorf("message %q quotes the body", e.Message())
+			}
+		})
+	}
+}
+
+// TestDecodeJSONReadsEscapedSurrogatePairs: a character beyond the Basic
+// Multilingual Plane written as a high and a low surrogate escape, in either
+// case of the digits, is accepted and decoded to the character, in a value and in
+// a member name; what only looks like a surrogate is text.
+func TestDecodeJSONReadsEscapedSurrogatePairs(t *testing.T) {
+	t.Parallel()
+	type doc struct {
+		Title string            `json:"title"`
+		Extra map[string]string `json:"extra"`
+	}
+	tests := []struct {
+		name, body string
+		title      string
+		extra      map[string]string
+	}{
+		{"a pair", `{"title":"\ud83d\ude00"}`, "😀", nil},
+		{"a pair in upper case", `{"title":"\uD83D\uDE00"}`, "😀", nil},
+		{"a pair in mixed case", `{"title":"\uD83d\uDe00"}`, "😀", nil},
+		{"a pair between text and escapes", `{"title":"a\n\ud83d\ude00\t\u00e9"}`, "a\n😀\té", nil},
+		{"two pairs in a row", `{"title":"\ud83d\ude00\ud83d\ude01"}`, "😀😁", nil},
+		{"the first and the last pair", `{"title":"\ud800\udc00\udbff\udfff"}`, "\U00010000\U0010ffff", nil},
+		{"a pair in a member name", `{"extra":{"k\ud83d\ude00":"v"}}`, "", map[string]string{"k😀": "v"}},
+		{"a pair in a value of a map", `{"extra":{"k":"\ud83d\ude00"}}`, "", map[string]string{"k": "😀"}},
+		{"the code units next to the surrogates", `{"title":"\ud7ff\ue000"}`, "\ud7ff\ue000", nil},
+		{"an escaped backslash is no escape", `{"title":"\\ud800"}`, `\ud800`, nil},
+		{"an escaped backslash before a pair", `{"title":"\\\ud83d\ude00"}`, `\😀`, nil},
+		{"text that only looks like an escape", `{"title":"ud800 \\u d800"}`, `ud800 \u d800`, nil},
+		{"a character written as it is", `{"title":"😀"}`, "😀", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+			r.Header.Set("Content-Type", "application/json")
+			var d doc
+			if err := decodeJSON(r, &d); err != nil {
+				t.Fatalf("decodeJSON = %v, want the document", err)
+			}
+			if d.Title != tt.title || !reflect.DeepEqual(d.Extra, tt.extra) {
+				t.Errorf("decoded %+v, want title %q and extra %v", d, tt.title, tt.extra)
 			}
 		})
 	}

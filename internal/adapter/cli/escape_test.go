@@ -25,23 +25,36 @@ import (
 // principal wrote, so that an agent's text cannot rewrite the terminal before a
 // person decides, and --json carries the same text unchanged, as data (09 §9.6).
 
-// hostile is text that acts on a terminal when printed as it is: a CSI and an
-// OSC sequence (ESC), a bell, a carriage return, DEL and four C1 controls (NEL,
-// CSI, OSC and DCS as single characters). A tab stays, as a newline would.
-const hostile = "x\x1b[2J\x1b]0;owned\a\rspoof\x7f\u0085\u009b\u009d\u0090 y\tz"
+// hostile is text that acts on a terminal or disguises itself when printed as it
+// is: a CSI and an OSC sequence (ESC), a bell, a carriage return, DEL, four C1
+// controls (NEL, CSI, OSC and DCS as single characters), and a right-to-left
+// override, an isolate, a zero-width space, a byte order mark, an Arabic letter
+// mark and a deprecated format control. A tab stays, as a newline would, and so
+// does a zero-width joiner.
+const hostile = "x\x1b[2J\x1b]0;owned\a\rspoof\x7f\u0085\u009b\u009d\u0090\u202e\u2066\u200b\ufeff\u061c\u206f\u200d y\tz"
 
 // hostileEscaped is hostile as escape prints it.
-const hostileEscaped = "x?[2J?]0;owned??spoof????? y\tz"
+const hostileEscaped = "x?[2J?]0;owned??spoof???????????\u200d y\tz"
 
 // field is the hostile text of the field called name; shown is what the text
 // output must print for it.
 func field(name string) string { return name + " " + hostile }
 func shown(name string) string { return name + " " + hostileEscaped }
 
-// hasControl reports whether s holds a control character other than a newline
-// or a tab: C0, DEL or C1.
+// hasControl reports whether s holds a character that 09 §9.6 says the text output
+// never prints: a control character other than a newline or a tab (C0, DEL or C1),
+// or one of the bidirectional and format controls (the joiner and non-joiner and
+// the soft hyphen are text). It is written from the design, not from escape.
 func hasControl(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' })
+	return strings.ContainsFunc(s, func(r rune) bool {
+		switch {
+		case unicode.IsControl(r):
+			return r != '\n' && r != '\t'
+		case r == 0x061c, r == 0x200b, r == 0x200e, r == 0x200f, r == 0xfeff:
+			return true
+		}
+		return r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x2064 || r >= 0x2066 && r <= 0x206f
+	})
 }
 
 // leaves returns every string of a decoded JSON value, keys not included.
@@ -104,7 +117,7 @@ func TestEscapeReplacesEveryControlCharacterButNewlineAndTab(t *testing.T) {
 		"nul\x00":                  "nul?",
 		"del\x7f":                  "del?",
 		"\u0080\u0085\u009b\u009f": "????",
-		" ¡":                       " ¡", // the first character after C1 is text
+		"\u00a0\u00a1":             "\u00a0\u00a1", // the first characters after C1 are text
 		hostile:                    hostileEscaped,
 	} {
 		if got := escape(in); got != want {
@@ -113,6 +126,60 @@ func TestEscapeReplacesEveryControlCharacterButNewlineAndTab(t *testing.T) {
 	}
 	// The named string types of the domain are text too.
 	if got := escape(decision.OptionKey("key\x1b")); got != "key?" {
+		t.Errorf("escape(OptionKey) = %q, want key?", got)
+	}
+}
+
+// TestEscapeReplacesTheBidirectionalAndFormatControls: the characters that
+// reorder or hide text are replaced like the controls, at both ends of each range
+// of 09 §9.6, and what lies just outside is text.
+func TestEscapeReplacesTheBidirectionalAndFormatControls(t *testing.T) {
+	t.Parallel()
+	for _, rg := range []struct {
+		name     string
+		from, to rune
+	}{
+		{"the Arabic letter mark", 0x061c, 0x061c},
+		{"the zero-width space", 0x200b, 0x200b},
+		{"the direction marks", 0x200e, 0x200f},
+		{"embeddings and overrides", 0x202a, 0x202e},
+		{"word joiner and invisible operators", 0x2060, 0x2064},
+		{"isolates and the deprecated format controls", 0x2066, 0x206f},
+		{"the byte order mark", 0xfeff, 0xfeff},
+	} {
+		for r := rg.from; r <= rg.to; r++ {
+			if got, want := escape("a"+string(r)+"b"), "a?b"; got != want {
+				t.Errorf("%s: escape(a%Ub) = %q, want %q", rg.name, r, got, want)
+			}
+		}
+		// The neighbours stay: U+061B and U+061D, U+200A (a space) and U+200D (the
+		// joiner), U+2010, U+2029 and U+202F, U+205F and U+2065 (unassigned), U+2070,
+		// U+FEFE and U+FF00.
+		for _, outside := range []rune{rg.from - 1, rg.to + 1} {
+			if got := escape("a" + string(outside) + "b"); got != "a"+string(outside)+"b" {
+				t.Errorf("%s: escape(a%Ub) = %q, want it kept", rg.name, outside, got)
+			}
+		}
+	}
+	for in, want := range map[string]string{
+		"evil\u202Efdp.exe":                                "evil?fdp.exe", // a right-to-left override hides an extension
+		"\u2066hidden\u2069 text":                          "?hidden? text",
+		"\ufeffstart\u200b\u200e\u200fend":                 "?start???end",
+		"a\u2060b\u2064c":                                  "a?b?c",
+		"a\u061cb\u206ac\u206fd":                           "a?b?c?d",
+		"line one\nline two\u202e\n":                       "line one\nline two?\n", // a newline stays, as designed
+		"tab\there":                                        "tab\there",
+		"שלום עולם مرحبا":                                  "שלום עולם مرحبا",                                  // right-to-left text itself is text
+		"\U0001F468\u200d\U0001F469":                       "\U0001F468\u200d\U0001F469",                       // an emoji sequence keeps its joiner
+		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", // so does Persian with its non-joiner
+		"soft\u00adhyphen":                                 "soft\u00adhyphen",
+		"\u200c\u200d":                                     "\u200c\u200d",
+	} {
+		if got := escape(in); got != want {
+			t.Errorf("escape(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := escape(decision.OptionKey("key\u202e")); got != "key?" {
 		t.Errorf("escape(OptionKey) = %q, want key?", got)
 	}
 }

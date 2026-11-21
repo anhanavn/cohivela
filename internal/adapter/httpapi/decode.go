@@ -21,11 +21,12 @@ const maxBody = 1 << 20
 // decodeJSON reads the request body into v strictly (§9.4): the media type
 // must be application/json (UTF-8), the body valid UTF-8 and one JSON value
 // with no unknown field, no member name that repeats inside one object, no
-// member name in another letter case than the field's and nothing after it.
-// Nothing is repaired or folded: encoding/json would replace invalid UTF-8 with
-// U+FFFD, match "OUTCOME" to the field "outcome" and keep the last of two equal
-// names, so a document a client signed or logged could mean something else to
-// the server. Every failure is errs.Invalid with field=body and rule
+// member name in another letter case than the field's, no \uD800-\uDFFF escape
+// that is not half of a valid pair and nothing after it. Nothing is repaired or
+// folded: encoding/json would replace invalid UTF-8 and a lone surrogate escape
+// (plain ASCII, so valid UTF-8) with U+FFFD, match "OUTCOME" to the field
+// "outcome" and keep the last of two equal names, so a document a client signed
+// or logged could mean something else to the server. Every failure is errs.Invalid with field=body and rule
 // content_type, too_large, empty, trailing_data or malformed; the detail never
 // quotes the body.
 func decodeJSON(r *http.Request, v any) error {
@@ -57,10 +58,69 @@ func decodeJSON(r *http.Request, v any) error {
 		return invalid("trailing_data", err)
 	}
 	// The body is now known to be one well-formed value that fits v.
-	if !exactMembers(raw, reflect.TypeOf(v)) {
+	if !exactMembers(raw, reflect.TypeOf(v)) || !surrogatesPaired(raw) {
 		return invalid("malformed", nil)
 	}
 	return nil
+}
+
+// surrogatesPaired reports whether every \uD800-\uDFFF escape in the strings of
+// the JSON value raw, which must be well formed, is a high surrogate directly
+// followed by a low one, the only way JSON writes a character beyond the Basic
+// Multilingual Plane. An escape of one half alone, a low half first, or a high
+// half followed by anything else is what encoding/json reads as U+FFFD.
+// Names and values are strings alike. An unescaped surrogate is not UTF-8 and is
+// refused before.
+func surrogatesPaired(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		switch c := raw[i]; {
+		case !inString:
+			inString = c == '"'
+		case c == '"':
+			inString = false
+		case c == '\\' && i+1 < len(raw) && raw[i+1] != 'u':
+			i++ // an escaped quote or backslash must not be read as a delimiter or an escape
+		case c == '\\':
+			unit, ok := escapedUnit(raw[i:])
+			if !ok {
+				return false
+			}
+			i += 5 // the last digit of the escape
+			switch {
+			case unit >= 0xD800 && unit < 0xDC00:
+				if low, ok := escapedUnit(raw[i+1:]); !ok || low < 0xDC00 || low > 0xDFFF {
+					return false
+				}
+				i += 6 // the last digit of the low half
+			case unit >= 0xDC00 && unit <= 0xDFFF:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// escapedUnit reads a \uXXXX escape at the start of b, with hexadecimal digits of
+// either case, and returns its UTF-16 code unit.
+func escapedUnit(b []byte) (unit rune, ok bool) {
+	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+		return 0, false
+	}
+	for _, d := range b[2:6] {
+		switch {
+		case d >= '0' && d <= '9':
+			d -= '0'
+		case d >= 'a' && d <= 'f':
+			d -= 'a' - 10
+		case d >= 'A' && d <= 'F':
+			d -= 'A' - 10
+		default:
+			return 0, false
+		}
+		unit = unit<<4 | rune(d)
+	}
+	return unit, true
 }
 
 func decodeRule(err error) string {
