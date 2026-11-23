@@ -30,7 +30,7 @@ The nine [design invariants](architecture/README.md#design-invariants) are bindi
 ## Git workflow
 
 - `main` holds releases only. `develop` is the integration branch and always passes `make check` and `make test-db`; nobody commits to it directly.
-- Work happens on `feature/<issue>-<slug>` (or `feature/<slug>`) branches created from `develop` (also `fix/`, `docs/`; see CONTRIBUTING §3). They are merged back with `--no-ff` only when the required reviews meet every merge criterion of [conventions/review.md](conventions/review.md) except the maintainer's approval, and only a maintainer pushes the merge (REV-PROC-07, REV-PROC-08). Releases merge `develop` into `main`.
+- Work happens on `feature/<issue>-<slug>` (or `feature/<slug>`) branches created from `develop` (also `fix/`, `docs/`; see CONTRIBUTING §3). They are merged back with `--no-ff` only when a CI run passes on the pushed feature branch's head commit and the required reviews meet every other merge criterion of [conventions/review.md](conventions/review.md) except the maintainer's approval. A maintainer pushes the merge, or an agent does under the maintainers' [standing authorization](GOVERNANCE.md#standing-authorization-for-agents), which also covers pushing `feature/`, `fix/` and `docs/` branches; an agent's verdict is never an approval, and only a maintainer pushes `main`, releases, tags, force-pushes and merges the authorization does not cover (REV-PROC-07, REV-PROC-08). Releases merge `develop` into `main`.
 - Commit small and often. Messages follow Conventional Commits with a module scope, in English and the imperative (`feat(decision): add propose`, `test(task): cover illegal transitions`).
 
 ## Commands
