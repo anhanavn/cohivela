@@ -40,9 +40,9 @@ func workspaceCreate(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewWorkspaceCreated(r), func(w io.Writer) {
-		fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", r.Workspace.Slug, r.Workspace.ID, r.FirstHuman.Handle, r.FirstHuman.ID)
+		fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", escape(r.Workspace.Slug), r.Workspace.ID, escape(r.FirstHuman.Handle), r.FirstHuman.ID)
 		if i := r.FirstHumanIdentity; i != nil {
-			fmt.Fprintf(w, "%s linked to %s %s\n", r.FirstHuman.Handle, escape(i.Issuer), escape(i.Subject))
+			fmt.Fprintf(w, "%s linked to %s %s\n", escape(r.FirstHuman.Handle), escape(i.Issuer), escape(i.Subject))
 		}
 	})
 }
@@ -83,7 +83,7 @@ func principalAdd(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s (%s) added (id %s)\n", p.Handle, p.Kind, p.ID) })
+	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s (%s) added (id %s)\n", escape(p.Handle), p.Kind, p.ID) })
 }
 
 func principalList(c *cmd, args []string) error {
@@ -104,7 +104,7 @@ func principalList(c *cmd, args []string) error {
 			if p.DisabledAt != nil {
 				state = " (disabled)"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s%s\n", p.Handle, p.Kind, p.ID, state)
+			fmt.Fprintf(w, "%s\t%s\t%s%s\n", escape(p.Handle), p.Kind, p.ID, state)
 		}
 	})
 }
@@ -120,7 +120,7 @@ func parseID(op, field, s string) (uuid.UUID, error) {
 func printTask(c *cmd, t task.Task, key string) error {
 	return c.print(wire.NewTask(t, key), func(w io.Writer) {
 		fmt.Fprintf(w, "task %s\n  title: %s\n  state: %s (revision %d; pass --expected-revision %d to move it)\n  kind: %s\n",
-			t.ID, t.Title, t.State, t.Revision, t.Revision, t.Kind)
+			t.ID, escape(t.Title), t.State, t.Revision, t.Revision, t.Kind)
 	})
 }
 
@@ -228,5 +228,5 @@ func taskSubjectAdd(c *cmd, args []string) error {
 	if err := s.Tasks.AddSubject(c.ctx, actor, task.AddSubjectInput{TaskID: id, SubjectKey: pos[1], IdempotencyKey: key}); err != nil {
 		return err
 	}
-	return c.print(wire.NewDone(key), func(w io.Writer) { fmt.Fprintf(w, "task %s depends on %s\n", id, pos[1]) })
+	return c.print(wire.NewDone(key), func(w io.Writer) { fmt.Fprintf(w, "task %s depends on %s\n", id, escape(pos[1])) })
 }

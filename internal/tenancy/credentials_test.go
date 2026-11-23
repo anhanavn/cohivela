@@ -240,6 +240,19 @@ func TestIntegrationCredentialOperationsRefuseAndWriteNothing(t *testing.T) {
 		{"revoke a token of another workspace", func() error { _, err := c.env.Tenancy.RevokeToken(ctx, c.foreign, tk.ID); return err }, errs.NotFound, ""},
 		{"revoke the nil token", func() error { _, err := c.env.Tenancy.RevokeToken(ctx, c.human, uuid.Nil); return err }, errs.Invalid, "field=token_id"},
 	}
+	for _, bad := range hostileIssuers {
+		tests = append(tests, struct {
+			name   string
+			call   func() error
+			kind   errs.Kind
+			detail string
+		}{"identity with " + bad.name + " in the issuer", func() error {
+			in := c.linkInput(c.other)
+			in.Issuer = bad.issuer
+			_, err := c.env.Tenancy.LinkIdentity(ctx, c.human, in)
+			return err
+		}, errs.Invalid, "field=issuer rule=https_url"})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { c.refused(t, tt.call, tt.kind, tt.detail) })
 	}
@@ -472,6 +485,14 @@ func TestIntegrationLinkedIdentitiesAuthenticateActiveHumansOnly(t *testing.T) {
 	} {
 		if err := call(); errs.KindOf(err) != errs.Unauthenticated {
 			t.Errorf("%s: %v, want unauthenticated", name, err)
+		}
+	}
+	// An issuer that is not printable ASCII cannot be linked, so it is refused as
+	// malformed before the database is asked, which is not the same answer as an
+	// issuer that is unknown.
+	for _, bad := range hostileIssuers {
+		if _, err := c.env.Tenancy.AuthenticateIdentity(ctx, c.ws.Slug, bad.issuer, in.Subject); errs.KindOf(err) != errs.Unauthenticated || tenancy.FailureReason(err) != "malformed" {
+			t.Errorf("issuer with %s: %v (reason %q), want unauthenticated, malformed", bad.name, err, tenancy.FailureReason(err))
 		}
 	}
 	// A disabled human's identity no longer authenticates, and none can be linked to them.

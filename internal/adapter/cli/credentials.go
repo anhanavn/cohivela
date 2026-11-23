@@ -3,12 +3,9 @@ package cli
 import (
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/platform/errs"
 	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
@@ -35,7 +32,7 @@ func principalDisable(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s disabled\n", p.Handle) })
+	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s disabled\n", escape(p.Handle)) })
 }
 
 func identityLink(c *cmd, args []string) error {
@@ -63,26 +60,13 @@ func identityLink(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewIdentity(i, key), func(w io.Writer) {
-		fmt.Fprintf(w, "%s linked to %s %s\n", pos[0], escape(i.Issuer), escape(i.Subject))
+		fmt.Fprintf(w, "%s linked to %s %s\n", escape(pos[0]), escape(i.Issuer), escape(i.Subject))
 	})
 }
 
-// parseLifetime reads "90d" or a Go duration such as "720h". Day counts
-// above 365 are refused here, before they could overflow a duration.
-func parseLifetime(v string) (time.Duration, error) {
-	if days, ok := strings.CutSuffix(v, "d"); ok {
-		n, err := strconv.Atoi(days)
-		if err == nil && n > 365 {
-			return 0, errs.InvalidField("cli.token", "expires_in", "max_365_days")
-		}
-		if err == nil && n > 0 {
-			return time.Duration(n) * 24 * time.Hour, nil
-		}
-	} else if d, err := time.ParseDuration(v); err == nil {
-		return d, nil
-	}
-	return 0, errs.InvalidField("cli.token", "expires_in", "days_or_duration")
-}
+// parseLifetime reads "90d" or a Go duration such as "720h" with the parser the
+// HTTP adapter shares (adapter/wire), so that the two cannot differ (09 §9.4).
+func parseLifetime(v string) (time.Duration, error) { return wire.ParseLifetime("cli.token", v) }
 
 func tokenIssue(c *cmd, args []string) error {
 	f := newFlags("token issue")
@@ -114,7 +98,7 @@ func tokenIssue(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewIssuedToken(t, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, pos[0], t.ExpiresAt.Format(time.RFC3339))
+		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, escape(pos[0]), t.ExpiresAt.Format(time.RFC3339))
 		if t.SecretShown {
 			fmt.Fprintf(w, "secret (shown once; give it to the agent as COHIVELA_TOKEN): %s\n", t.Secret)
 		} else {
@@ -166,15 +150,4 @@ func tokenRevoke(c *cmd, args []string) error {
 	return c.print(wire.NewRevocation(r), func(w io.Writer) {
 		fmt.Fprintf(w, "token %s revoked at %s\n", r.TokenID, r.RevokedAt.Format(time.RFC3339))
 	})
-}
-
-// escape replaces control characters, except newline and tab, so text from a
-// principal cannot rewrite the terminal (09 §9.6).
-func escape(s string) string {
-	return strings.Map(func(r rune) rune {
-		if (r < 0x20 && r != '\n' && r != '\t') || (r >= 0x7f && r < 0xa0) {
-			return '?'
-		}
-		return r
-	}, s)
 }

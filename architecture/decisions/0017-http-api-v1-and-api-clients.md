@@ -4,6 +4,8 @@
 - **Date:** 2026-11-14
 - **Deciders:** maintainers (accepted 2026-11-17)
 
+Its rule that request fields mirror the CLI's flags is superseded by [ADR-0018](0018-http-request-documents-use-response-field-names.md); the rest of this decision stands.
+
 ## Context
 
 1.0 needs one network interface that people, agents and later the dashboard use with the same rights ([06 §6.3](../06-interfaces.md#63-http-api)). The earlier sketch used workspace-less paths and `If-Match` for expected revisions, and planned a local MCP server connected to the database with its own `cohivela_agent` role. `/v1` freezes at 1.0 ([§6.5](../06-interfaces.md#65-compatibility)).

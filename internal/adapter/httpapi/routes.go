@@ -30,18 +30,40 @@ type route struct {
 	handler workspaceHandler
 }
 
-// routeTable is every route under /v1/workspaces/{ws} of §9.4 built so far.
-// None needs step-up yet: the operations that do (03 §3.7) arrive with their
-// services. Tests mount a step-up route of their own through handlerFor and
-// never through this table.
+// routeTable is the whole table of routes under /v1/workspaces/{ws} of §9.4, the
+// routes of its table and then the two catch-alls for a path that matches none.
+// Each says its step-up need: the step-up operations of 03 §3.7 say stepUp, and
+// every other route says noStepUp in so many words. Tests mount a step-up route
+// of their own through handlerFor and never through this table.
 func (a *api) routeTable() []route {
+	const ws = "/v1/workspaces/{ws}"
 	return []route{
-		{"GET /v1/workspaces/{ws}/me", noStepUp, a.me},
+		{"GET " + ws + "/me", noStepUp, a.me},
+		{"GET " + ws + "/principals", noStepUp, a.listPrincipals},
+		{"POST " + ws + "/principals", stepUp, a.addPrincipal},
+		{"POST " + ws + "/principals/{handle}/disable", stepUp, a.disablePrincipal},
+		{"POST " + ws + "/principals/{handle}/identities", stepUp, a.linkIdentity},
+		{"GET " + ws + "/tokens", noStepUp, a.listTokens},
+		{"POST " + ws + "/tokens", stepUp, a.issueToken},
+		{"POST " + ws + "/tokens/{id}/revoke", stepUp, a.revokeToken},
+		{"POST " + ws + "/tasks", noStepUp, a.createTask},
+		{"GET " + ws + "/tasks/{id}", noStepUp, a.getTask},
+		{"POST " + ws + "/tasks/{id}/transitions", noStepUp, a.transitionTask},
+		{"POST " + ws + "/tasks/{id}/subjects", noStepUp, a.addTaskSubject},
+		{"GET " + ws + "/tasks/{id}/brief", noStepUp, a.getBrief},
+		{"POST " + ws + "/decisions/{subject}/revisions", noStepUp, a.proposeRevision},
+		{"GET " + ws + "/decisions/{subject}", noStepUp, a.showDecision},
+		{"POST " + ws + "/decisions/{subject}/revisions/{n}/decision", stepUp, a.decideRevision},
+		{"POST " + ws + "/decisions/{subject}/dependencies", stepUp, a.declareDependency},
+		{"POST " + ws + "/dependencies/{key}/versions", noStepUp, a.recordVersion},
+		{"POST " + ws + "/decisions/{subject}/validations", stepUp, a.recordValidation},
+		{"POST " + ws + "/revalidation/scan", noStepUp, a.scanRevalidation},
+		{"GET " + ws + "/revalidation/items", noStepUp, a.listRevalidationItems},
 		// Any other path under a workspace authenticates first, so an unknown
 		// route tells an unauthenticated caller nothing (§9.4). The pattern
 		// without the final slash keeps the mux from redirecting to it.
-		{"/v1/workspaces/{ws}", noStepUp, a.noRoute},
-		{"/v1/workspaces/{ws}/", noStepUp, a.noRoute},
+		{ws, noStepUp, a.noRoute},
+		{ws + "/", noStepUp, a.noRoute},
 	}
 }
 
@@ -98,7 +120,8 @@ func (a *api) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 // readyz checks the database and the schema. The body names no reason: the
-// probe is unauthenticated, so the reason goes only to the log line.
+// probe is unauthenticated, so the reason goes only to the log line, with the
+// SQLSTATE when the database caused the failure.
 func (a *api) readyz(w http.ResponseWriter, r *http.Request) {
 	rec := recordOf(r.Context())
 	rec.route = r.Pattern
@@ -108,13 +131,18 @@ func (a *api) readyz(w http.ResponseWriter, r *http.Request) {
 		if e, ok := errors.AsType[*errs.Error](err); ok && e.Detail["rule"] != "" {
 			rec.reason = e.Detail["rule"]
 		}
-		writeJSON(w, http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "not ready", nil))
+		rec.sqlstate = sqlStateOf(err)
+		writeErrorJSON(w, http.StatusServiceUnavailable, wire.NewError(string(errs.Unavailable), "not ready", nil))
 		return
 	}
 	writeJSON(w, http.StatusOK, status{Status: "ok"})
 }
 
 func (a *api) me(w http.ResponseWriter, r *http.Request, actor tenancy.Actor) {
+	if _, err := queryParams(r); err != nil { // the route lists no parameter (§9.4)
+		fail(w, r, err)
+		return
+	}
 	p, err := a.svc.Tenancy.Self(r.Context(), actor)
 	if err != nil {
 		fail(w, r, err)

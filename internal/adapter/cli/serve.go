@@ -119,18 +119,25 @@ const (
 	warnIssuerUnreachable = "issuer discovery failed at start: ID tokens get 503 until it succeeds; retrying when an ID token needs it"
 
 	warnPlaintext     = "serving plain HTTP on a non-loopback address (COHIVELA_HTTP_ALLOW_PLAINTEXT=1): credentials cross the network unencrypted unless a proxy terminates TLS"
-	warnSharedAddress = "plain HTTP on loopback without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy every client shares one rate-limit address"
+	warnSharedAddress = "plain HTTP without COHIVELA_TRUSTED_PROXIES: behind a reverse proxy or a NAT every client shares one rate-limit address"
 )
 
+// startupWarnings are the warnings for settings s, in the order they are
+// logged. They concern plain HTTP, so TLS gets none. The two do not exclude each
+// other: plain HTTP off loopback by opt-in gets the first, and plain HTTP
+// without trusted proxies, on or off loopback, gets the second.
 func startupWarnings(s httpapi.Settings) []string {
-	switch {
-	case s.PlaintextOptIn:
-		return []string{warnPlaintext}
-	case s.TLS == nil && len(s.TrustedProxies) == 0:
-		return []string{warnSharedAddress}
-	default:
+	if s.TLS != nil {
 		return nil
 	}
+	var warnings []string
+	if s.PlaintextOptIn {
+		warnings = append(warnings, warnPlaintext)
+	}
+	if len(s.TrustedProxies) == 0 {
+		warnings = append(warnings, warnSharedAddress)
+	}
+	return warnings
 }
 
 // newLogger is the server's one logger: JSON lines on w at level, in UTC.

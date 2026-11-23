@@ -294,7 +294,13 @@ const (
 	DefaultTokenLife   = 90 * 24 * time.Hour
 )
 
-var issuerFormat = regexp.MustCompile(`^https://\S+$`)
+// issuerFormat is the shape of an identity's issuer: "https://", then printable
+// ASCII (0x21 to 0x7E) and nothing else, so no space or control character of
+// any kind. Migration 00012's CHECK, `^https://[^\s]+$`, accepts every such
+// value under any locale of the database; a wider set here would let a value
+// pass this check and fail at the insert (09 §9.3). Internationalized hosts
+// and paths are written in their ASCII form.
+var issuerFormat = regexp.MustCompile(`^https://[!-~]+$`)
 
 // Identity links an OIDC (issuer, subject) to one human principal.
 type Identity struct {
@@ -625,8 +631,11 @@ func FailureReason(err error) string {
 }
 
 // AuthenticateToken turns a chv_ token into the actor of its principal in the
-// workspace named by slug. Every failure is Unauthenticated, including an
-// unknown slug: the caller learns nothing about which part was wrong.
+// workspace named by slug. Every failure to authenticate is Unauthenticated,
+// including an unknown slug: the caller learns nothing about which part was
+// wrong. Only a failure of the database is another kind: it keeps what
+// postgres.Classify gives it, which the adapter answers as unavailable or
+// internal (09 §9.4).
 func (s *Service) AuthenticateToken(ctx context.Context, slug, raw string) (Actor, error) {
 	const op = "tenancy.AuthenticateToken"
 	id, secret, ok := ParseToken(raw)
@@ -675,7 +684,9 @@ func (s *Service) AuthenticateToken(ctx context.Context, slug, raw string) (Acto
 
 // AuthenticateIdentity turns a verified OIDC (issuer, subject) into the actor
 // of the linked human in the workspace named by slug. The caller verifies the
-// ID token first, outside any transaction. Every failure is Unauthenticated.
+// ID token first, outside any transaction. Every failure to authenticate is
+// Unauthenticated; as for AuthenticateToken, only a failure of the database
+// keeps another kind.
 func (s *Service) AuthenticateIdentity(ctx context.Context, slug, issuer, subject string) (Actor, error) {
 	const op = "tenancy.AuthenticateIdentity"
 	if checkSlug(op, slug) != nil || checkIssuer(op, "issuer", issuer) != nil || checkSubject(op, "subject", subject) != nil {

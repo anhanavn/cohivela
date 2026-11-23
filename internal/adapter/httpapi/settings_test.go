@@ -181,11 +181,12 @@ func TestParseSettingsReadsProxiesAndLevels(t *testing.T) {
 func TestParseSettingsChecksTheOIDCIssuer(t *testing.T) {
 	t.Parallel()
 	const host = "https://issuer.example.com"
-	tests := []struct {
+	type issuerCase struct {
 		name   string
 		issuer string
 		rule   string // "" means accepted
-	}{
+	}
+	tests := []issuerCase{
 		{name: "missing", issuer: "", rule: "required"},
 		{name: "plain http", issuer: "http://issuer.example.com/" + canaryValue, rule: "malformed"},
 		{name: "upper-case scheme", issuer: "HTTPS://issuer.example.com/" + canaryValue, rule: "malformed"},
@@ -212,7 +213,22 @@ func TestParseSettingsChecksTheOIDCIssuer(t *testing.T) {
 		{name: "port", issuer: "https://issuer.example.com:8443"},
 		{name: "IPv6 literal", issuer: "https://[2001:db8::1]:8443/"},
 		{name: "exactly 2,048 characters", issuer: host + "/" + strings.Repeat("a", 2048-len(host)-1)},
+		{name: "printable ASCII in the path", issuer: host + "/!\"$&'()*+,-./0:;<=>@AZ[\\]^_`az{|}~%41"},
 	}
+	// Only printable ASCII is allowed (09 §9.3): every ASCII space and control
+	// character, the Unicode spaces and line separators, DEL and any other
+	// non-ASCII character are refused, inside the value and at its end.
+	for _, c := range []struct{ name, char string }{
+		{"tab", "\t"}, {"newline", "\n"}, {"vertical tab", "\v"}, {"form feed", "\f"}, {"carriage return", "\r"},
+		{"space", " "}, {"NEL", "\u0085"}, {"non-breaking space", "\u00a0"}, {"line separator", "\u2028"},
+		{"ideographic space", "\u3000"}, {"DEL", "\x7f"}, {"NUL", "\x00"}, {"ESC", "\x1b"},
+		{"accented letter", "\u00e9"}, {"CJK character", "\u65e5"}, {"emoji", "\U0001F600"},
+	} {
+		tests = append(tests,
+			issuerCase{c.name + " in the path", host + "/a" + c.char + "b/" + canaryValue, "malformed"},
+			issuerCase{c.name + " at the end", host + "/" + canaryValue + c.char, "malformed"})
+	}
+	tests = append(tests, issuerCase{"non-ASCII host", "https://b\u00fccher.example.com/" + canaryValue, "malformed"})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

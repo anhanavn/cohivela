@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
@@ -143,6 +143,43 @@ func (c *cmd) print(doc any, text func(w io.Writer)) error {
 	return nil
 }
 
+// escape replaces the characters of s that act on a terminal or hide what a
+// reader sees with "?": the C0 controls except newline and tab, DEL, the C1
+// controls, and the Unicode format controls that reorder or hide text: U+061C
+// (Arabic letter mark), U+200B (zero-width space), U+200E and U+200F (direction
+// marks), U+202A to U+202E (embeddings and overrides), U+2060 to U+2064 (word
+// joiner and invisible operators), U+2066 to U+2069 (isolates), U+206A to U+206F
+// (deprecated format controls) and U+FEFF. U+200C and U+200D, the zero-width
+// non-joiner and joiner, stay: emoji sequences and Persian and Indic text need
+// them and they do not reorder text; so does U+00AD, the soft hyphen. Every field a
+// principal wrote goes through it in the text output, so that text from an agent
+// cannot rewrite the terminal or reorder what a person reads with these controls
+// (09 §9.6); --json carries the text unchanged, as data. A newline or a tab in a
+// field is printed as it is, and so is every character not listed (09 §9.10). It
+// takes the named string types of the domain as well as string.
+func escape[S ~string](s S) string {
+	return strings.Map(func(r rune) rune {
+		if isHidden(r) {
+			return '?'
+		}
+		return r
+	}, string(s))
+}
+
+// isHidden reports whether escape replaces r.
+func isHidden(r rune) bool {
+	switch {
+	case r < 0x20:
+		return r != '\n' && r != '\t'
+	case r >= 0x7f && r < 0xa0: // DEL and C1
+		return true
+	case r == 0x061c, r == 0x200b, r == 0x200e, r == 0x200f, r == 0xfeff:
+		return true
+	default:
+		return r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x2064 || r >= 0x2066 && r <= 0x206f
+	}
+}
+
 // flags is a flag set whose parse errors are usage errors and print nothing.
 type flags struct{ *flag.FlagSet }
 
@@ -189,14 +226,9 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// parseHash reads a lowercase or uppercase hex SHA-256.
-func parseHash(op, field, s string) ([32]byte, error) {
-	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != 32 {
-		return [32]byte{}, errs.InvalidField(op, field, "hex_sha256")
-	}
-	return [32]byte(b), nil
-}
+// parseHash reads a lowercase or uppercase hex SHA-256 with the parser the HTTP
+// adapter shares (adapter/wire), so that the two cannot differ (09 §9.4).
+func parseHash(op, field, s string) ([32]byte, error) { return wire.ParseHash(op, field, s) }
 
 // parseInt reads a decimal flag value given as text.
 func parseInt(op, field, s string) (int, error) {

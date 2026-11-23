@@ -33,7 +33,7 @@ type record struct {
 	reason    string    // internal reason of a 401 or a failed readiness check
 	tokenID   uuid.UUID // the presented token's ID, which is not a secret
 	internal  error     // the cause of a 500; only its type is logged
-	sqlstate  string    // the SQLSTATE of a 5xx the database caused: a class code, not content
+	sqlstate  string    // the 5-character SQLSTATE code of a 5xx the database caused, never content
 }
 
 type recordKey struct{}

@@ -97,12 +97,12 @@ func decisionPropose(c *cmd, args []string) error {
 		return err
 	}
 	return c.print(wire.NewProposed(r, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "revision %d of %s proposed\n  content hash: %s\n", r.RevisionNo, in.SubjectKey, wire.Hex(r.ContentHash))
+		fmt.Fprintf(w, "revision %d of %s proposed\n  content hash: %s\n", r.RevisionNo, escape(in.SubjectKey), wire.Hex(r.ContentHash))
 		if m := r.Reproposal; m != nil {
 			if m.Acknowledged {
-				fmt.Fprintf(w, "  reconsideration of %s, rejected in revision %d\n", m.OptionKey, m.MatchedRevisionNo)
+				fmt.Fprintf(w, "  reconsideration of %s, rejected in revision %d\n", escape(m.OptionKey), m.MatchedRevisionNo)
 			} else {
-				fmt.Fprintf(w, "  FLAG: %s was rejected in revision %d and this proposal does not acknowledge it (see decision show)\n", m.OptionKey, m.MatchedRevisionNo)
+				fmt.Fprintf(w, "  FLAG: %s was rejected in revision %d and this proposal does not acknowledge it (see decision show)\n", escape(m.OptionKey), m.MatchedRevisionNo)
 			}
 		}
 	})
@@ -124,54 +124,49 @@ func decisionShow(c *cmd, args []string) error {
 		return err
 	}
 	if *only != 0 {
-		var kept []decision.RevisionView
-		for _, r := range v.Revisions {
-			if r.RevisionNo == *only {
-				kept = append(kept, r)
-			}
+		// The same choice of one revision as the HTTP API's ?revision_no=n; the
+		// document is built from the whole history, so earlier reasons resolve.
+		doc, err := wire.OnlyRevision("cli.decision", wire.NewDecision(v), *only)
+		if err != nil {
+			return err
 		}
-		if kept == nil {
-			return errs.E(errs.NotFound, "cli.decision", map[string]string{"rule": "no_such_revision"}, nil)
-		}
-		doc := wire.NewDecision(v) // built from the whole history, so earlier reasons resolve
-		var revs []wire.Revision
-		for _, r := range doc.Revisions {
-			if r.RevisionNo == *only {
-				revs = append(revs, r)
-			}
-		}
-		doc.Revisions = revs
-		return c.print(doc, func(w io.Writer) { showText(w, v, kept) })
+		return c.print(doc, func(w io.Writer) { showText(w, v, *only) })
 	}
-	return c.print(wire.NewDecision(v), func(w io.Writer) { showText(w, v, v.Revisions) })
+	return c.print(wire.NewDecision(v), func(w io.Writer) { showText(w, v, 0) })
 }
 
-func showText(w io.Writer, v decision.View, revs []decision.RevisionView) {
+// showText prints the record and its revisions, or only revision only when it is
+// not 0 (a revision that OnlyRevision found). Every field a principal wrote goes
+// through escape (09 §9.6).
+func showText(w io.Writer, v decision.View, only int) {
 	accepted := "none"
 	if v.Record.AcceptedRevisionNo != nil {
 		accepted = fmt.Sprint(*v.Record.AcceptedRevisionNo)
 	}
-	fmt.Fprintf(w, "%s: latest revision %d, accepted %s\n", v.Record.SubjectKey, v.Record.LatestRevisionNo, accepted)
-	for _, r := range revs {
+	fmt.Fprintf(w, "%s: latest revision %d, accepted %s\n", escape(v.Record.SubjectKey), v.Record.LatestRevisionNo, accepted)
+	for _, r := range v.Revisions {
+		if only != 0 && r.RevisionNo != only {
+			continue
+		}
 		fmt.Fprintf(w, "\nrevision %d [%s] proposed via %s\n  title: %s\n  chosen: %s — %s\n  hash: %s\n",
-			r.RevisionNo, r.Status, r.ProposedVia, r.Title, r.Chosen.Key, r.Chosen.Summary, wire.Hex(r.ContentHash))
+			r.RevisionNo, r.Status, r.ProposedVia, escape(r.Title), escape(r.Chosen.Key), escape(r.Chosen.Summary), wire.Hex(r.ContentHash))
 		for _, a := range r.Alternatives {
-			fmt.Fprintf(w, "  rejected alternative: %s — %s (reason: %s)\n", a.Key, a.Summary, a.RejectionReason)
+			fmt.Fprintf(w, "  rejected alternative: %s — %s (reason: %s)\n", escape(a.Key), escape(a.Summary), escape(a.RejectionReason))
 		}
 		if r.Reconsiders {
-			fmt.Fprintf(w, "  reconsiders; what changed: %s\n", r.WhatChanged)
+			fmt.Fprintf(w, "  reconsiders; what changed: %s\n", escape(r.WhatChanged))
 		}
 		if m := r.Reproposal; m != nil {
 			label := "FLAG (not acknowledged)"
 			if m.Acknowledged {
 				label = "reconsideration"
 			}
-			fmt.Fprintf(w, "  %s: %s was rejected in revision %d; earlier reason: %s\n", label, m.OptionKey, m.MatchedRevisionNo, wire.EarlierReason(v, m))
+			fmt.Fprintf(w, "  %s: %s was rejected in revision %d; earlier reason: %s\n", label, escape(m.OptionKey), m.MatchedRevisionNo, escape(wire.EarlierReason(v, m)))
 		}
 		if d := r.Decision; d != nil {
 			fmt.Fprintf(w, "  %s by %s at %s", d.Outcome, d.DecidedBy, d.DecidedAt.Format("2006-01-02T15:04:05Z07:00"))
 			if d.Reason != "" {
-				fmt.Fprintf(w, " (reason: %s)", d.Reason)
+				fmt.Fprintf(w, " (reason: %s)", escape(d.Reason))
 			}
 			fmt.Fprintln(w)
 		}
@@ -213,7 +208,7 @@ func decisionDecide(outcome decision.Outcome) func(c *cmd, args []string) error 
 			return err
 		}
 		return c.print(wire.NewDecided(r, in.IdempotencyKey), func(w io.Writer) {
-			fmt.Fprintf(w, "revision %d of %s: %s\n", r.Decision.RevisionNo, in.SubjectKey, r.Decision.Outcome)
+			fmt.Fprintf(w, "revision %d of %s: %s\n", r.Decision.RevisionNo, escape(in.SubjectKey), r.Decision.Outcome)
 		})
 	}
 }

@@ -37,6 +37,15 @@ test:
 
 test-unit: test
 
+# Flags for every target that runs database tests. The packages share one test
+# database with max_connections 100, and go test's defaults for -p (packages run
+# at once) and -parallel (tests per package) are the CPU count, so a machine with
+# more CPUs runs more at once and can be refused with SQLSTATE 53300. Fixed values
+# bound how many packages and tests run at once. They do not bound a pool: pgxpool's
+# maximum, max(4, NumCPU), still grows with the CPU count, which matters only to a
+# test that holds many connections at once; none does today.
+DB_TEST_FLAGS := -p 4 -parallel 4
+
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
 # The test database is migrated first with the owner role; the tests then connect
 # as the application role. An unset owner URL fails here instead of skipping.
@@ -45,7 +54,7 @@ test-db:
 	@test -n "$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" || (echo "COHIVELA_TEST_MIGRATE_DATABASE_URL is not set; copy .env.example to .env"; exit 2)
 	@echo "cohivela migrate up (test database, owner role)"
 	@COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
-	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 $(DB_TEST_FLAGS) ./...
 
 # Module integration tests only (internal/...), then the end-to-end scenario
 # only (test/e2e). Both migrate the test database first, like test-db.
@@ -55,10 +64,10 @@ migrate-test:
 	@COHIVELA_MIGRATE_DATABASE_URL="$(COHIVELA_TEST_MIGRATE_DATABASE_URL)" go run ./cmd/cohivela migrate up
 
 test-integration: migrate-test
-	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./internal/... ./cmd/...
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 $(DB_TEST_FLAGS) ./internal/... ./cmd/...
 
 test-e2e: migrate-test
-	COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./test/e2e/...
+	COHIVELA_REQUIRE_DB=1 go test -race -count=1 $(DB_TEST_FLAGS) ./test/e2e/...
 
 build:
 	go build -o bin/cohivela ./cmd/cohivela

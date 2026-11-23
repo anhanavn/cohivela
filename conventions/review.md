@@ -6,7 +6,7 @@ These rules say when a change is reviewed, who reviews it, in which order the re
 
 | Item | Status |
 |---|---|
-| `make check` (`gofmt` check, `go vet ./...`, `go test ./...`) and `make test-db` (`COHIVELA_REQUIRE_DB=1 go test -race -count=1 ./...`) | Exist in `Makefile` |
+| `make check` (`gofmt` check, `go vet ./...`, `go test ./...`) and `make test-db` (`COHIVELA_REQUIRE_DB=1 go test -race -count=1 -p 4 -parallel 4 ./...`) | Exist in `Makefile` |
 | Pull request template with an Evidence section | Exists: `.github/PULL_REQUEST_TEMPLATE.md` |
 | `code-reviewer`, `qa`, `security-reviewer`, `solution-architect`, `architect`, `mentor`, `implementer` and `auditor` agent definitions | Exist in `.claude/agents/`; the role map below says which of them review |
 | Reviews section in the pull request template | Planned; until it exists, each review report is posted as a pull request comment |
@@ -300,7 +300,7 @@ Each item cites whole rule areas (`GO-SEC-` means every `GO-SEC-` rule), so a ru
 - [ ] Concurrency with two committing connections: `TEST-CONC-`.
 - [ ] Pure rules, tables and golden vectors: `TEST-UNIT-`.
 - [ ] Database tests: `TEST-DB-`.
-- [ ] CLI tests: `TEST-E2E-`.
+- [ ] CLI and HTTP tests: `TEST-E2E-`.
 - [ ] Architecture tests: `TEST-ARCH-`.
 - [ ] Test structure and hygiene: `TEST-GEN-`.
 - [ ] Bug fixes: `TEST-FIX-`, REV-EVID-06.
