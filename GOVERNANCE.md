@@ -21,9 +21,9 @@ While the project is pre-alpha, the founding maintainer acts as **project lead**
 
 ## Standing authorization for agents
 
-The maintainers authorize an agent working for a maintainer to push feature branches, and to push into `develop` a local `--no-ff` merge that has the required reviews and a passing CI run on its feature branch ([REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)). For such a merge, this authorization is the maintainer's approval. It does not mean a maintainer read the reviews: the merge commit message body carries each reviewer's report so that anyone can.
+The maintainers authorize an agent working for a maintainer to push `feature/**`, `fix/**` and `docs/**` branches, and to push into `develop` a local `--no-ff` merge that has the required reviews and a passing CI run on its feature branch ([REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)). For such a merge, this authorization is the maintainer's approval. It does not mean a maintainer read the reviews: the merge commit message body carries each reviewer's report so that anyone can.
 
-The authorization is standing, and a maintainer can withdraw it at any time. It does not cover `main`, releases, tags or force-pushes, which only maintainers do. It never covers accepting an ADR or changing a design invariant: a merge that marks an ADR *Accepted* or changes an invariant carries a maintainer's own acceptance ([DOC-ADR-04](conventions/documentation.md#adr--architecture-decision-records)). An agent's review verdict is a recommendation and never an approval.
+The authorization is standing, and a maintainer can withdraw it at any time, by telling the agent or by a commit to this file. It does not cover `main`, releases, tags, force-pushes or branches with other names (`release/`, `hotfix/`), which only maintainers push. It does not cover a merge that marks an ADR *Accepted* or changes a design invariant, this file, REV-PROC-07 or REV-PROC-08: a maintainer pushes such a merge, which carries that maintainer's own acceptance ([DOC-ADR-04](conventions/documentation.md#adr--architecture-decision-records)). An agent's review verdict is a recommendation and never an approval.
 
 ## Becoming a maintainer
 
