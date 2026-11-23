@@ -137,7 +137,7 @@ The review process is defined in [conventions/review.md](conventions/review.md):
 
 ### Local merge
 
-Instead of a merged pull request, a branch may reach `develop` through a local `--no-ff` merge, made by a maintainer or by an agent working for one. A maintainer pushes it, or an agent does under the maintainers' [standing authorization](GOVERNANCE.md#standing-authorization-for-agents), which also lets an agent push `feature/`, `fix/` and `docs/` branches. Only a maintainer pushes `main`, a release, a tag, a force-push or a branch with another name. The same reviews and merge criteria apply ([REV-PROC-01, REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)):
+Instead of a merged pull request, a branch may reach `develop` through a local `--no-ff` merge, made by a maintainer or by an agent working for one. A maintainer pushes it, or an agent does under the maintainers' [standing authorization](GOVERNANCE.md#standing-authorization-for-agents), which also lets an agent push `feature/`, `fix/` and `docs/` branches. Only a maintainer pushes `main`, a release, a tag, a force-push, a branch of this repository with another name or a merge the authorization does not cover (REV-PROC-07). The same reviews and merge criteria apply ([REV-PROC-01, REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)):
 
 - the feature branch is pushed and its CI run passes on the head commit before the merge is made;
 - the merge is made only on a head commit whose required reviews meet every merge criterion except the maintainer's approval;
