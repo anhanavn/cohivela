@@ -77,14 +77,14 @@ deploy/dev/          local development database setup
 | Branch | Purpose | Rules |
 |---|---|---|
 | `main` | Released code only | Every merge is a release and is tagged `vMAJOR.MINOR.PATCH`. No direct commits |
-| `develop` | Integration branch | Always passes `make check` and `make test-db`. No direct commits; changes arrive by a reviewed pull request or by a reviewed local merge that a maintainer pushes (§5) |
+| `develop` | Integration branch | Always passes `make check` and `make test-db`. No direct commits; changes arrive by a reviewed pull request or by a reviewed local merge, pushed by a maintainer or by an agent under the maintainers' standing authorization (§5) |
 | `feature/<issue>-<slug>` | New behavior | Branched from `develop`, e.g. `feature/42-decision-propose`; `feature/<slug>` when there is no issue. Branch and merge names never carry internal planning IDs |
 | `fix/<issue>-<slug>` | Bug fixes | Branched from `develop` |
 | `docs/<slug>` | Documentation only | Branched from `develop` |
 | `release/vX.Y.Z` | Release preparation | Branched from `develop`, merged into `main` and back into `develop` |
 | `hotfix/vX.Y.Z` | Urgent fix to a release | Branched from `main`, merged into `main` and `develop` |
 
-Keep a branch focused on one issue. Rebase on `develop` while the pull request is open; maintainers merge with a merge commit (`--no-ff`) so each feature stays visible as one unit in history.
+Keep a branch focused on one issue. Rebase on `develop` while the pull request is open; a branch merges with a merge commit (`--no-ff`) so each feature stays visible as one unit in history.
 
 ## 4. Commits
 
@@ -130,18 +130,19 @@ Signed-off-by: Your Name <you@example.com>
 
 The review process is defined in [conventions/review.md](conventions/review.md): who reviews which change, the order in which reviewers look, how findings cite rule IDs, the [severity scale](conventions/README.md#severity), the verdict and the merge criteria. People and review agents follow it alike.
 
-- Every pull request needs the reviews the [role map](conventions/review.md#proc--when-reviews-happen-and-who-reviews) requires and approval from at least one maintainer. A passing CI run of `.github/workflows/ci.yml` is also required.
+- Every pull request needs the reviews the [role map](conventions/review.md#proc--when-reviews-happen-and-who-reviews) requires and approval from at least one maintainer. A passing CI run of `.github/workflows/ci.yml` is also required. It runs on every push to `main`, `develop` and the `feature/`, `fix/` and `docs/` branches of this repository, on the head commit pushed, which is the run [criterion 8](conventions/review.md#verdict--verdict-and-merge-criteria) counts for a local merge. A pull request has its own `pull_request` run, so a branch with an open pull request has a run for each. Branches with other names (`release/`, `hotfix/`) and forks get only the pull request run.
 - Reviewers apply the lenses in the order of [review.md](conventions/review.md#order--review-order), starting with invariants and authority, tenant isolation, concurrency and idempotency, and errors, and post each review in the report format it defines.
 - Reviewers comment on the code, never on the person. Authors respond to every comment, either with a change or a reason.
 - Changes listed in §8 link an accepted decision record; maintainer sign-off does not replace it ([DOC-ADR-02](conventions/documentation.md#adr--architecture-decision-records)).
 
-### Maintainer local merge
+### Local merge
 
-Instead of a merged pull request, a branch may reach `develop` through a local `--no-ff` merge, made by a maintainer or by an agent working for one, that a maintainer then pushes. Only a maintainer pushes, and the same reviews and merge criteria apply ([REV-PROC-01, REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)):
+Instead of a merged pull request, a branch may reach `develop` through a local `--no-ff` merge, made by a maintainer or by an agent working for one. A maintainer pushes it, or an agent does under the maintainers' [standing authorization](GOVERNANCE.md#standing-authorization-for-agents), which also lets an agent push `feature/`, `fix/` and `docs/` branches. Only a maintainer pushes `main`, a release, a tag, a force-push, a branch of this repository with another name or a merge the authorization does not cover (REV-PROC-07). The same reviews and merge criteria apply ([REV-PROC-01, REV-PROC-07, REV-PROC-08](conventions/review.md#proc--when-reviews-happen-and-who-reviews)):
 
+- the feature branch is pushed and its CI run passes on the head commit before the merge is made;
 - the merge is made only on a head commit whose required reviews meet every merge criterion except the maintainer's approval;
-- the merge commit message names each required reviewer role and its verdict;
-- the merge reaches `develop` only when a maintainer who read those reviews pushes it. A later commit needs a new review first ([REV-VERDICT-03](conventions/review.md#verdict--verdict-and-merge-criteria)).
+- the merge commit message body carries, verbatim, the final report of each required reviewer;
+- the merge reaches `main` only when a maintainer who read those reviews pushes it, and `develop` only when such a maintainer pushes it or an agent does under the standing authorization, which is the maintainer's approval and does not mean a maintainer read the reviews. A later commit needs a new review first ([REV-VERDICT-03](conventions/review.md#verdict--verdict-and-merge-criteria)).
 
 ## 6. Coding standards
 
