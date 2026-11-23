@@ -253,7 +253,7 @@ The brief is built in one read-only snapshot. In M1 the reader must belong to th
 
 A forbidden operation returns `forbidden` and changes nothing. **The operations in bold are the step-up operations:** in server mode each also needs a recent interactive login ([§9.3](09-server-mode.md#93-identities-and-credentials)). This table is their only definition. Human-only task moves and listing tokens are not step-up operations: they change no decision and no authority. Tests cover every operation the matrix denies (—) to the `agent` or `service` kind. Workspace creation takes no actor, so it has no agent case.
 
-**Linking an identity.** Any human may link an identity to any active human of the workspace who has no identity of that issuer yet, themself included; no other role or approval is needed. The service checks the kinds and that the target is active, and the schema allows one identity per principal and issuer, and one principal per workspace, issuer and subject ([§9.3](09-server-mode.md#93-identities-and-credentials)). The risk that remains is in [§9.10](09-server-mode.md#910-known-limits-of-10).
+**Linking an identity.** Any human may link an identity to any active human of the workspace who has no identity of that issuer yet, themself included (in local mode; over HTTP the caller already has one); no other role or approval is needed. The service checks the kinds and that the target is active, and the schema allows one identity per principal and issuer, and one principal per workspace, issuer and subject ([§9.3](09-server-mode.md#93-identities-and-credentials)). The risks that remain are in [§9.10](09-server-mode.md#910-known-limits-of-10).
 
 ## 3.8 Independent states
 
