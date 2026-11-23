@@ -21,12 +21,13 @@ import (
 	"github.com/anhanavn/cohivela/internal/tenancy/tenancytest"
 )
 
-// The text output of every command escapes the control characters of a field a
-// principal wrote, so that an agent's text cannot rewrite the terminal before a
-// person decides, and --json carries the same text unchanged, as data (09 §9.6).
+// The text output of every command escapes the listed control characters of a
+// field a principal wrote, so that they cannot rewrite the terminal or reorder
+// what a person reads, and --json carries the same text unchanged, as data
+// (09 §9.6).
 
-// hostile is text that acts on a terminal or disguises itself when printed as it
-// is: a CSI and an OSC sequence (ESC), a bell, a carriage return, DEL, four C1
+// hostile is text that acts on a terminal or hides or reorders text when printed
+// as it is: a CSI and an OSC sequence (ESC), a bell, a carriage return, DEL, four C1
 // controls (NEL, CSI, OSC and DCS as single characters), and a right-to-left
 // override, an isolate, a zero-width space, a byte order mark, an Arabic letter
 // mark and a deprecated format control. A tab stays, as a newline would, and so

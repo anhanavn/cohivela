@@ -153,9 +153,10 @@ func (c *cmd) print(doc any, text func(w io.Writer)) error {
 // non-joiner and joiner, stay: emoji sequences and Persian and Indic text need
 // them and they do not reorder text; so does U+00AD, the soft hyphen. Every field a
 // principal wrote goes through it in the text output, so that text from an agent
-// cannot rewrite the terminal or disguise itself before a person decides (09 §9.6);
-// --json carries the text unchanged, as data. A newline in a field is printed as it
-// is. It takes the named string types of the domain as well as string.
+// cannot rewrite the terminal or reorder what a person reads with these controls
+// (09 §9.6); --json carries the text unchanged, as data. A newline or a tab in a
+// field is printed as it is, and so is every character not listed (09 §9.10). It
+// takes the named string types of the domain as well as string.
 func escape[S ~string](s S) string {
 	return strings.Map(func(r rune) rune {
 		if isHidden(r) {

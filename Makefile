@@ -40,8 +40,10 @@ test-unit: test
 # Flags for every target that runs database tests. The packages share one test
 # database with max_connections 100, and go test's defaults for -p (packages run
 # at once) and -parallel (tests per package) are the CPU count, so a machine with
-# more CPUs opens more connections and can be refused with SQLSTATE 53300. Fixed
-# values keep that number from growing with the CPU count.
+# more CPUs runs more at once and can be refused with SQLSTATE 53300. Fixed values
+# bound how many packages and tests run at once. They do not bound a pool: pgxpool's
+# maximum, max(4, NumCPU), still grows with the CPU count, which matters only to a
+# test that holds many connections at once; none does today.
 DB_TEST_FLAGS := -p 4 -parallel 4
 
 # Database tests must run, never silently skip. -race guards pgxpool's background goroutines.
