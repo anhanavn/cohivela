@@ -1,6 +1,6 @@
 # ADR-0016: An `unauthenticated` error kind
 
-- **Status:** Accepted
+- **Status:** Accepted; the first sentence of its rule on what a message says is superseded by [ADR-0019](0019-cli-remote-mode-mapping-egress-errors.md)
 - **Date:** 2026-11-14
 - **Deciders:** maintainers (accepted 2026-11-15)
 

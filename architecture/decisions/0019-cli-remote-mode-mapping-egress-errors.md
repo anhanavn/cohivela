@@ -1,8 +1,8 @@
 # ADR-0019: CLI remote mode: where flags are mapped, where the CLI connects, what its login errors say
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-24
-- **Deciders:** to be filled in by the maintainer who accepts it
+- **Deciders:** maintainers (accepted 2026-11-24)
 
 ## Context
 

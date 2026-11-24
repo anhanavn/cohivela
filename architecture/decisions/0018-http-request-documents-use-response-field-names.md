@@ -1,6 +1,6 @@
 # ADR-0018: HTTP request documents use the field names of the response documents
 
-- **Status:** Accepted
+- **Status:** Accepted; its sentence on where the remote mode maps flags is superseded by [ADR-0019](0019-cli-remote-mode-mapping-egress-errors.md)
 - **Date:** 2026-11-19
 - **Deciders:** maintainers (accepted 2026-11-19)
 
