@@ -43,3 +43,4 @@ Small, reversible choices inside a module do not need one.
 | [0016](0016-unauthenticated-error-kind.md) | An `unauthenticated` error kind | Accepted |
 | [0017](0017-http-api-v1-and-api-clients.md) | HTTP API v1, with the CLI and MCP as its clients | Accepted; its request-field rule is superseded by ADR-0018 |
 | [0018](0018-http-request-documents-use-response-field-names.md) | HTTP request documents use the field names of the response documents | Accepted |
+| [0019](0019-cli-remote-mode-mapping-egress-errors.md) | CLI remote mode: where flags are mapped, where the CLI connects, what its login errors say | Proposed |
