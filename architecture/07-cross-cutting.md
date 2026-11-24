@@ -73,22 +73,25 @@ All configuration comes from environment variables, read once at start-up by `pl
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `COHIVELA_DATABASE_URL` | All commands except `migrate` | Application role |
+| `COHIVELA_DATABASE_URL` | All commands except `migrate`; ignored in remote mode (*not built*) | Application role |
 | `COHIVELA_MIGRATE_DATABASE_URL` | `migrate` | Owner role |
 | `COHIVELA_WORKSPACE` | CLI | Default workspace |
-| `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only) |
+| `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only). A usage error in remote mode (*not built*) |
+| `COHIVELA_SERVER_URL` *(not read yet)* | CLI | Chooses remote mode: the server's URL, `https`, or `http` with a loopback IP literal, without user information, path, query or fragment ([§9.6](09-server-mode.md#mode-and-settings)) |
+| `COHIVELA_TOKEN` *(not read yet)* | CLI in remote mode, `cohivela mcp` | An agent's or service's `chv_` token. A secret |
+| `COHIVELA_LOGIN_PORT` *(not read yet)* | `login`, and remote mode with a stored login | Fixed port of the login callback, 1024–65535; unset: a free port |
 | `COHIVELA_HTTP_ADDR` | `serve` | Listen address, default `127.0.0.1:8080` ([§9.2](09-server-mode.md#92-deployment)) |
 | `COHIVELA_HTTP_ALLOW_PLAINTEXT` | `serve` | `1` allows plain HTTP off loopback, with a warning at every start; `0` or unset does not |
 | `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE` | `serve` | PEM certificate and key, both or neither; required off loopback without the opt-in |
 | `COHIVELA_TRUSTED_PROXIES` | `serve` | Comma-separated IPs or CIDR prefixes whose `X-Forwarded-For` is believed ([§9.7](09-server-mode.md#97-operations)) |
 | `COHIVELA_LOG_LEVEL` | `serve` (the other commands do not log) | `debug`, `info` (default), `warn`, `error` |
-| `COHIVELA_OIDC_ISSUER` | `serve`; `workspace create` when it links the first human | The one OIDC issuer, written as the provider writes its `issuer`: an `https` URL of at most 2,048 characters with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer (`^https://[!-~]+$`). Required by `serve`, which compares it byte for byte with the `issuer` of the discovery document and the `iss` of every ID token ([§9.3](09-server-mode.md#93-identities-and-credentials)). `workspace create --first-human-issuer` must equal it string for string, so a final `/` makes a difference; the command reads it for that comparison only and checks nothing else about it |
-| `COHIVELA_OIDC_CLIENT_ID` | `serve` | The client ID the CLI uses, and the audience of ID tokens: 1–255 characters without whitespace or control characters. Required |
+| `COHIVELA_OIDC_ISSUER` | `serve`; `workspace create` when it links the first human; `login` (*not built*) | The one OIDC issuer, written as the provider writes its `issuer`: an `https` URL of at most 2,048 characters with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer (`^https://[!-~]+$`). Required by `serve`, which compares it byte for byte with the `issuer` of the discovery document and the `iss` of every ID token ([§9.3](09-server-mode.md#93-identities-and-credentials)). `workspace create --first-human-issuer` must equal it string for string, so a final `/` makes a difference; the command reads it for that comparison only and checks nothing else about it |
+| `COHIVELA_OIDC_CLIENT_ID` | `serve`; `login` (*not built*) | The client ID the CLI uses, and the audience of ID tokens: 1–255 characters without whitespace or control characters. Required |
 | `COHIVELA_STEP_UP_MAX_AGE` | `serve` | How recent a person's login must be for a step-up operation ([§9.3](09-server-mode.md#93-identities-and-credentials)): a Go duration in whole seconds, from `1m` to `60m` (for example `90s` or `15m`); default `10m` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL` | Tests | A dedicated test database |
 | `COHIVELA_REQUIRE_DB` | Tests | `1` turns a skipped database test into a failure |
 
-Connection URLs contain credentials. They are never printed, logged or included in error messages, including parser errors that might echo them. A missing or malformed server setting, the OIDC ones included, is an `invalid` error that names the variable and the rule it breaks (for example `required`, `malformed` or `out_of_range`), never its value.
+Connection URLs and `COHIVELA_TOKEN` contain credentials. They are never printed, logged or included in error messages, including parser errors that might echo them. A missing or malformed server setting, the OIDC ones included, is an `invalid` error that names the variable and the rule it breaks (for example `required`, `malformed` or `out_of_range`), never its value.
 
 ## 7.8 Logging and observability
 
@@ -120,7 +123,8 @@ Connection URLs contain credentials. They are never printed, logged or included 
 | Alternatives per revision | 20 |
 | Declared dependencies per record, checked versions per validation | Not limited in M1; a validation must name exactly the declared set |
 | References per revision | 20; URL 2,048 characters, absolute `http`/`https` only |
-| Idempotency key | 1–128 printable ASCII characters (space to `~`) |
+| Idempotency key | 1–128 printable ASCII characters (space to `~`). Over HTTP, so in remote mode too, not a space at either end ([§9.4](09-server-mode.md#request-documents)) |
+| CLI in remote mode *(not built)* | Answer 32 MiB, error answer 64 KiB, request 45 seconds; login file 64 KiB, login 5 minutes ([§9.6](09-server-mode.md#96-clients)) |
 | Search results (M2) | 20 |
 
 Short fields (keys, title) are limited in characters (`char_length`); long text fields in bytes (`octet_length`). All text must be valid UTF-8 without NUL characters, checked before hashing. Limits are enforced by the service (`invalid`) and mirrored by database checks.
@@ -142,7 +146,7 @@ Recorded here so they are designed, not discovered.
 |---|---|---|
 | Unit | Pure rules: state machines (every legal and illegal transition), normalization, hashing, validity derivation, re-proposal matching. Hashes, fingerprints, request hashes and option-key normalization have **golden test vectors** (fixed input → fixed bytes), so an encoder or library change cannot alter them silently | `*_test.go` next to the rules; no database; table-driven |
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
-| Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` |
+| Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` *(planned; review until then)* |
 | Database roles | App role cannot run DDL or mutate immutable rows; row-level security hides other workspaces in every mode, and `serve` refuses a role that would bypass it or the grants ([§9.2](09-server-mode.md#92-deployment)) | Integration tests under each role |
 | End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes; and over the HTTP API, with people on ID tokens from a fake issuer and agents on issued tokens, asserting statuses and documents | `test/e2e` (`make test-e2e`) |
 

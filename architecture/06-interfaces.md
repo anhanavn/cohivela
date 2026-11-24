@@ -14,8 +14,8 @@ cohivela [global flags] <noun> <verb> [arguments] [flags]
 
 | Global flag | Environment variable | Meaning |
 |---|---|---|
-| `--workspace <slug>` | `COHIVELA_WORKSPACE` | Target workspace |
-| `--as <handle>` | `COHIVELA_ACTOR` | Acting principal. **Development and local use only**; see the [trust model](07-cross-cutting.md#71-trust-model) |
+| `--workspace <slug>` | `COHIVELA_WORKSPACE` | Target workspace; `login` and `logout` (*not built*) ignore it |
+| `--as <handle>` | `COHIVELA_ACTOR` | Acting principal. **Development and local use only**; see the [trust model](07-cross-cutting.md#71-trust-model). A usage error in remote mode (*not built*, [§9.6](09-server-mode.md#mode-and-settings)) |
 | `--json` | — | Machine-readable output on stdout |
 | `--idempotency-key <key>` | — | For the operations listed in [cross-cutting §7.4](07-cross-cutting.md#74-idempotency) (not `workspace create`); generated and printed if omitted |
 
@@ -49,6 +49,11 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | `revalidation scan` | `validity.Scan` | Idempotent |
 | `revalidation list [--state open\|resolved\|obsolete]` | `validity.ListItems` | |
 | `brief <task-id>` | `brief.Get` | |
+| `login` *(not built)* | `adapter/login` | Remote mode: logs a person in with the OIDC provider and stores the login. Prints the authorization URL on stderr and starts no process ([§9.6](09-server-mode.md#login)) |
+| `logout` *(not built)* | `adapter/login` | Deletes the stored login and revokes its refresh token where the provider can ([§9.6](09-server-mode.md#stored-login)) |
+| `whoami` *(not built)* | `GET /me` through `adapter/client` | Remote mode: the authenticated principal |
+
+With `COHIVELA_SERVER_URL` set, every command except `workspace create`, `migrate`, `doctor` and `serve`, which are then usage errors, runs against the server: the same flags, text and documents, with the differences listed in [§9.6](09-server-mode.md#answers-and-errors) *(remote mode, not built)*.
 
 ### Output
 
@@ -57,7 +62,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 - **stderr** carries diagnostics and logs. Nothing on stderr is meant to be parsed.
 - Errors print as `cohivela: <code>: <message>` on stderr, where `<code>` is the error kind (§6.4), `usage` for a usage error that has no kind (an unknown command or a wrong argument count, followed by the usage text), or `internal` for an unexpected error that has no kind (a bug; exit 1). A missing or malformed setting is an `invalid` error naming the variable, never its value. The message is the operation and its details, for example `cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)`. With `--json`, an error is also written to stdout as `{"schema": "cohivela.error.v1", "error": {"code": "...", "message": "...", "details": {...}}}` so scripts get one parse path.
 
-JSON documents (each carries `schema`): `cohivela.workspace.v1` (with `first_human_identity`, holding `issuer` and `subject`, only when `workspace create` linked an identity), `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.identity.v1`, `cohivela.token.v1` (with `secret` only when `secret_shown` is true), `cohivela.tokens.v1`, `cohivela.token.revocation.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
+JSON documents (each carries `schema`): `cohivela.workspace.v1` (with `first_human_identity`, holding `issuer` and `subject`, only when `workspace create` linked an identity), `cohivela.principal.v1`, `cohivela.principals.v1`, `cohivela.identity.v1`, `cohivela.token.v1` (with `secret` only when `secret_shown` is true), `cohivela.tokens.v1`, `cohivela.token.revocation.v1`, `cohivela.task.v1`, `cohivela.done.v1` (a write without data, such as `task subject add`), `cohivela.decision.proposed.v1`, `cohivela.decision.v1` (`decision show`), `cohivela.decision.decided.v1`, `cohivela.dependency.declared.v1`, `cohivela.dependency.version.v1`, `cohivela.validation.v1`, `cohivela.revalidation.scan.v1`, `cohivela.revalidation.items.v1`, `cohivela.brief.v1` and `cohivela.error.v1`; and, with the commands that are not built yet, `cohivela.me.v1` (`whoami`; today only `GET /me` returns it), `cohivela.login.v1` and `cohivela.logout.v1` ([§9.6](09-server-mode.md#documents-of-the-new-commands)). In remote mode (*not built*) `--json` writes the server's document unchanged. When an operation of §7.4 gets no `--idempotency-key`, the CLI generates one and prints `idempotency key: <key>` on stderr before the call, in both modes, so a retry after any failure can repeat it; with `--json` the key is also `idempotency_key` in the result.
 
 ### Exit codes
 
@@ -71,7 +76,7 @@ Exit codes are stable. A value never changes meaning once released.
 | 3 | Conflict: re-read and retry | `revision_conflict`, `idempotency_conflict`, `conflict` |
 | 4 | Not allowed | `forbidden` |
 | 5 | Not found | `not_found` |
-| 6 | Not authenticated *(server mode, designed)* | `unauthenticated` |
+| 6 | Not authenticated. No command returns it before the remote mode, which is not built | `unauthenticated` |
 
 ## 6.2 MCP *(designed for 1.0, not built)*
 
@@ -104,12 +109,12 @@ Every service error wraps exactly one kind from `platform/errs`. Adapters map ki
 |---|---|---|---|---|
 | `invalid` | Input breaks a rule; fix the input | 2 | 400 | tool error result |
 | `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
-| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)). Every 401 has one body, except the step-up case, which carries `rule=recent_login_required` ([§9.4](09-server-mode.md#94-requests-and-errors)) | 6 | 401, with `WWW-Authenticate: Bearer` | tool error result |
+| `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)). Every 401 has one body, except the step-up case, which carries `rule=recent_login_required` ([§9.4](09-server-mode.md#94-requests-and-errors)). In the CLI's remote mode *(not built)* also a missing, expired or refused login ([§9.6](09-server-mode.md#login-errors)) | 6 | 401, with `WWW-Authenticate: Bearer` | tool error result |
 | `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
 | `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 | tool error result |
 | `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |
 | `conflict` | Unique constraint on a natural key (e.g. handle taken) | 3 | 409 | tool error result |
-| `unavailable` | Database unreachable, timeout, exhausted retries; with `rule=rate_limited`, too many requests; with `rule=issuer_unavailable` *(server mode)*, an ID token arrived while the issuer's discovery has not succeeded | 1 | 503; 429 when rate limited | protocol error |
+| `unavailable` | Database unreachable, timeout, exhausted retries; with `rule=rate_limited`, too many requests; with `rule=issuer_unavailable` *(server mode)*, an ID token arrived while the issuer's discovery has not succeeded. In the CLI's remote mode *(not built)* also an answer that is not the server's (`rule=unexpected_response`) and the failures to reach the server, the issuer or the stored login ([§9.6](09-server-mode.md#answers-and-errors)) | 1 | 503; 429 when rate limited | protocol error |
 
 Domain errors in MCP are returned as tool results with `isError` set and a structured body, because the model needs to read and act on them. Only transport failures become protocol errors. No custom protocol error numbers are invented.
 
