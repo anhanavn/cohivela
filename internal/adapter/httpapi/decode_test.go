@@ -106,18 +106,20 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 		{"a pair with a lone half after it", "application/json", `{"title":"\ud83d\ude00\ude00"}`, "malformed"},
 		{"a pair cut by a character", "application/json", `{"title":"\ud83d\ude00\ud83dx"}`, "malformed"},
 		{"a lone surrogate in a member name", "application/json", `{"title":"t","extra":{"k\ud800":"v"}}`, "malformed"},
+		{"a lone low surrogate in a member name", "application/json", `{"title":"t","extra":{"k\udc00":"v"}}`, "malformed"},
 		{"a lone surrogate in a nested value", "application/json", `{"title":"t","chosen":{"key":"\udc00"}}`, "malformed"},
 		{"a lone surrogate in a value of a list", "application/json", `{"title":"t","items":[{"key":"a"},{"key":"b\ud800"}]}`, "malformed"},
 		{"a lone surrogate after a string that holds an escaped quote", "application/json", `{"title":"a\"b","extra":{"k":"\ud800"}}`, "malformed"},
 		{"a lone surrogate after an escaped backslash and a pair", "application/json", `{"title":"\\\ud83d\ude00\udc00"}`, "malformed"},
 
-		// A high surrogate followed by a backslash escape that is not \u, and then
-		// by the four digits of a low surrogate as plain text: the digits are not an
-		// escape, so the high half has no partner. The raw literals are exactly the
-		// JSON bytes: an escaped backslash, and \n.
+		// A high surrogate followed by two bytes that are not the \u of an escape and
+		// then by the four digits of a low surrogate as plain text: the digits are not
+		// an escape, so the high half has no partner. The raw literals are exactly the
+		// JSON bytes: an escaped backslash, \n, and an x where the backslash of \u
+		// belongs.
 		{"a high surrogate before an escaped backslash and the digits of a low one", "application/json", `{"title":"\ud83d\\dc00"}`, "malformed"},
 		{"a high surrogate before a newline escape and the digits of a low one", "application/json", `{"title":"\ud83d\ndc00"}`, "malformed"},
-		{"a lone low surrogate in a member name", "application/json", `{"title":"t","extra":{"k\udc00":"v"}}`, "malformed"},
+		{"a high surrogate before text that ends like an escape of a low one", "application/json", `{"title":"\ud83dxudc00"}`, "malformed"},
 		{"a high surrogate before a fake escape in a member name", "application/json", `{"title":"t","extra":{"k\ud83d\\dc00":"v"}}`, "malformed"},
 	}
 	for _, tt := range tests {

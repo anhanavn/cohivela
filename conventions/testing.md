@@ -32,7 +32,7 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `brief` service (`Get`, pure `Build`) | Exists |
 | CLI commands of 06 §6.1 with `--json` output (`internal/adapter/cli`, documents in `internal/adapter/wire`); end-to-end scenarios in `test/e2e`, through the CLI and over the HTTP API | Exist |
 | `internal/archtest` | Planned |
-| Continuous integration workflow (`.github/workflows/ci.yml`: `make check` and `make test-db` on PostgreSQL 18, on pushes to `main` and `develop` and on pull requests) | Exists |
+| Continuous integration workflow (`.github/workflows/ci.yml`: `make check` and `make test-db` on PostgreSQL 18, on pull requests and on pushes to `main`, `develop` and the `feature/`, `fix/` and `docs/` branches) | Exists |
 
 ## GEN — General
 

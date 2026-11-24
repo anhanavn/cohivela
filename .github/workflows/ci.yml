@@ -1,12 +1,14 @@
 # Runs the same checks a merge into develop needs: make check, then every
 # database and end-to-end test against PostgreSQL 18 (make test-db), with the
-# local development roles. The passwords are the development-only values of
+# local development roles. It runs on every pull request and on every push to
+# main, develop and the feature/, fix/ and docs/ branches, so a branch is
+# verified before it merges. The passwords are the development-only values of
 # deploy/dev/initdb; nothing secret is used.
 name: ci
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "feature/**", "fix/**", "docs/**"]
   pull_request:
 
 permissions:
