@@ -28,7 +28,7 @@ Security, for each trigger the diff touches (lenses 1 to 4 of review.md):
 - Tenancy, roles and keys: `workspace_id` filters and composite keys, grants, humans-only keys; a target in another workspace is `not_found` (`SQL-KEY-`, `SQL-GRANT-`, SQL-QRY-02, TEST-NEG-01).
 - Known limits in [§7.10](../../architecture/07-cross-cutting.md#710-known-limits-to-close-later) are not findings unless the change worsens them or a document understates them (REV-FIND-06).
 
-Performance (lens 7): indexes that serve the lookup paths (`SQL-IDX-`), and short transactions with no loop over a whole workspace (SQL-TX-05). Cite a rule for each finding; a concern no rule covers is `REV-NEW`.
+Performance: indexes that serve the lookup paths (`SQL-IDX-`, lens 7), and short transactions with no loop over a whole workspace (SQL-TX-05, lens 3). Cite a rule for each finding; a concern no rule covers is `REV-NEW`.
 
 Acceptance criteria and evidence, when the change has criteria (lens 5):
 
