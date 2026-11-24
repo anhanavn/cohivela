@@ -38,8 +38,9 @@ Small, reversible choices inside a module do not need one.
 | [0011](0011-one-record-per-subject-linear-revisions.md) | One record per subject with linear revisions | Accepted |
 | [0012](0012-sql-without-orm.md) | Hand-written SQL with pgx and embedded migrations | Accepted |
 | [0013](0013-no-model-calls-in-the-core.md) | No model calls in the core | Accepted |
-| [0014](0014-server-mode-identity.md) | Server mode: OIDC with step-up for people, issued tokens for agents, credentials on the server | Accepted |
+| [0014](0014-server-mode-identity.md) | Server mode: OIDC with step-up for people, issued tokens for agents, credentials on the server | Accepted; its sentences on clients over HTTPS and on the CLI's egress are superseded by ADR-0019 |
 | [0015](0015-row-level-security-by-workspace.md) | Row-level security keyed on the transaction's workspace | Accepted |
-| [0016](0016-unauthenticated-error-kind.md) | An `unauthenticated` error kind | Accepted |
+| [0016](0016-unauthenticated-error-kind.md) | An `unauthenticated` error kind | Accepted; the first sentence of its message rule is superseded by ADR-0019 |
 | [0017](0017-http-api-v1-and-api-clients.md) | HTTP API v1, with the CLI and MCP as its clients | Accepted; its request-field rule is superseded by ADR-0018 |
-| [0018](0018-http-request-documents-use-response-field-names.md) | HTTP request documents use the field names of the response documents | Accepted |
+| [0018](0018-http-request-documents-use-response-field-names.md) | HTTP request documents use the field names of the response documents | Accepted; its sentence on where the remote mode maps flags is superseded by ADR-0019 |
+| [0019](0019-cli-remote-mode-mapping-egress-errors.md) | CLI remote mode: where flags are mapped, where the CLI connects, what its login errors say | Accepted |
