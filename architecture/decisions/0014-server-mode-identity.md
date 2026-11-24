@@ -1,6 +1,6 @@
 # ADR-0014: Server mode: OIDC with step-up for people, issued tokens for agents, credentials on the server
 
-- **Status:** Accepted
+- **Status:** Accepted; its sentences on clients over HTTPS and on the CLI's egress are superseded by [ADR-0019](0019-cli-remote-mode-mapping-egress-errors.md)
 - **Date:** 2026-11-14
 - **Deciders:** maintainers (accepted 2026-11-15)
 
