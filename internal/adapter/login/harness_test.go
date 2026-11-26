@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi/httpapitest"
+	"github.com/anhanavn/cohivela/internal/platform/clock"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
 
@@ -185,7 +186,13 @@ type fixture struct {
 // whose randomness is blockRandom.
 func newFixture(t testing.TB) *fixture {
 	t.Helper()
-	clk := fixedClock{epoch}
+	return newFixtureClock(t, fixedClock{epoch})
+}
+
+// newFixtureClock is newFixture with the clock clk, which the issuer and the
+// login share: a test of a renewal moves it between the login and the renewal.
+func newFixtureClock(t testing.TB, clk clock.Clock) *fixture {
+	t.Helper()
 	iss := httpapitest.NewIssuer(t, httpapitest.WithClock(clk))
 	f := &fixture{
 		t: t, iss: iss, store: &memStore{}, prompt: newPrompt(),

@@ -201,7 +201,7 @@ Defense in depth for tenant isolation ([ADR-0015](decisions/0015-row-level-secur
 
 ## 9.6 Clients
 
-The CLI and MCP talk to the server through one HTTP client package, `internal/adapter/client`, which takes a credential as a value and knows no login. `internal/adapter/login` holds the OIDC login, the stored login and its renewal, for the CLI only: `mcp` never imports it ([08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports)). Only adapters import `go-oidc` and `oauth2` ([ADR-0014](decisions/0014-server-mode-identity.md)). *`adapter/client` is built, and so are the CLI's remote mode for an agent or service token in `COHIVELA_TOKEN`, `whoami` and the escaping of text. `adapter/login` has the login flow (`login.Run`) and the stored login as a package, but nothing calls them and its renewal is not written, so `login`, `logout`, the stored login in use, step-up in the CLI and a person's use of remote mode are not built, and neither is `cohivela mcp`. Each subsection says what is built.*
+The CLI and MCP talk to the server through one HTTP client package, `internal/adapter/client`, which takes a credential as a value and knows no login. `internal/adapter/login` holds the OIDC login, the stored login and its renewal, for the CLI only: `mcp` never imports it ([08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports)). Only adapters import `go-oidc` and `oauth2` ([ADR-0014](decisions/0014-server-mode-identity.md)). *`adapter/client` is built, and so are the CLI's remote mode for an agent or service token in `COHIVELA_TOKEN`, `whoami` and the escaping of text. `adapter/login` has the login flow (`login.Run`), the stored login, its renewal (`login.Credential`) and the removal and revocation of a logout (`login.Logout`) as a package, but nothing calls them, so `login`, `logout`, the stored login in use, step-up in the CLI and a person's use of remote mode are not built, and neither is `cohivela mcp`. Each subsection says what is built.*
 
 ### Mode and settings
 
@@ -295,7 +295,7 @@ Requests go only to the hosts of the issuer, `token_endpoint`, `jwks_uri` and `r
 
 ### Stored login
 
-*(Not built: no login file is read, written or removed.)*
+*(The file, its lock, the renewal (`login.Credential`) and the removal and revocation of `logout` (`login.Logout`) are built in `adapter/login` and tested against the fake issuer. No command calls them, so the CLI reads, writes and removes no login file yet, and the step-up's storing is not built.)*
 
 - **Where.** `login.json` in `os.UserConfigDir()/cohivela`. One login per operating-system user; a new one replaces it. The file is one JSON document with `schema` (`cohivela.login-file.v1`), `server_url`, `issuer`, `client_id`, `id_token` and, when the provider gave one, `refresh_token`. It is private to this version of the CLI and not a public contract.
 - **Use.** The CLI sends the ID token only to the recorded server URL. Without a file, or when `COHIVELA_SERVER_URL` or a set OIDC variable differs from what it records, the person is not logged in (`rule=not_logged_in`) and nothing is sent.
@@ -309,7 +309,7 @@ Requests go only to the hosts of the issuer, `token_endpoint`, `jwks_uri` and `r
 
 ### Login errors
 
-*(`login.Run` returns the rules of the flow, which no command prints yet: the provider's answer, the discovery document, the token endpoint, the ID token and the callback port. The rules of a renewal and of step-up are not built. `not_logged_in` is answered by a command in remote mode without `COHIVELA_TOKEN`.)*
+*(`login.Run` returns the rules of the flow, which no command prints yet: the provider's answer, the discovery document, the token endpoint, the ID token and the callback port. `login.Credential` returns those of a renewal, and `login.Logout` only the errors of the stored login, and no command prints them either. The rules of step-up are not built. `not_logged_in` is answered by a command in remote mode without `COHIVELA_TOKEN`.)*
 
 | Kind | `rule` | When |
 |---|---|---|

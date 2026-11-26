@@ -23,8 +23,8 @@ Rules that depend on something not built yet are marked *(planned, not enforced 
 | `cohivela serve`: settings and TLS rules, role and schema checks, routing, error mapping, limits, logging, shutdown, agent-token and OIDC ID-token authentication with issuer discovery, the step-up check, and every route of [09 §9.4](../architecture/09-server-mode.md#94-requests-and-errors) (`adapter/httpapi`; request documents and shared parsing in `adapter/wire`) | Exists |
 | `workspace create` with `--first-human-issuer` and `--first-human-subject` | Exists |
 | `adapter/client` and the CLI's remote mode with an agent or service token (`COHIVELA_SERVER_URL`, `COHIVELA_TOKEN`), with `whoami` ([09 §9.6](../architecture/09-server-mode.md#96-clients)) | Exist |
-| The login flow `login.Run` and the stored login, in `adapter/login` ([09 §9.6](../architecture/09-server-mode.md#96-clients)) | Exist; no command calls them yet |
-| `cohivela login`, `logout`, the renewal of a stored login, step-up in the CLI and MCP ([09 §9.6](../architecture/09-server-mode.md#96-clients)) | Designed, not built |
+| The login flow `login.Run`, the stored login, its renewal `login.Credential` and the logout `login.Logout`, in `adapter/login` ([09 §9.6](../architecture/09-server-mode.md#96-clients)) | Exist; no command calls them yet |
+| `cohivela login`, `logout`, step-up in the CLI and MCP ([09 §9.6](../architecture/09-server-mode.md#96-clients)) | Designed, not built |
 | `platform/errs` (kinds, `errs.KindOf`) | Exists |
 | `platform/hashing` (`Sum`, `Raw`, golden vectors), `platform/idempotency` (`Do`, `CheckKey`) | Exist; `principal add`, `task create`, `task subject add`, `decision propose`, `decision accept` / `reject`, `dependency declare`, `dependency record`, `validation record`, `principal disable`, `identity link` and `token issue` take keys |
 | `platform/clock` (fixed or stepping clock for tests), `platform/ids` (`Generator`; UUIDv7 in production, also used by database tests); `github.com/google/uuid` | Exist (`clock.System`, `clocktest.Stepping`, `ids.UUIDv7`) |

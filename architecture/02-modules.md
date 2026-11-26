@@ -213,7 +213,7 @@ internal/
   adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0: every route of 09 §9.4, errors, limits, agent-token and ID-token authentication, step-up)
   adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens, the endpoints of a login) and the table of ID tokens for the verifiers of adapter/httpapi and adapter/login
   adapter/client/          HTTP client of the API, for the CLI's remote mode and MCP; knows no login (1.0)
-  adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0: the login flow and the stored login are built, no command calls them yet; the renewal is designed)
+  adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0: the login flow, the stored login, its renewal and the logout are built, no command calls them yet)
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/
   platform/

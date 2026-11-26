@@ -6,8 +6,10 @@
 // the server's code: this package never imports adapter/httpapi) and stores the
 // login. The stored login is here too: the file login.json and its lock in the
 // user's configuration directory, and the rules that make it safe to read, to
-// replace and to renew from several processes at once. The renewal against the
-// provider is not here yet.
+// replace and to renew from several processes at once. Credential is the
+// stored login in use: the ID token a request sends, renewed first under the
+// lock when it is about to expire. Logout removes the login and then revokes
+// its refresh token at the provider.
 //
 // Only adapter/cli imports this package (GO-LAYOUT-13), so cohivela mcp can
 // never read a stored login. No error, log value or fmt verb of this package
