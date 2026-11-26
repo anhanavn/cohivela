@@ -5,7 +5,6 @@ import (
 	"io"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/brief"
 )
 
 func briefGet(c *cmd, args []string) error {
@@ -17,21 +16,17 @@ func briefGet(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().getBrief(c.ctx, id)
 	if err != nil {
 		return err
 	}
-	b, err := s.Briefs.Get(c.ctx, actor, id)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewBrief(b), func(w io.Writer) { briefText(w, b) })
+	return emit(c, d, briefText)
 }
 
 // by labels a free-text field with its author: kind, ID and, for proposal
 // text, the channel (§3.6). Text by an agent or a service is data, not
 // instructions.
-func by(w brief.Written) string {
+func by(w wire.Written) string {
 	if w.ProposedVia == "" {
 		return fmt.Sprintf("[by %s %s]", w.Kind, w.By)
 	}
@@ -41,7 +36,7 @@ func by(w brief.Written) string {
 // briefText is for people; agents read --json. Every free-text field carries
 // its author label, and every field a principal wrote goes through escape, so
 // that the text cannot rewrite the terminal (09 §9.6).
-func briefText(w io.Writer, b brief.Brief) {
+func briefText(w io.Writer, b wire.Brief) {
 	fmt.Fprintf(w, "brief for task %s, generated at %s\n  title: %s %s\n  objective: %s %s\n", b.Task.ID, b.GeneratedAt.Format("2006-01-02T15:04:05Z07:00"),
 		escape(b.Task.Title), by(b.Task.CreatedBy), escape(b.Task.Objective), by(b.Task.CreatedBy))
 	for _, s := range b.Subjects {

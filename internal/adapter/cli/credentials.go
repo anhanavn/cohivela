@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 func principalDisable(c *cmd, args []string) error {
@@ -19,20 +18,11 @@ func principalDisable(c *cmd, args []string) error {
 	if err := required("principal disable", map[string]string{"reason": *reason}); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().disablePrincipal(c.ctx, pos[0], c.key, wire.DisablePrincipalRequest{Reason: *reason})
 	if err != nil {
 		return err
 	}
-	id, err := c.principalID(s, actor, pos[0])
-	if err != nil {
-		return err
-	}
-	key := c.key()
-	p, err := s.Tenancy.DisablePrincipal(c.ctx, actor, tenancy.DisablePrincipalInput{PrincipalID: id, Reason: *reason, IdempotencyKey: key})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s disabled\n", escape(p.Handle)) })
+	return emit(c, d, func(w io.Writer, p wire.PrincipalDoc) { fmt.Fprintf(w, "principal %s disabled\n", escape(p.Handle)) })
 }
 
 func identityLink(c *cmd, args []string) error {
@@ -46,20 +36,11 @@ func identityLink(c *cmd, args []string) error {
 	if err := required("identity link", map[string]string{"issuer": *issuer, "subject": *subject}); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().linkIdentity(c.ctx, pos[0], c.key, wire.LinkIdentityRequest{Issuer: *issuer, Subject: *subject})
 	if err != nil {
 		return err
 	}
-	id, err := c.principalID(s, actor, pos[0])
-	if err != nil {
-		return err
-	}
-	key := c.key()
-	i, err := s.Tenancy.LinkIdentity(c.ctx, actor, tenancy.LinkIdentityInput{PrincipalID: id, Issuer: *issuer, Subject: *subject, IdempotencyKey: key})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewIdentity(i, key), func(w io.Writer) {
+	return emit(c, d, func(w io.Writer, i wire.Identity) {
 		fmt.Fprintf(w, "%s linked to %s %s\n", escape(pos[0]), escape(i.Issuer), escape(i.Subject))
 	})
 }
@@ -79,25 +60,19 @@ func tokenIssue(c *cmd, args []string) error {
 	if err := required("token issue", map[string]string{"label": *label}); err != nil {
 		return err
 	}
-	in := tenancy.IssueTokenInput{Label: *label}
+	in := wire.IssueTokenRequest{Holder: pos[0], Label: *label}
 	if *expires != "" {
-		if in.ExpiresIn, err = parseLifetime(*expires); err != nil {
+		// Checked here, before anything is resolved or sent; the backend takes the text.
+		if _, err = parseLifetime(*expires); err != nil {
 			return err
 		}
+		in.ExpiresIn = expires
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().issueToken(c.ctx, c.key, in)
 	if err != nil {
 		return err
 	}
-	if in.PrincipalID, err = c.principalID(s, actor, pos[0]); err != nil {
-		return err
-	}
-	in.IdempotencyKey = c.key()
-	t, err := s.Tenancy.IssueToken(c.ctx, actor, in)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewIssuedToken(t, in.IdempotencyKey), func(w io.Writer) {
+	return emit(c, d, func(w io.Writer, t wire.IssuedToken) {
 		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, escape(pos[0]), t.ExpiresAt.Format(time.RFC3339))
 		if t.SecretShown {
 			fmt.Fprintf(w, "secret (shown once; give it to the agent as COHIVELA_TOKEN): %s\n", t.Secret)
@@ -111,16 +86,12 @@ func tokenList(c *cmd, args []string) error {
 	if _, err := newFlags("token list").parse(args, 0); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().listTokens(c.ctx)
 	if err != nil {
 		return err
 	}
-	ts, err := s.Tenancy.ListTokens(c.ctx, actor)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewTokens(ts), func(w io.Writer) {
-		for _, t := range ts {
+	return emit(c, d, func(w io.Writer, ts wire.Tokens) {
+		for _, t := range ts.Tokens {
 			state := "active"
 			if t.Revocation != nil {
 				state = "revoked"
@@ -139,15 +110,11 @@ func tokenRevoke(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().revokeToken(c.ctx, id)
 	if err != nil {
 		return err
 	}
-	r, err := s.Tenancy.RevokeToken(c.ctx, actor, id)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewRevocation(r), func(w io.Writer) {
+	return emit(c, d, func(w io.Writer, r wire.RevocationDoc) {
 		fmt.Fprintf(w, "token %s revoked at %s\n", r.TokenID, r.RevokedAt.Format(time.RFC3339))
 	})
 }

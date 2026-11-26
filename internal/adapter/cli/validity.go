@@ -10,7 +10,6 @@ import (
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
-	"github.com/anhanavn/cohivela/internal/validity"
 )
 
 func dependencyDeclare(c *cmd, args []string) error {
@@ -18,16 +17,13 @@ func dependencyDeclare(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().declareDependency(c.ctx, pos[0], c.key, wire.DeclareDependencyRequest{DependencyKey: pos[1]})
 	if err != nil {
 		return err
 	}
-	key := c.key()
-	d, err := s.Validity.Declare(c.ctx, actor, validity.DeclareInput{SubjectKey: pos[0], DependencyKey: pos[1], IdempotencyKey: key})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewDeclared(d, key), func(w io.Writer) { fmt.Fprintf(w, "%s depends on %s\n", escape(pos[0]), escape(pos[1])) })
+	return emit(c, d, func(w io.Writer, _ wire.Declared) {
+		fmt.Fprintf(w, "%s depends on %s\n", escape(pos[0]), escape(pos[1]))
+	})
 }
 
 func dependencyRecord(c *cmd, args []string) error {
@@ -45,37 +41,34 @@ func dependencyRecord(c *cmd, args []string) error {
 	if err := required("dependency record", map[string]string{"label": *label}); err != nil {
 		return err
 	}
-	in := validity.RecordInput{DependencyKey: pos[0], Label: *label, Source: validity.Source(*source)}
+	in := wire.RecordVersionRequest{Label: *label, Source: *source}
+	var h [32]byte
 	switch {
 	case (*hash == "") == (*file == ""):
 		return usageError("dependency record needs exactly one of --hash, --content-file")
 	case *file != "":
-		if in.ContentHash, err = hashFile(op, *file); err != nil {
+		if h, err = hashFile(op, *file); err != nil {
 			return err
 		}
 	default:
-		if in.ContentHash, err = parseHash(op, "hash", *hash); err != nil {
+		if h, err = parseHash(op, "hash", *hash); err != nil {
 			return err
 		}
 	}
+	in.ContentHash = wire.Hex(h)
 	if *observed != "" {
-		t, err := time.Parse(time.RFC3339Nano, *observed)
-		if err != nil {
+		// Checked here, before anything is resolved or sent; the backend takes the text.
+		if _, err := time.Parse(time.RFC3339Nano, *observed); err != nil {
 			return errs.InvalidField(op, "observed_at", "rfc3339")
 		}
-		in.ObservedAt = &t
+		in.ObservedAt = observed
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().recordVersion(c.ctx, pos[0], c.key, in)
 	if err != nil {
 		return err
 	}
-	in.IdempotencyKey = c.key()
-	v, err := s.Validity.RecordVersion(c.ctx, actor, in)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewVersion(v, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "%s version %d (%s) recorded\n  content hash: %s\n", escape(v.DependencyKey), v.Seq, escape(v.Label), wire.Hex(v.ContentHash))
+	return emit(c, d, func(w io.Writer, v wire.Version) {
+		fmt.Fprintf(w, "%s version %d (%s) recorded\n  content hash: %s\n", escape(v.DependencyKey), v.Seq, escape(v.Label), v.ContentHash)
 	})
 }
 
@@ -118,13 +111,17 @@ func validationRecord(c *cmd, args []string) error {
 	if err := required("validation record", map[string]string{"revision": *revision, "hash": *hash, "result": *result, "rationale": *rationale}); err != nil {
 		return err
 	}
-	in := validity.ValidateInput{SubjectKey: pos[0], Result: validity.Result(*result), Rationale: *rationale}
-	if in.RevisionNo, err = parseInt(op, "revision", *revision); err != nil {
+	in := wire.ValidateRequest{Result: *result, Rationale: *rationale}
+	n, err := parseInt(op, "revision", *revision)
+	if err != nil {
 		return err
 	}
-	if in.ContentHash, err = parseHash(op, "hash", *hash); err != nil {
+	in.RevisionNo = &n
+	h, err := parseHash(op, "hash", *hash)
+	if err != nil {
 		return err
 	}
+	in.ContentHash = wire.Hex(h)
 	for _, v := range checked {
 		i := strings.LastIndex(v, "=")
 		if i < 0 {
@@ -134,18 +131,13 @@ func validationRecord(c *cmd, args []string) error {
 		if err != nil {
 			return err
 		}
-		in.Checked = append(in.Checked, validity.CheckedVersion{DependencyKey: v[:i], Seq: seq})
+		in.Checks = append(in.Checks, wire.CheckRequest{DependencyKey: v[:i], Seq: &seq})
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().recordValidation(c.ctx, pos[0], c.key, in)
 	if err != nil {
 		return err
 	}
-	in.IdempotencyKey = c.key()
-	v, err := s.Validity.Validate(c.ctx, actor, in)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewValidation(v, in.IdempotencyKey), func(w io.Writer) {
+	return emit(c, d, func(w io.Writer, v wire.ValidationDoc) {
 		fmt.Fprintf(w, "validation of %s revision %d: %s (%d dependencies checked)\n", escape(pos[0]), v.RevisionNo, v.Result, len(v.Checks))
 	})
 }
@@ -154,15 +146,11 @@ func revalidationScan(c *cmd, args []string) error {
 	if _, err := newFlags("revalidation scan").parse(args, 0); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().scanRevalidation(c.ctx)
 	if err != nil {
 		return err
 	}
-	r, err := s.Validity.Scan(c.ctx, actor)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewScan(r), func(w io.Writer) {
+	return emit(c, d, func(w io.Writer, r wire.Scan) {
 		fmt.Fprintf(w, "scanned %d records: %d items opened, %d resolved, %d obsolete\n", r.Records, r.Created, r.Resolved, r.Obsolete)
 	})
 }
@@ -173,16 +161,12 @@ func revalidationList(c *cmd, args []string) error {
 	if _, err := f.parse(args, 0); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().listRevalidationItems(c.ctx, *state)
 	if err != nil {
 		return err
 	}
-	items, err := s.Validity.ListItems(c.ctx, actor, validity.ItemFilter{State: validity.ItemState(*state)})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewItems(items), func(w io.Writer) {
-		for _, it := range items {
+	return emit(c, d, func(w io.Writer, items wire.Items) {
+		for _, it := range items.Items {
 			fmt.Fprintf(w, "%s\t%s\t%s\tdecision %s revision %d\t%s→%s\n", it.ID, it.State, escape(it.DependencyKey), it.DecisionID, it.AcceptedRevisionNo,
 				seqText(it.ValidatedSeq), seqText(it.LatestSeq))
 		}

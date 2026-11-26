@@ -6,35 +6,41 @@ import (
 	"strings"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/decision"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
 
+// The outcomes of `decision accept` and `decision reject`, as the request document
+// of the route names them (09 §9.4).
+const (
+	outcomeAccept = "accept"
+	outcomeReject = "reject"
+)
+
 // parseOption reads --choose key:summary.
-func parseOption(v string) (decision.Option, error) {
+func parseOption(v string) (wire.Option, error) {
 	key, summary, ok := strings.Cut(v, ":")
 	if !ok {
-		return decision.Option{}, errs.InvalidField("cli.decision", "choose", "key_colon_summary")
+		return wire.Option{}, errs.InvalidField("cli.decision", "choose", "key_colon_summary")
 	}
-	return decision.Option{Key: decision.OptionKey(key), Summary: summary}, nil
+	return wire.Option{Key: key, Summary: summary}, nil
 }
 
 // parseAlternative reads --alt key:summary:reason; the summary cannot contain ':'.
-func parseAlternative(v string) (decision.Alternative, error) {
+func parseAlternative(v string) (wire.Alternative, error) {
 	parts := strings.SplitN(v, ":", 3)
 	if len(parts) != 3 {
-		return decision.Alternative{}, errs.InvalidField("cli.decision", "alt", "key_colon_summary_colon_reason")
+		return wire.Alternative{}, errs.InvalidField("cli.decision", "alt", "key_colon_summary_colon_reason")
 	}
-	return decision.Alternative{Key: decision.OptionKey(parts[0]), Summary: parts[1], RejectionReason: parts[2]}, nil
+	return wire.Alternative{Key: parts[0], Summary: parts[1], RejectionReason: parts[2]}, nil
 }
 
 // parseReference reads --ref label=url.
-func parseReference(v string) (decision.Reference, error) {
+func parseReference(v string) (wire.Reference, error) {
 	label, url, ok := strings.Cut(v, "=")
 	if !ok {
-		return decision.Reference{}, errs.InvalidField("cli.decision", "ref", "label_equals_url")
+		return wire.Reference{}, errs.InvalidField("cli.decision", "ref", "label_equals_url")
 	}
-	return decision.Reference{Label: label, URL: url}, nil
+	return wire.Reference{Label: label, URL: url}, nil
 }
 
 func decisionPropose(c *cmd, args []string) error {
@@ -58,14 +64,18 @@ func decisionPropose(c *cmd, args []string) error {
 		"rationale": *rationale, "expected-latest-revision": *expected}); err != nil {
 		return err
 	}
-	in := decision.ProposeInput{SubjectKey: pos[0], Title: *title, Context: *context, Reconsiders: *reconsider, WhatChanged: *whatChanged}
-	if in.ExpectedLatestRevision, err = parseInt("cli.decision", "expected_latest_revision", *expected); err != nil {
+	in := wire.ProposeRevisionRequest{Title: *title, Context: *context, Owner: *owner, Reconsiders: *reconsider, WhatChanged: *whatChanged}
+	n, err := parseInt("cli.decision", "expected_latest_revision", *expected)
+	if err != nil {
 		return err
 	}
-	if in.Chosen, err = parseOption(*choose); err != nil {
+	in.ExpectedLatestRevision = &n
+	chosen, err := parseOption(*choose)
+	if err != nil {
 		return err
 	}
-	in.Chosen.Rationale = *rationale
+	chosen.Rationale = *rationale
+	in.Chosen = &chosen
 	for _, a := range alts {
 		alt, err := parseAlternative(a)
 		if err != nil {
@@ -80,24 +90,12 @@ func decisionPropose(c *cmd, args []string) error {
 		}
 		in.References = append(in.References, ref)
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().proposeRevision(c.ctx, pos[0], c.key, in)
 	if err != nil {
 		return err
 	}
-	if *owner != "" {
-		id, err := c.principalID(s, actor, *owner)
-		if err != nil {
-			return err
-		}
-		in.OwnerID = &id
-	}
-	in.IdempotencyKey = c.key()
-	r, err := s.Decisions.Propose(c.ctx, actor, in)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewProposed(r, in.IdempotencyKey), func(w io.Writer) {
-		fmt.Fprintf(w, "revision %d of %s proposed\n  content hash: %s\n", r.RevisionNo, escape(in.SubjectKey), wire.Hex(r.ContentHash))
+	return emit(c, d, func(w io.Writer, r wire.Proposed) {
+		fmt.Fprintf(w, "revision %d of %s proposed\n  content hash: %s\n", r.RevisionNo, escape(pos[0]), r.ContentHash)
 		if m := r.Reproposal; m != nil {
 			if m.Acknowledged {
 				fmt.Fprintf(w, "  reconsideration of %s, rejected in revision %d\n", escape(m.OptionKey), m.MatchedRevisionNo)
@@ -115,41 +113,27 @@ func decisionShow(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	// With --revision the backend returns the record with only that revision of its
+	// history, as the HTTP API's ?revision_no=n does; the reasons of its flags are
+	// those of the whole history.
+	d, err := c.backend().showDecision(c.ctx, pos[0], *only)
 	if err != nil {
 		return err
 	}
-	v, err := s.Decisions.Show(c.ctx, actor, pos[0])
-	if err != nil {
-		return err
-	}
-	if *only != 0 {
-		// The same choice of one revision as the HTTP API's ?revision_no=n; the
-		// document is built from the whole history, so earlier reasons resolve.
-		doc, err := wire.OnlyRevision("cli.decision", wire.NewDecision(v), *only)
-		if err != nil {
-			return err
-		}
-		return c.print(doc, func(w io.Writer) { showText(w, v, *only) })
-	}
-	return c.print(wire.NewDecision(v), func(w io.Writer) { showText(w, v, 0) })
+	return emit(c, d, showText)
 }
 
-// showText prints the record and its revisions, or only revision only when it is
-// not 0 (a revision that OnlyRevision found). Every field a principal wrote goes
-// through escape (09 §9.6).
-func showText(w io.Writer, v decision.View, only int) {
+// showText prints the record and the revisions of its document. Every field a
+// principal wrote goes through escape (09 §9.6).
+func showText(w io.Writer, doc wire.Decision) {
 	accepted := "none"
-	if v.Record.AcceptedRevisionNo != nil {
-		accepted = fmt.Sprint(*v.Record.AcceptedRevisionNo)
+	if doc.AcceptedRevisionNo != nil {
+		accepted = fmt.Sprint(*doc.AcceptedRevisionNo)
 	}
-	fmt.Fprintf(w, "%s: latest revision %d, accepted %s\n", escape(v.Record.SubjectKey), v.Record.LatestRevisionNo, accepted)
-	for _, r := range v.Revisions {
-		if only != 0 && r.RevisionNo != only {
-			continue
-		}
+	fmt.Fprintf(w, "%s: latest revision %d, accepted %s\n", escape(doc.SubjectKey), doc.LatestRevisionNo, accepted)
+	for _, r := range doc.Revisions {
 		fmt.Fprintf(w, "\nrevision %d [%s] proposed via %s\n  title: %s\n  chosen: %s — %s\n  hash: %s\n",
-			r.RevisionNo, r.Status, r.ProposedVia, escape(r.Title), escape(r.Chosen.Key), escape(r.Chosen.Summary), wire.Hex(r.ContentHash))
+			r.RevisionNo, r.Status, r.ProposedVia, escape(r.Title), escape(r.Chosen.Key), escape(r.Chosen.Summary), r.ContentHash)
 		for _, a := range r.Alternatives {
 			fmt.Fprintf(w, "  rejected alternative: %s — %s (reason: %s)\n", escape(a.Key), escape(a.Summary), escape(a.RejectionReason))
 		}
@@ -161,7 +145,7 @@ func showText(w io.Writer, v decision.View, only int) {
 			if m.Acknowledged {
 				label = "reconsideration"
 			}
-			fmt.Fprintf(w, "  %s: %s was rejected in revision %d; earlier reason: %s\n", label, escape(m.OptionKey), m.MatchedRevisionNo, escape(wire.EarlierReason(v, m)))
+			fmt.Fprintf(w, "  %s: %s was rejected in revision %d; earlier reason: %s\n", label, escape(m.OptionKey), m.MatchedRevisionNo, escape(m.EarlierReason))
 		}
 		if d := r.Decision; d != nil {
 			fmt.Fprintf(w, "  %s by %s at %s", d.Outcome, d.DecidedBy, d.DecidedAt.Format("2006-01-02T15:04:05Z07:00"))
@@ -173,9 +157,9 @@ func showText(w io.Writer, v decision.View, only int) {
 	}
 }
 
-func decisionDecide(outcome decision.Outcome) func(c *cmd, args []string) error {
+func decisionDecide(outcome string) func(c *cmd, args []string) error {
 	return func(c *cmd, args []string) error {
-		name := "decision " + string(outcome)
+		name := "decision " + outcome
 		f := newFlags(name)
 		revision := f.String("revision", "", "the revision you reviewed")
 		hash := f.String("hash", "", "its content hash, as decision show printed it")
@@ -185,30 +169,28 @@ func decisionDecide(outcome decision.Outcome) func(c *cmd, args []string) error 
 			return err
 		}
 		need := map[string]string{"revision": *revision, "hash": *hash}
-		if outcome == decision.OutcomeReject {
+		if outcome == outcomeReject {
 			need["reason"] = *reason
 		}
 		if err := required(name, need); err != nil {
 			return err
 		}
-		in := decision.DecideInput{SubjectKey: pos[0], Outcome: outcome, Reason: *reason}
-		if in.RevisionNo, err = parseInt("cli.decision", "revision", *revision); err != nil {
-			return err
-		}
-		if in.ContentHash, err = parseHash("cli.decision", "hash", *hash); err != nil {
-			return err
-		}
-		s, actor, err := c.actor()
+		in := wire.DecideRevisionRequest{Outcome: outcome, Reason: *reason}
+		n, err := parseInt("cli.decision", "revision", *revision)
 		if err != nil {
 			return err
 		}
-		in.IdempotencyKey = c.key()
-		r, err := s.Decisions.Decide(c.ctx, actor, in)
+		h, err := parseHash("cli.decision", "hash", *hash)
 		if err != nil {
 			return err
 		}
-		return c.print(wire.NewDecided(r, in.IdempotencyKey), func(w io.Writer) {
-			fmt.Fprintf(w, "revision %d of %s: %s\n", r.Decision.RevisionNo, escape(in.SubjectKey), r.Decision.Outcome)
+		in.ContentHash = wire.Hex(h)
+		d, err := c.backend().decideRevision(c.ctx, pos[0], n, c.key, in)
+		if err != nil {
+			return err
+		}
+		return emit(c, d, func(w io.Writer, r wire.Decided) {
+			fmt.Fprintf(w, "revision %d of %s: %s\n", r.Decision.RevisionNo, escape(pos[0]), r.Decision.Outcome)
 		})
 	}
 }

@@ -17,7 +17,6 @@ import (
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
-	"github.com/anhanavn/cohivela/internal/decision"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
@@ -97,8 +96,8 @@ var commands = map[string]func(*cmd, []string) error{
 	"task subject":       taskSubject,
 	"decision propose":   decisionPropose,
 	"decision show":      decisionShow,
-	"decision accept":    decisionDecide(decision.OutcomeAccept),
-	"decision reject":    decisionDecide(decision.OutcomeReject),
+	"decision accept":    decisionDecide(outcomeAccept),
+	"decision reject":    decisionDecide(outcomeReject),
 	"dependency declare": dependencyDeclare,
 	"dependency record":  dependencyRecord,
 	"validation record":  validationRecord,
@@ -116,6 +115,12 @@ func taskSubject(c *cmd, args []string) error {
 // Run executes one command and returns the process exit code. It writes only
 // to stdout and stderr, so tests drive it without a process.
 func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, cfg, args, stdout, stderr, nil)
+}
+
+// run is Run with the backend of the commands that a test replaces; nil is the
+// local backend, which works on the database.
+func run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer, be backend) int {
 	g, args, err := splitGlobals(args, cfg)
 	if err != nil {
 		return report(stdout, stderr, g.json, err)
@@ -127,12 +132,8 @@ func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 		fmt.Fprint(stderr, Usage)
 		return ExitUsage
 	}
-	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr}
-	defer func() {
-		if c.svc != nil {
-			c.svc.Close()
-		}
-	}()
+	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr, be: be}
+	defer c.close()
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, Usage)

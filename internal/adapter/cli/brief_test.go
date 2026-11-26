@@ -35,10 +35,14 @@ func labeledBrief() (brief.Brief, brief.Written, brief.Written, brief.Written) {
 // summary is never shown under the human reason's label.
 func TestBriefLabelsEveryFreeTextField(t *testing.T) {
 	t.Parallel()
-	b, agent, human, svc := labeledBrief()
+	b, _, _, _ := labeledBrief()
+	shown := wire.NewBrief(b)
 	var out bytes.Buffer
-	briefText(&out, b)
+	briefText(&out, shown)
 	text := out.String()
+	// The labels are read from the document, which is what the renderer is given.
+	svc := shown.Task.CreatedBy
+	agent, human := shown.Subjects[0].RejectedOptions[0].SummaryBy, shown.Subjects[0].RejectedOptions[0].ReasonBy
 	for _, want := range []string{
 		"title: Service title " + by(svc), "objective: Service objective " + by(svc),
 		"summary: Agent summary " + by(agent), "reason: Human reason " + by(human),

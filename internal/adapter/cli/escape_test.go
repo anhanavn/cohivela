@@ -75,14 +75,14 @@ func leaves(v any, into map[string]bool) map[string]bool {
 	return into
 }
 
-// wantEscapedInTextAndUnchangedInJSON renders doc through cmd.print in both modes
+// wantEscapedInTextAndUnchangedInJSON renders doc through emit in both modes
 // and asserts, for each name, that the text has the escaped field and no control
 // character at all, and that the JSON document still holds the field as it was.
-func wantEscapedInTextAndUnchangedInJSON(t *testing.T, what string, doc any, text func(io.Writer), names []string) {
+func wantEscapedInTextAndUnchangedInJSON[T any](t *testing.T, what string, doc T, text func(io.Writer, T), names []string) {
 	t.Helper()
 	render := func(asJSON bool) string {
 		var out bytes.Buffer
-		if err := (&cmd{stdout: &out, g: globals{json: asJSON}}).print(doc, text); err != nil {
+		if err := emit(&cmd{stdout: &out, g: globals{json: asJSON}}, document[T]{Doc: doc}, text); err != nil {
 			t.Fatalf("%s: print: %v", what, err)
 		}
 		return out.String()
@@ -213,13 +213,13 @@ func TestDecisionShowEscapesEveryFieldAPrincipalWrote(t *testing.T) {
 	}
 	names := []string{"subject", "first title", "first chosen key", "first chosen summary", "alternative key", "alternative summary", "alternative reason",
 		"reject reason", "second title", "what changed", "second chosen key", "second chosen summary", "reproposed key"}
-	wantEscapedInTextAndUnchangedInJSON(t, "decision show", wire.NewDecision(v), func(w io.Writer) { showText(w, v, 0) }, names)
+	wantEscapedInTextAndUnchangedInJSON(t, "decision show", wire.NewDecision(v), showText, names)
 	// One revision of it is the same.
 	one, err := wire.OnlyRevision("cli.decision", wire.NewDecision(v), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEscapedInTextAndUnchangedInJSON(t, "decision show --revision 1", one, func(w io.Writer) { showText(w, v, 1) },
+	wantEscapedInTextAndUnchangedInJSON(t, "decision show --revision 1", one, showText,
 		[]string{"subject", "first title", "first chosen key", "first chosen summary", "alternative key", "alternative summary", "alternative reason", "reject reason"})
 }
 
@@ -245,17 +245,18 @@ func TestBriefEscapesEveryFieldAPrincipalWrote(t *testing.T) {
 	}
 	names := []string{"task title", "task objective", "subject", "accepted key", "accepted summary", "accepted rationale", "rejected key", "rejected summary",
 		"rejected reason", "pending key", "pending summary", "reproposed key", "omitted subject"}
-	wantEscapedInTextAndUnchangedInJSON(t, "brief", wire.NewBrief(b), func(w io.Writer) { briefText(w, b) }, names)
+	wantEscapedInTextAndUnchangedInJSON(t, "brief", wire.NewBrief(b), briefText, names)
 }
 
 func TestTaskTextEscapesTheTitle(t *testing.T) {
 	t.Parallel()
 	tk := task.Task{ID: uuid.MustParse("01890000-0000-7000-8000-00000000000c"), Title: field("task title"), Kind: task.KindEngineering, State: task.StateBacklog, Revision: 1}
 	var text, jsonOut bytes.Buffer
-	if err := printTask(&cmd{stdout: &text}, tk, ""); err != nil {
+	answer := document[wire.Task]{Doc: wire.NewTask(tk, "")}
+	if err := emit(&cmd{stdout: &text}, answer, taskText); err != nil {
 		t.Fatal(err)
 	}
-	if err := printTask(&cmd{stdout: &jsonOut, g: globals{json: true}}, tk, ""); err != nil {
+	if err := emit(&cmd{stdout: &jsonOut, g: globals{json: true}}, answer, taskText); err != nil {
 		t.Fatal(err)
 	}
 	if hasControl(text.String()) || !strings.Contains(text.String(), "title: "+shown("task title")) {

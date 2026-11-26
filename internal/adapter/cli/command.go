@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -14,10 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/app"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
-	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 // globals are the flags every command accepts, anywhere on the line
@@ -69,60 +66,49 @@ func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
 	return g, rest, nil
 }
 
-// cmd is one command invocation: its context, settings, output streams and
-// the services, opened on first use and closed by Run.
+// cmd is one command invocation: its context, settings and output streams, and the
+// backend it calls. be is set only by a test that replaces the backend; without it
+// the commands run against the database through the local backend, which opens the
+// services on first use and which Run closes.
 type cmd struct {
 	ctx            context.Context
 	cfg            config.Config
 	g              globals
 	stdout, stderr io.Writer
-	svc            *app.Services
+	be             backend
+	local          *localBackend
 }
 
-func (c *cmd) services() (*app.Services, error) {
-	if c.svc == nil {
-		s, err := app.New(c.ctx, c.cfg)
-		if err != nil {
-			return nil, err
-		}
-		c.svc = s
+// backend is the backend the command calls.
+func (c *cmd) backend() backend {
+	if c.be != nil {
+		return c.be
 	}
-	return c.svc, nil
+	return c.localBackend()
 }
 
-// actor resolves --workspace and --as. Local trust only: who runs the CLI is
-// not verified (architecture/07-cross-cutting.md §7.1).
-func (c *cmd) actor() (*app.Services, tenancy.Actor, error) {
-	const op = "cli.actor"
-	if c.g.workspace == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--workspace", "variable": config.EnvWorkspace, "rule": "required"}, nil)
+// localBackend is the backend of the local mode, for the commands that have no
+// other (workspace create).
+func (c *cmd) localBackend() *localBackend {
+	if c.local == nil {
+		c.local = &localBackend{cfg: c.cfg, workspace: c.g.workspace, actor: c.g.actor}
 	}
-	if c.g.actor == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--as", "variable": config.EnvActor, "rule": "required"}, nil)
-	}
-	s, err := c.services()
-	if err != nil {
-		return nil, tenancy.Actor{}, err
-	}
-	a, err := s.Tenancy.ResolveActor(c.ctx, c.g.workspace, c.g.actor)
-	if err != nil {
-		return nil, tenancy.Actor{}, err
-	}
-	return s, a, nil
+	return c.local
 }
 
-// principalID resolves a handle given in a flag to a principal ID (§6.1).
-func (c *cmd) principalID(s *app.Services, actor tenancy.Actor, handle string) (uuid.UUID, error) {
-	p, err := s.Tenancy.PrincipalByHandle(c.ctx, actor, handle)
-	if err != nil {
-		return uuid.Nil, err
+// close releases what the command opened.
+func (c *cmd) close() {
+	if c.local != nil {
+		c.local.close()
 	}
-	return p.ID, nil
 }
 
 // key returns --idempotency-key or a fresh one. A generated key is reported
 // on stderr before the call, in both modes, so a retry after any failure can
-// repeat it; with --json it is also in the result (GO-CLI-01).
+// repeat it; with --json it is also in the result (GO-CLI-01). A command hands
+// this method to its backend as a keyFunc, so the key is made where the backend
+// first needs it. A key made for the caller is not an ID of a record, and
+// GO-TIME-01 exempts it.
 func (c *cmd) key() string {
 	if c.g.key != "" {
 		return c.g.key
@@ -130,17 +116,6 @@ func (c *cmd) key() string {
 	c.g.key = uuid.NewString()
 	fmt.Fprintf(c.stderr, "idempotency key: %s\n", c.g.key)
 	return c.g.key
-}
-
-// print writes the result: doc as one JSON document with --json, text otherwise.
-func (c *cmd) print(doc any, text func(w io.Writer)) error {
-	if c.g.json {
-		enc := json.NewEncoder(c.stdout)
-		enc.SetEscapeHTML(false)
-		return enc.Encode(doc)
-	}
-	text(c.stdout)
-	return nil
 }
 
 // escape replaces the characters of s that act on a terminal or hide what a
