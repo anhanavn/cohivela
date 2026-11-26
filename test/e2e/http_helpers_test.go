@@ -31,7 +31,9 @@ import (
 // The helpers of the end-to-end tests over HTTP (TEST-E2E-06): the whole handler
 // of adapter/httpapi, built from the same settings and options as `serve`, runs in
 // process on an httptest server against real PostgreSQL, with the fake issuer for
-// the people. The tests of `serve` itself are in the CLI adapter.
+// the people. The scenario of the CLI's remote mode runs the same handler on a real
+// listener instead (remote_scenario_test.go). The tests of `serve` itself are in
+// the CLI adapter.
 
 // The two 401 bodies of 09 §9.4, written out so that no test derives them from the
 // code it checks.
@@ -83,19 +85,39 @@ func (b *lockedBuffer) String() string {
 // assertions. It serves every workspace of the test database; slug is the one the
 // test makes first.
 type httpWorld struct {
-	cfg  config.Config
-	iss  *httpapitest.Issuer
-	clk  *movingClock
-	srv  *httptest.Server
-	logs *lockedBuffer
-	pool *pgxpool.Pool
-	slug string
+	cfg    config.Config
+	iss    *httpapitest.Issuer
+	clk    *movingClock
+	base   string       // the server's URL, with no path
+	client *http.Client // reaches base
+	logs   *lockedBuffer
+	pool   *pgxpool.Pool
+	slug   string
 }
 
-// newHTTPWorld starts the server as `serve` does, apart from the listener: the
-// settings come from httpapi.ParseSettings, the services from app.NewServer, and
-// the issuer's discovery document is read before the first request.
+// listen starts a server for h that stops with the test, and returns its URL and a
+// client that reaches it. The server's log lines go to logger.
+type listen func(t *testing.T, h http.Handler, logger *slog.Logger) (base string, client *http.Client)
+
+// onHTTPTest serves h on an httptest server, the in-process server of TEST-E2E-06.
+func onHTTPTest(t *testing.T, h http.Handler, _ *slog.Logger) (string, *http.Client) {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv.URL, srv.Client()
+}
+
+// newHTTPWorld is newWorld on an httptest server.
 func newHTTPWorld(t *testing.T) *httpWorld {
+	t.Helper()
+	return newWorld(t, onHTTPTest)
+}
+
+// newWorld starts the server as `serve` does, apart from the listener, which the
+// caller chooses: the settings come from httpapi.ParseSettings, the services from
+// app.NewServer, and the issuer's discovery document is read before the first
+// request.
+func newWorld(t *testing.T, serveOn listen) *httpWorld {
 	t.Helper()
 	iss := httpapitest.NewIssuer(t)
 	cfg := config.Config{DatabaseURL: postgrestest.URL(t), OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID}
@@ -120,9 +142,8 @@ func newHTTPWorld(t *testing.T) *httpWorld {
 	if err := api.DiscoverIssuer(ctx); err != nil {
 		t.Fatalf("DiscoverIssuer: %v", err)
 	}
-	srv := httptest.NewServer(api.Handler())
-	t.Cleanup(srv.Close)
-	return &httpWorld{cfg: cfg, iss: iss, clk: clk, srv: srv, logs: logs, pool: postgrestest.Pool(t, cfg.DatabaseURL), slug: uuid.NewString()}
+	base, client := serveOn(t, api.Handler(), slog.New(slog.NewJSONHandler(logs, nil)))
+	return &httpWorld{cfg: cfg, iss: iss, clk: clk, base: base, client: client, logs: logs, pool: postgrestest.Pool(t, cfg.DatabaseURL), slug: uuid.NewString()}
 }
 
 // createWorkspace bootstraps a workspace as an operator does (09 §9.3): through
@@ -189,7 +210,7 @@ func (w *httpWorld) send(c call) (reply, error) {
 		}
 		rdr = bytes.NewReader(raw)
 	}
-	target := w.srv.URL + "/v1/workspaces/" + cmp.Or(c.ws, w.slug) + c.path
+	target := w.base + "/v1/workspaces/" + cmp.Or(c.ws, w.slug) + c.path
 	if c.query != "" {
 		target += "?" + c.query
 	}
@@ -208,7 +229,7 @@ func (w *httpWorld) send(c call) (reply, error) {
 	if rdr != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := w.srv.Client().Do(req)
+	resp, err := w.client.Do(req)
 	if err != nil {
 		return reply{}, err
 	}
