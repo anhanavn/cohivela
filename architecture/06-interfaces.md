@@ -110,7 +110,7 @@ Every service error wraps exactly one kind from `platform/errs`. Adapters map ki
 | `invalid` | Input breaks a rule; fix the input | 2 | 400 | tool error result |
 | `not_found` | Does not exist **or** is not visible to the actor | 5 | 404 | tool error result |
 | `unauthenticated` *(server mode)* | No valid credential for this workspace, or a step-up operation without a recent login ([ADR-0016](decisions/0016-unauthenticated-error-kind.md)). Every 401 has one body, except the step-up case, which carries `rule=recent_login_required` ([§9.4](09-server-mode.md#94-requests-and-errors)). In the CLI's remote mode also a missing, expired or refused login, with a rule of its own ([§9.6](09-server-mode.md#login-errors), [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md)); until `login` is built only `rule=not_logged_in` exists | 6 | 401, with `WWW-Authenticate: Bearer` | tool error result |
-| `forbidden` | The actor's kind or role may not do this | 4 | 403 | tool error result |
+| `forbidden` | The actor's kind or role may not do this. When the actor's kind may not act (`tenancy.RequireKind`), on every route, step-up or not, the details carry `actor_kind` and `rule=kind_not_allowed` | 4 | 403 | tool error result |
 | `revision_conflict` | Based on a stale revision, version or hash; details carry the current value | 3 | 409 | tool error result |
 | `idempotency_conflict` | Key reused with a different request | 3 | 409 | tool error result |
 | `conflict` | Unique constraint on a natural key (e.g. handle taken) | 3 | 409 | tool error result |

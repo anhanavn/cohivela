@@ -417,7 +417,7 @@ classDiagram
   Service ..> Actor : resolves
 ```
 
-`RequireKind(op, actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden`. `CreateWorkspaceInput` carries the slug, the name and the first human's handle and display name, and optionally `FirstHumanIssuer` and `FirstHumanSubject`, both or neither, which link the first human to that OIDC identity in the same transaction (the adapter checks the issuer against `COHIVELA_OIDC_ISSUER`; the service validates both values like `LinkIdentity`). `CreateWorkspaceResult` holds the new `Workspace`, its first human `Principal` and, when the input named an identity, that `Identity` (its `CreatedBy` is the first human).
+`RequireKind(op, actor, kinds...) error` is the shared authority helper; it returns `errs.Forbidden` with `actor_kind` and `rule=kind_not_allowed` in its details, wherever it is called (the CLI, a step-up route or any other). `CreateWorkspaceInput` carries the slug, the name and the first human's handle and display name, and optionally `FirstHumanIssuer` and `FirstHumanSubject`, both or neither, which link the first human to that OIDC identity in the same transaction (the adapter checks the issuer against `COHIVELA_OIDC_ISSUER`; the service validates both values like `LinkIdentity`). `CreateWorkspaceResult` holds the new `Workspace`, its first human `Principal` and, when the input named an identity, that `Identity` (its `CreatedBy` is the first human).
 
 ### `task`
 

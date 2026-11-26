@@ -22,12 +22,16 @@ import (
 type globals struct {
 	workspace, actor, key string
 	json                  bool
+	// actorSet is true when COHIVELA_ACTOR is not empty or --as was on the command
+	// line, whatever its value: an empty --as is given, and it replaces the
+	// variable's actor with none, which remote mode and whoami refuse all the same.
+	actorSet bool
 }
 
 // splitGlobals removes the global flags from args. --workspace and --as
 // default to COHIVELA_WORKSPACE and COHIVELA_ACTOR.
 func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
-	g := globals{workspace: cfg.Workspace, actor: cfg.Actor}
+	g := globals{workspace: cfg.Workspace, actor: cfg.Actor, actorSet: cfg.Actor != ""}
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -48,6 +52,7 @@ func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
 			target = &g.workspace
 		case "as":
 			target = &g.actor
+			g.actorSet = true
 		case "idempotency-key":
 			target = &g.key
 		default:
@@ -127,13 +132,13 @@ var (
 // before the command's own flags, so before anything is sent, opened or listened
 // on: a local-only command with COHIVELA_SERVER_URL set, whatever its value and
 // whatever else is configured, and then the actor rule, --as and COHIVELA_ACTOR
-// in remote mode and always for whoami. Both are usage errors, and no error shows a
-// value.
+// in remote mode and always for whoami: --as whatever its value, even empty, and a
+// non-empty COHIVELA_ACTOR. Both are usage errors, and no error shows a value.
 func (c *cmd) gate(name string) error {
 	if c.remoteMode() && localOnly[name] {
 		return usageError("%s works on the database and has no remote mode: unset %s to use it", name, config.EnvServerURL)
 	}
-	if c.g.actor == "" {
+	if !c.g.actorSet {
 		return nil
 	}
 	if noActorCmd[name] {

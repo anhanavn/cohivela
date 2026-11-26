@@ -25,7 +25,8 @@ import (
 //
 // The settings are checked when the first request is made (connect), after the
 // command has checked its own flags and before anything is sent, in the order 09
-// §9.6 gives: the server URL, the token, the workspace.
+// §9.6 gives: the server URL, the token when it is set, the workspace, then the
+// credential.
 type remoteBackend struct {
 	cfg       config.Config
 	workspace string // --workspace, or COHIVELA_WORKSPACE

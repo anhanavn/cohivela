@@ -144,7 +144,7 @@ cohivela decision propose contract:reserve-ip --as agent-a --expected-latest-rev
 
 ### Remote mode with a token
 
-An agent or a script can use a server instead of the database. Set `COHIVELA_SERVER_URL` (`https`, or `http` on a loopback address), `COHIVELA_WORKSPACE` and `COHIVELA_TOKEN`, the `chv_` token that a person issued with `token issue`. No database URL is needed, and none is opened.
+An agent or a script can use a server instead of the database. Set `COHIVELA_SERVER_URL` (`https`, or `http` on a loopback IP literal such as `127.0.0.1`), `COHIVELA_WORKSPACE` and `COHIVELA_TOKEN`, the `chv_` token that a person issued with `token issue`. No database URL is needed, and none is opened.
 
 ```sh
 export COHIVELA_SERVER_URL=https://cohivela.example.com COHIVELA_WORKSPACE=demo

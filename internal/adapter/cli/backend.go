@@ -66,9 +66,10 @@ type backend interface {
 	listRevalidationItems(ctx context.Context, state string) (document[wire.Items], error)
 }
 
-// requireWorkspace refuses an empty --workspace, as the first check of both modes,
-// before anything is opened or sent: the same error, so that the two cannot differ
-// (09 §9.6, Mode and settings).
+// requireWorkspace refuses an empty --workspace in both modes, before anything is
+// opened or sent: the same error, so that the two cannot differ (09 §9.6, Mode and
+// settings). It is the first check of the local backend and the third of the
+// remote one, after the server URL and the token.
 func requireWorkspace(slug string) error {
 	if slug == "" {
 		return errs.E(errs.Invalid, "cli.actor", map[string]string{"flag": "--workspace", "variable": config.EnvWorkspace, "rule": "required"}, nil)
