@@ -43,3 +43,5 @@ The nine [design invariants](architecture/README.md#design-invariants) are bindi
 | `make test-db` | Migrate the test database, then all tests with `-race`; database tests fail instead of skipping |
 | `make test-integration` / `make test-e2e` | The two halves of `make test-db`: module and CLI tests, or the end-to-end scenario |
 | `make build` | Build `./bin/cohivela` |
+
+When you run `cat`, send its output to a file outside the repository and show only the lines that matter (for example with `grep` or `sed -n`).
