@@ -1096,18 +1096,62 @@ func TestIssuerOversizeBody(t *testing.T) {
 	}
 }
 
+// waitBound only makes a hang fail the test; no run waits for it.
+const waitBound = 30 * time.Second
+
+func waitFor(t testing.TB, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(waitBound):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// stallAt overrides path with a stall that tells the test when a request has
+// reached it and when that request has been released.
+func stallAt(iss *httpapitest.Issuer, path string) (entered, released <-chan struct{}) {
+	in, out := make(chan struct{}, 1), make(chan struct{}, 1)
+	signal := func(ch chan<- struct{}) {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	stall := iss.Stall()
+	iss.Override(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signal(in)
+		stall.ServeHTTP(w, r)
+		signal(out)
+	}))
+	return in, out
+}
+
 func TestIssuerStallAnswersAsSlowAsTheContextLetsIt(t *testing.T) {
 	t.Parallel()
 	iss, _ := newProvider(t)
-	for _, path := range []string{httpapitest.TokenPath, httpapitest.AuthorizePath, httpapitest.RevokePath} {
-		iss.Override(path, iss.Stall())
+	// The request is cancelled only once the handler has it, so how long the
+	// TLS handshake takes does not matter.
+	stallOnce := func(path string) error {
+		entered, released := stallAt(iss, path)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var (
+			wg  sync.WaitGroup
+			err error
+		)
+		wg.Go(func() {
+			_, err = trySend(ctx, iss, http.MethodPost, iss.URL()+path, http.Header{"Content-Type": {formType}}, "")
+		})
+		waitFor(t, entered, "the request to reach the handler at "+path)
+		cancel()
+		wg.Wait()
+		waitFor(t, released, "the handler at "+path+" to be released by the request's end")
+		return err
 	}
 	for _, path := range []string{httpapitest.TokenPath, httpapitest.AuthorizePath, httpapitest.RevokePath} {
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		_, err := trySend(ctx, iss, http.MethodPost, iss.URL()+path, http.Header{"Content-Type": {formType}}, "")
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("POST %s: %v, want the context's deadline", path, err)
+		if err := stallOnce(path); !errors.Is(err, context.Canceled) {
+			t.Errorf("POST %s: %v, want the context's cancellation", path, err)
 		}
 	}
 	if iss.TokenHits() != 1 || iss.AuthorizeHits() != 1 || iss.RevokeHits() != 1 {
@@ -1117,7 +1161,7 @@ func TestIssuerStallAnswersAsSlowAsTheContextLetsIt(t *testing.T) {
 
 func TestIssuerCloseFreesAStalledRequest(t *testing.T) {
 	t.Parallel()
-	start := time.Now() // measures this test's own elapsed time only
+	var enteredAt time.Time // measures this test's own elapsed time only
 	t.Run("a request that waits for ever", func(t *testing.T) {
 		// Cleanups run last in, first out. Registered before the issuer, these
 		// two run after it is closed: the request must be freed by the close,
@@ -1128,22 +1172,14 @@ func TestIssuerCloseFreesAStalledRequest(t *testing.T) {
 		var wg sync.WaitGroup
 		t.Cleanup(wg.Wait)
 		iss, _ := newProvider(t)
-		entered := make(chan struct{})
-		stall := iss.Stall()
-		iss.Override(httpapitest.TokenPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			close(entered)
-			stall.ServeHTTP(w, r)
-		}))
+		entered, _ := stallAt(iss, httpapitest.TokenPath)
 		wg.Go(func() {
 			_, _ = trySend(ctx, iss, http.MethodPost, iss.URL()+httpapitest.TokenPath, nil, "")
 		})
-		select {
-		case <-entered:
-		case <-time.After(callTimeout):
-			t.Fatal("the request never reached the handler")
-		}
+		waitFor(t, entered, "the request to reach the handler")
+		enteredAt = time.Now()
 	})
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
+	if elapsed := time.Since(enteredAt); elapsed > 10*time.Second {
 		t.Errorf("closing the issuer took %v: the stalled handler was not released", elapsed)
 	}
 }
