@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -14,10 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
-	"github.com/anhanavn/cohivela/internal/app"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
-	"github.com/anhanavn/cohivela/internal/tenancy"
 )
 
 // globals are the flags every command accepts, anywhere on the line
@@ -25,12 +22,16 @@ import (
 type globals struct {
 	workspace, actor, key string
 	json                  bool
+	// actorSet is true when COHIVELA_ACTOR is not empty or --as was on the command
+	// line, whatever its value: an empty --as is given, and it replaces the
+	// variable's actor with none, which remote mode and whoami refuse all the same.
+	actorSet bool
 }
 
 // splitGlobals removes the global flags from args. --workspace and --as
 // default to COHIVELA_WORKSPACE and COHIVELA_ACTOR.
 func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
-	g := globals{workspace: cfg.Workspace, actor: cfg.Actor}
+	g := globals{workspace: cfg.Workspace, actor: cfg.Actor, actorSet: cfg.Actor != ""}
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -51,6 +52,7 @@ func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
 			target = &g.workspace
 		case "as":
 			target = &g.actor
+			g.actorSet = true
 		case "idempotency-key":
 			target = &g.key
 		default:
@@ -69,60 +71,98 @@ func splitGlobals(args []string, cfg config.Config) (globals, []string, error) {
 	return g, rest, nil
 }
 
-// cmd is one command invocation: its context, settings, output streams and
-// the services, opened on first use and closed by Run.
+// cmd is one command invocation: its context, settings and output streams, and the
+// backend it calls. be is set only by a test that replaces the backend; without it
+// COHIVELA_SERVER_URL chooses the backend (09 §9.6): the commands run against the
+// server through the remote backend when it is set, and against the database through
+// the local backend otherwise, which opens the services on first use and which Run
+// closes.
 type cmd struct {
 	ctx            context.Context
 	cfg            config.Config
 	g              globals
 	stdout, stderr io.Writer
-	svc            *app.Services
+	be             backend
+	local          *localBackend
+	remote         *remoteBackend
 }
 
-func (c *cmd) services() (*app.Services, error) {
-	if c.svc == nil {
-		s, err := app.New(c.ctx, c.cfg)
-		if err != nil {
-			return nil, err
-		}
-		c.svc = s
+// remoteMode reports whether COHIVELA_SERVER_URL is set: whatever its value, and
+// whatever else is set, such as a database URL, which is then never opened.
+func (c *cmd) remoteMode() bool { return c.cfg.ServerURL != "" }
+
+// backend is the backend the command calls.
+func (c *cmd) backend() backend {
+	switch {
+	case c.be != nil:
+		return c.be
+	case c.remoteMode():
+		return c.remoteBackend()
 	}
-	return c.svc, nil
+	return c.localBackend()
 }
 
-// actor resolves --workspace and --as. Local trust only: who runs the CLI is
-// not verified (architecture/07-cross-cutting.md §7.1).
-func (c *cmd) actor() (*app.Services, tenancy.Actor, error) {
-	const op = "cli.actor"
-	if c.g.workspace == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--workspace", "variable": config.EnvWorkspace, "rule": "required"}, nil)
+// localBackend is the backend of the local mode, for the commands that have no
+// other (workspace create).
+func (c *cmd) localBackend() *localBackend {
+	if c.local == nil {
+		c.local = &localBackend{cfg: c.cfg, workspace: c.g.workspace, actor: c.g.actor}
 	}
-	if c.g.actor == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--as", "variable": config.EnvActor, "rule": "required"}, nil)
-	}
-	s, err := c.services()
-	if err != nil {
-		return nil, tenancy.Actor{}, err
-	}
-	a, err := s.Tenancy.ResolveActor(c.ctx, c.g.workspace, c.g.actor)
-	if err != nil {
-		return nil, tenancy.Actor{}, err
-	}
-	return s, a, nil
+	return c.local
 }
 
-// principalID resolves a handle given in a flag to a principal ID (§6.1).
-func (c *cmd) principalID(s *app.Services, actor tenancy.Actor, handle string) (uuid.UUID, error) {
-	p, err := s.Tenancy.PrincipalByHandle(c.ctx, actor, handle)
-	if err != nil {
-		return uuid.Nil, err
+// remoteBackend is the backend of the remote mode. It checks the settings and
+// connects when the command first needs it.
+func (c *cmd) remoteBackend() *remoteBackend {
+	if c.remote == nil {
+		c.remote = &remoteBackend{cfg: c.cfg, workspace: c.g.workspace}
 	}
-	return p.ID, nil
+	return c.remote
+}
+
+// The commands that work on the database, or are the server: a usage error when
+// COHIVELA_SERVER_URL is set. The commands that exist only in remote mode have
+// no actor of their own: the credential names it.
+var (
+	localOnly  = map[string]bool{"workspace create": true, "migrate": true, "doctor": true, "serve": true}
+	noActorCmd = map[string]bool{"whoami": true}
+)
+
+// gate makes the two checks of 09 §9.6 that follow the global flags and come
+// before the command's own flags, so before anything is sent, opened or listened
+// on: a local-only command with COHIVELA_SERVER_URL set, whatever its value and
+// whatever else is configured, and then the actor rule, --as and COHIVELA_ACTOR
+// in remote mode and always for whoami: --as whatever its value, even empty, and a
+// non-empty COHIVELA_ACTOR. Both are usage errors, and no error shows a value.
+func (c *cmd) gate(name string) error {
+	if c.remoteMode() && localOnly[name] {
+		return usageError("%s works on the database and has no remote mode: unset %s to use it", name, config.EnvServerURL)
+	}
+	if !c.g.actorSet {
+		return nil
+	}
+	if noActorCmd[name] {
+		return usageError("%s names the principal of the credential: it takes no --as and no %s", name, config.EnvActor)
+	}
+	if c.remoteMode() {
+		return usageError("--as and %s are for local mode: with %s set the credential names the actor", config.EnvActor, config.EnvServerURL)
+	}
+	return nil
+}
+
+// close releases what the command opened.
+func (c *cmd) close() {
+	if c.local != nil {
+		c.local.close()
+	}
 }
 
 // key returns --idempotency-key or a fresh one. A generated key is reported
 // on stderr before the call, in both modes, so a retry after any failure can
-// repeat it; with --json it is also in the result (GO-CLI-01).
+// repeat it; with --json it is also in the result (GO-CLI-01). A command hands
+// this method to its backend as a keyFunc, so the key is made where the backend
+// first needs it. A key made for the caller is not an ID of a record, and
+// GO-TIME-01 exempts it.
 func (c *cmd) key() string {
 	if c.g.key != "" {
 		return c.g.key
@@ -130,54 +170,6 @@ func (c *cmd) key() string {
 	c.g.key = uuid.NewString()
 	fmt.Fprintf(c.stderr, "idempotency key: %s\n", c.g.key)
 	return c.g.key
-}
-
-// print writes the result: doc as one JSON document with --json, text otherwise.
-func (c *cmd) print(doc any, text func(w io.Writer)) error {
-	if c.g.json {
-		enc := json.NewEncoder(c.stdout)
-		enc.SetEscapeHTML(false)
-		return enc.Encode(doc)
-	}
-	text(c.stdout)
-	return nil
-}
-
-// escape replaces the characters of s that act on a terminal or hide what a
-// reader sees with "?": the C0 controls except newline and tab, DEL, the C1
-// controls, and the Unicode format controls that reorder or hide text: U+061C
-// (Arabic letter mark), U+200B (zero-width space), U+200E and U+200F (direction
-// marks), U+202A to U+202E (embeddings and overrides), U+2060 to U+2064 (word
-// joiner and invisible operators), U+2066 to U+2069 (isolates), U+206A to U+206F
-// (deprecated format controls) and U+FEFF. U+200C and U+200D, the zero-width
-// non-joiner and joiner, stay: emoji sequences and Persian and Indic text need
-// them and they do not reorder text; so does U+00AD, the soft hyphen. Every field a
-// principal wrote goes through it in the text output, so that text from an agent
-// cannot rewrite the terminal or reorder what a person reads with these controls
-// (09 §9.6); --json carries the text unchanged, as data. A newline or a tab in a
-// field is printed as it is, and so is every character not listed (09 §9.10). It
-// takes the named string types of the domain as well as string.
-func escape[S ~string](s S) string {
-	return strings.Map(func(r rune) rune {
-		if isHidden(r) {
-			return '?'
-		}
-		return r
-	}, string(s))
-}
-
-// isHidden reports whether escape replaces r.
-func isHidden(r rune) bool {
-	switch {
-	case r < 0x20:
-		return r != '\n' && r != '\t'
-	case r >= 0x7f && r < 0xa0: // DEL and C1
-		return true
-	case r == 0x061c, r == 0x200b, r == 0x200e, r == 0x200f, r == 0xfeff:
-		return true
-	default:
-		return r >= 0x202a && r <= 0x202e || r >= 0x2060 && r <= 0x2064 || r >= 0x2066 && r <= 0x206f
-	}
 }
 
 // flags is a flag set whose parse errors are usage errors and print nothing.

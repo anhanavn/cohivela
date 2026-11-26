@@ -25,6 +25,10 @@ const (
 	EnvOIDCIssuer         = "COHIVELA_OIDC_ISSUER"
 	EnvOIDCClientID       = "COHIVELA_OIDC_CLIENT_ID"
 	EnvStepUpMaxAge       = "COHIVELA_STEP_UP_MAX_AGE"
+
+	// The CLI's remote mode (architecture/09-server-mode.md §9.6, Mode and settings).
+	EnvServerURL = "COHIVELA_SERVER_URL" // set: every command but the local-only ones runs against this server
+	EnvToken     = "COHIVELA_TOKEN"      // a secret: the agent or service token of the remote mode
 )
 
 // Config holds the settings read from the environment. A field is empty when
@@ -45,7 +49,20 @@ type Config struct {
 	OIDCIssuer         string // issuer URL of the one identity provider
 	OIDCClientID       string // client ID the CLI uses; the audience of ID tokens
 	StepUpMaxAge       string // Go duration, 1m to 60m, default 10m
+
+	// The CLI's remote mode, as raw text; adapter/cli validates them when a command
+	// that uses them runs (GO-CLI-07). A set ServerURL chooses remote mode and
+	// leaves DatabaseURL unused. Token is a credential: no error or log line holds it.
+	ServerURL string // the server's URL, https or http on a loopback IP literal
+	Token     string // a chv_ token; the only credential of this version of the remote mode
 }
+
+// String hides every setting: a Config holds connection URLs and a token, and
+// a verb of fmt must never print them (GO-SEC-01).
+func (Config) String() string { return "config.Config{settings redacted}" }
+
+// GoString hides every setting from %#v.
+func (Config) GoString() string { return "config.Config{settings redacted}" }
 
 // Load reads the settings through getenv, which is os.Getenv in production and
 // a fake in tests.
@@ -64,6 +81,8 @@ func Load(getenv func(string) string) Config {
 		OIDCIssuer:         getenv(EnvOIDCIssuer),
 		OIDCClientID:       getenv(EnvOIDCClientID),
 		StepUpMaxAge:       getenv(EnvStepUpMaxAge),
+		ServerURL:          getenv(EnvServerURL),
+		Token:              getenv(EnvToken),
 	}
 }
 
@@ -76,6 +95,12 @@ func (c Config) RequireDatabaseURL() error {
 // when it is not set.
 func (c Config) RequireMigrateDatabaseURL() error {
 	return require(c.MigrateDatabaseURL, EnvMigrateDatabaseURL)
+}
+
+// RequireServerURL returns errs.Invalid naming EnvServerURL when it is not set:
+// the commands that exist only in remote mode (`whoami`) need it (09 §9.6).
+func (c Config) RequireServerURL() error {
+	return require(c.ServerURL, EnvServerURL)
 }
 
 func require(value, name string) error {

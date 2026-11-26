@@ -1,0 +1,1365 @@
+=== workspace create with an identity ===
+$ cohivela workspace create <id:1> --name "Golden <Workspace> & Co" --first-human alice --first-human-name "Alice <A&B>" --first-human-issuer https://issuer.example --first-human-subject sub-<id:2> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.workspace.v1","id":"<id:3>","slug":"<id:1>","name":"Golden <Workspace> & Co","created_at":"<time>","first_human":{"id":"<id:4>","kind":"human","handle":"alice","display_name":"Alice <A&B>","disabled_at":null,"created_at":"<time>"},"first_human_identity":{"issuer":"https://issuer.example","subject":"sub-<id:2>"}}
+--- stderr
+(empty)
+
+=== workspace create again is a conflict ===
+$ cohivela workspace create <id:1> --name Again --first-human alice --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"conflict","message":"tenancy.CreateWorkspace (field=slug rule=taken)","details":{"field":"slug","rule":"taken"}}}
+--- stderr
+cohivela: conflict: tenancy.CreateWorkspace (field=slug rule=taken)
+
+=== workspace create without an identity ===
+$ cohivela workspace create <id:5> --name Plain --first-human zed --json
+exit: 0
+--- stdout
+{"schema":"cohivela.workspace.v1","id":"<id:6>","slug":"<id:5>","name":"Plain","created_at":"<time>","first_human":{"id":"<id:7>","kind":"human","handle":"zed","display_name":"zed","disabled_at":null,"created_at":"<time>"}}
+--- stderr
+(empty)
+
+=== workspace create with a slug that is not allowed ===
+$ cohivela workspace create "Bad Slug" --name N --first-human zed --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.CreateWorkspace (field=slug rule=format)","details":{"field":"slug","rule":"format"}}}
+--- stderr
+cohivela: invalid: tenancy.CreateWorkspace (field=slug rule=format)
+
+=== workspace create with a handle that is not allowed ===
+$ cohivela workspace create <id:8> --name N --first-human "Bad Handle" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.CreateWorkspace (field=handle rule=format)","details":{"field":"handle","rule":"format"}}}
+--- stderr
+cohivela: invalid: tenancy.CreateWorkspace (field=handle rule=format)
+
+=== principal add an agent with a generated key ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent --name "Build Bot <b>" --idempotency-key k-add-bot --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"k-add-bot","id":"<id:9>","kind":"agent","handle":"bot","display_name":"Build Bot <b>","disabled_at":null,"created_at":"<time>"}
+--- stderr
+(empty)
+
+=== principal add replayed with its key ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent --name "Build Bot <b>" --idempotency-key k-add-bot --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"k-add-bot","id":"<id:9>","kind":"agent","handle":"bot","display_name":"Build Bot <b>","disabled_at":null,"created_at":"<time>"}
+--- stderr
+(empty)
+
+=== principal add with its key and another kind ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind service --idempotency-key k-add-bot --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"idempotency_conflict","message":"idempotency.Do (operation=tenancy.add_principal rule=key_reused_with_different_request)","details":{"operation":"tenancy.add_principal","rule":"key_reused_with_different_request"}}}
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=tenancy.add_principal rule=key_reused_with_different_request)
+
+=== principal add of a taken handle ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"conflict","message":"tenancy.AddPrincipal (field=handle rule=taken)","details":{"field":"handle","rule":"taken"}}}
+--- stderr
+idempotency key: <id:10>
+cohivela: conflict: tenancy.AddPrincipal (field=handle rule=taken)
+
+=== principal add a service ===
+$ cohivela --workspace <id:1> --as alice principal add svc --kind service --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"<id:11>","id":"<id:12>","kind":"service","handle":"svc","display_name":"svc","disabled_at":null,"created_at":"<time>"}
+--- stderr
+idempotency key: <id:11>
+
+=== principal add a human ===
+$ cohivela --workspace <id:1> --as alice principal add bob --kind human --name Bob --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"<id:13>","id":"<id:14>","kind":"human","handle":"bob","display_name":"Bob","disabled_at":null,"created_at":"<time>"}
+--- stderr
+idempotency key: <id:13>
+
+=== principal add another human ===
+$ cohivela --workspace <id:1> --as alice principal add carol --kind human --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"<id:15>","id":"<id:16>","kind":"human","handle":"carol","display_name":"carol","disabled_at":null,"created_at":"<time>"}
+--- stderr
+idempotency key: <id:15>
+
+=== principal add with a handle that is not allowed ===
+$ cohivela --workspace <id:1> --as alice principal add "Bad Handle" --kind agent --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.AddPrincipal (field=handle rule=format)","details":{"field":"handle","rule":"format"}}}
+--- stderr
+idempotency key: <id:17>
+cohivela: invalid: tenancy.AddPrincipal (field=handle rule=format)
+
+=== principal add with a kind that does not exist ===
+$ cohivela --workspace <id:1> --as alice principal add robot --kind robot --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.AddPrincipal (field=kind rule=unknown_kind)","details":{"field":"kind","rule":"unknown_kind"}}}
+--- stderr
+idempotency key: <id:18>
+cohivela: invalid: tenancy.AddPrincipal (field=kind rule=unknown_kind)
+
+=== principal add by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot principal add evil --kind agent --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.AddPrincipal (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:19>
+cohivela: forbidden: tenancy.AddPrincipal (actor_kind=agent rule=kind_not_allowed)
+
+=== an actor that does not exist ===
+$ cohivela --workspace <id:1> --as ghost principal list --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.ResolveActor (rule=no_active_principal)","details":{"rule":"no_active_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== a workspace that does not exist ===
+$ cohivela --workspace nope-<id:20> --as alice principal list --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.ResolveActor (rule=no_active_principal)","details":{"rule":"no_active_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== principal list by a human ===
+$ cohivela --workspace <id:1> --as alice principal list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principals.v1","principals":[{"id":"<id:4>","kind":"human","handle":"alice","display_name":"Alice <A&B>","disabled_at":null,"created_at":"<time>"},{"id":"<id:14>","kind":"human","handle":"bob","display_name":"Bob","disabled_at":null,"created_at":"<time>"},{"id":"<id:9>","kind":"agent","handle":"bot","display_name":"Build Bot <b>","disabled_at":null,"created_at":"<time>"},{"id":"<id:16>","kind":"human","handle":"carol","display_name":"carol","disabled_at":null,"created_at":"<time>"},{"id":"<id:12>","kind":"service","handle":"svc","display_name":"svc","disabled_at":null,"created_at":"<time>"}]}
+--- stderr
+(empty)
+
+=== principal disable ===
+$ cohivela --workspace <id:1> --as alice principal disable bob --reason "left <the> team" --idempotency-key k-disable-bob --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"k-disable-bob","id":"<id:14>","kind":"human","handle":"bob","display_name":"Bob","disabled_at":"<time>","created_at":"<time>"}
+--- stderr
+(empty)
+
+=== principal disable replayed ===
+$ cohivela --workspace <id:1> --as alice principal disable bob --reason "left <the> team" --idempotency-key k-disable-bob --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principal.v1","idempotency_key":"k-disable-bob","id":"<id:14>","kind":"human","handle":"bob","display_name":"Bob","disabled_at":"<time>","created_at":"<time>"}
+--- stderr
+(empty)
+
+=== principal disable of a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice principal disable ghost --reason r --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== principal disable by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot principal disable carol --reason r --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.DisablePrincipal (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:21>
+cohivela: forbidden: tenancy.DisablePrincipal (actor_kind=agent rule=kind_not_allowed)
+
+=== a disabled actor ===
+$ cohivela --workspace <id:1> --as bob principal list --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.ResolveActor (rule=no_active_principal)","details":{"rule":"no_active_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== principal list shows who is disabled ===
+$ cohivela --workspace <id:1> --as bot principal list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.principals.v1","principals":[{"id":"<id:4>","kind":"human","handle":"alice","display_name":"Alice <A&B>","disabled_at":null,"created_at":"<time>"},{"id":"<id:14>","kind":"human","handle":"bob","display_name":"Bob","disabled_at":"<time>","created_at":"<time>"},{"id":"<id:9>","kind":"agent","handle":"bot","display_name":"Build Bot <b>","disabled_at":null,"created_at":"<time>"},{"id":"<id:16>","kind":"human","handle":"carol","display_name":"carol","disabled_at":null,"created_at":"<time>"},{"id":"<id:12>","kind":"service","handle":"svc","display_name":"svc","disabled_at":null,"created_at":"<time>"}]}
+--- stderr
+(empty)
+
+=== identity link ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer https://issuer.example --subject carol-<id:22> --idempotency-key k-link-carol --json
+exit: 0
+--- stdout
+{"schema":"cohivela.identity.v1","idempotency_key":"k-link-carol","principal_id":"<id:16>","issuer":"https://issuer.example","subject":"carol-<id:22>","created_by":"<id:4>","created_at":"<time>"}
+--- stderr
+(empty)
+
+=== identity link replayed ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer https://issuer.example --subject carol-<id:22> --idempotency-key k-link-carol --json
+exit: 0
+--- stdout
+{"schema":"cohivela.identity.v1","idempotency_key":"k-link-carol","principal_id":"<id:16>","issuer":"https://issuer.example","subject":"carol-<id:22>","created_by":"<id:4>","created_at":"<time>"}
+--- stderr
+(empty)
+
+=== identity link of an identity that is taken ===
+$ cohivela --workspace <id:1> --as alice identity link alice --issuer https://issuer.example --subject carol-<id:22> --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"conflict","message":"tenancy.LinkIdentity (rule=identity_linked)","details":{"rule":"identity_linked"}}}
+--- stderr
+idempotency key: <id:23>
+cohivela: conflict: tenancy.LinkIdentity (rule=identity_linked)
+
+=== identity link of an identity to a disabled principal ===
+$ cohivela --workspace <id:1> --as alice identity link bob --issuer https://issuer.example --subject bob-<id:24> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.LinkIdentity (field=principal_id rule=principal_disabled)","details":{"field":"principal_id","rule":"principal_disabled"}}}
+--- stderr
+idempotency key: <id:25>
+cohivela: invalid: tenancy.LinkIdentity (field=principal_id rule=principal_disabled)
+
+=== identity link of a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice identity link ghost --issuer https://issuer.example --subject x --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== identity link with an issuer that is not a URL ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer "not a url" --subject x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.LinkIdentity (field=issuer rule=https_url)","details":{"field":"issuer","rule":"https_url"}}}
+--- stderr
+idempotency key: <id:26>
+cohivela: invalid: tenancy.LinkIdentity (field=issuer rule=https_url)
+
+=== identity link by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot identity link carol --issuer https://issuer.example --subject y --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.LinkIdentity (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:27>
+cohivela: forbidden: tenancy.LinkIdentity (actor_kind=agent rule=kind_not_allowed)
+
+=== token issue ===
+$ cohivela --workspace <id:1> --as alice token issue bot --label "ci <token> & more" --expires-in 30d --idempotency-key k-token-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.v1","idempotency_key":"k-token-1","id":"<id:28>","principal_id":"<id:9>","holder_kind":"agent","label":"ci <token> & more","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null,"secret":"<secret>","secret_shown":true}
+--- stderr
+(empty)
+
+=== token issue replayed, the secret is not shown again ===
+$ cohivela --workspace <id:1> --as alice token issue bot --label "ci <token> & more" --expires-in 30d --idempotency-key k-token-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.v1","idempotency_key":"k-token-1","id":"<id:28>","principal_id":"<id:9>","holder_kind":"agent","label":"ci <token> & more","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null,"secret_shown":false}
+--- stderr
+(empty)
+
+=== token issue for a service with the default lifetime ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label svc-token --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.v1","idempotency_key":"<id:29>","id":"<id:30>","principal_id":"<id:12>","holder_kind":"service","label":"svc-token","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null,"secret":"<secret>","secret_shown":true}
+--- stderr
+idempotency key: <id:29>
+
+=== token issue with a lifetime in hours ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label short --expires-in 720h --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.v1","idempotency_key":"<id:31>","id":"<id:32>","principal_id":"<id:12>","holder_kind":"service","label":"short","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null,"secret":"<secret>","secret_shown":true}
+--- stderr
+idempotency key: <id:31>
+
+=== token issue with a lifetime below a day ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label tiny --expires-in 1h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.IssueToken (field=expires_in rule=min_1_day)","details":{"field":"expires_in","rule":"min_1_day"}}}
+--- stderr
+idempotency key: <id:33>
+cohivela: invalid: tenancy.IssueToken (field=expires_in rule=min_1_day)
+
+=== token issue with an empty lifetime ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label empty --expires-in "" --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.v1","idempotency_key":"<id:34>","id":"<id:35>","principal_id":"<id:12>","holder_kind":"service","label":"empty","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null,"secret":"<secret>","secret_shown":true}
+--- stderr
+idempotency key: <id:34>
+
+=== token issue for a human ===
+$ cohivela --workspace <id:1> --as alice token issue carol --label human --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"tenancy.IssueToken (field=principal_id rule=agent_or_service_principal)","details":{"field":"principal_id","rule":"agent_or_service_principal"}}}
+--- stderr
+idempotency key: <id:36>
+cohivela: invalid: tenancy.IssueToken (field=principal_id rule=agent_or_service_principal)
+
+=== token issue for a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice token issue ghost --label l --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== token issue by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot token issue svc --label l --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.IssueToken (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:37>
+cohivela: forbidden: tenancy.IssueToken (actor_kind=agent rule=kind_not_allowed)
+
+=== token list ===
+$ cohivela --workspace <id:1> --as alice token list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.tokens.v1","tokens":[{"id":"<id:35>","principal_id":"<id:12>","holder_kind":"service","label":"empty","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:32>","principal_id":"<id:12>","holder_kind":"service","label":"short","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:30>","principal_id":"<id:12>","holder_kind":"service","label":"svc-token","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:28>","principal_id":"<id:9>","holder_kind":"agent","label":"ci <token> & more","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null}]}
+--- stderr
+(empty)
+
+=== token list by an agent ===
+$ cohivela --workspace <id:1> --as bot token list --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.ListTokens (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+cohivela: forbidden: tenancy.ListTokens (actor_kind=agent rule=kind_not_allowed)
+
+=== token revoke ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:28> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.revocation.v1","token_id":"<id:28>","revoked_by":"<id:4>","revoked_at":"<time>"}
+--- stderr
+(empty)
+
+=== token revoke again ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:28> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.token.revocation.v1","token_id":"<id:28>","revoked_by":"<id:4>","revoked_at":"<time>"}
+--- stderr
+(empty)
+
+=== token revoke of a token that does not exist ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:38> --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.RevokeToken (rule=no_such_token)","details":{"rule":"no_such_token"}}}
+--- stderr
+cohivela: not_found: tenancy.RevokeToken (rule=no_such_token)
+
+=== token revoke by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot token revoke <id:28> --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"tenancy.RevokeToken (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+cohivela: forbidden: tenancy.RevokeToken (actor_kind=agent rule=kind_not_allowed)
+
+=== token list shows the revocation ===
+$ cohivela --workspace <id:1> --as alice token list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.tokens.v1","tokens":[{"id":"<id:35>","principal_id":"<id:12>","holder_kind":"service","label":"empty","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:32>","principal_id":"<id:12>","holder_kind":"service","label":"short","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:30>","principal_id":"<id:12>","holder_kind":"service","label":"svc-token","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":null},{"id":"<id:28>","principal_id":"<id:9>","holder_kind":"agent","label":"ci <token> & more","created_by":"<id:4>","created_at":"<time>","expires_at":"<time>","revocation":{"token_id":"<id:28>","revoked_by":"<id:4>","revoked_at":"<time>"}}]}
+--- stderr
+(empty)
+
+=== task create ===
+$ cohivela --workspace <id:1> --as bot task create --title "Reserve IPs" --objective "Implement reservation" --owner alice --idempotency-key task-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","idempotency_key":"task-1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"backlog","owner_id":"<id:4>","assignee_id":null,"revision":1,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task create replayed ===
+$ cohivela --workspace <id:1> --as bot task create --title "Reserve IPs" --objective "Implement reservation" --owner alice --idempotency-key task-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","idempotency_key":"task-1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"backlog","owner_id":"<id:4>","assignee_id":null,"revision":1,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task create with another body for the same key ===
+$ cohivela --workspace <id:1> --as bot task create --title Other --objective "Implement reservation" --owner alice --idempotency-key task-1 --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"idempotency_conflict","message":"idempotency.Do (operation=task.create rule=key_reused_with_different_request)","details":{"operation":"task.create","rule":"key_reused_with_different_request"}}}
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=task.create rule=key_reused_with_different_request)
+
+=== task create with hostile text ===
+$ cohivela --workspace <id:1> --as alice task create --title "Hostile \x1b[31mred\x1b[0m <b>&amp;</b>\tTab \u202egnp.exe é 日本" --objective "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --owner alice --assignee carol --kind research --idempotency-key task-hostile --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","idempotency_key":"task-hostile","id":"<id:41>","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","objective":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","kind":"research","state":"backlog","owner_id":"<id:4>","assignee_id":"<id:16>","revision":1,"created_by":"<id:4>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task create with a generated key ===
+$ cohivela --workspace <id:1> --as alice task create --title Generated --objective o --owner alice --kind operations --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","idempotency_key":"<id:42>","id":"<id:43>","title":"Generated","objective":"o","kind":"operations","state":"backlog","owner_id":"<id:4>","assignee_id":null,"revision":1,"created_by":"<id:4>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+idempotency key: <id:42>
+
+=== task create with a kind that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --kind bogus --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.Create (field=kind rule=unknown_kind)","details":{"field":"kind","rule":"unknown_kind"}}}
+--- stderr
+idempotency key: <id:44>
+cohivela: invalid: task.Create (field=kind rule=unknown_kind)
+
+=== task create with an empty kind ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --kind "" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.Create (field=kind rule=unknown_kind)","details":{"field":"kind","rule":"unknown_kind"}}}
+--- stderr
+idempotency key: <id:45>
+cohivela: invalid: task.Create (field=kind rule=unknown_kind)
+
+=== task create with an owner that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner ghost --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== task create with an assignee that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --assignee ghost --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== task show ===
+$ cohivela --workspace <id:1> --as bot task show <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"backlog","owner_id":"<id:4>","assignee_id":null,"revision":1,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task show with hostile text ===
+$ cohivela --workspace <id:1> --as bot task show <id:41> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:41>","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","objective":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","kind":"research","state":"backlog","owner_id":"<id:4>","assignee_id":"<id:16>","revision":1,"created_by":"<id:4>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task show of a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot task show <id:46> --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"task.GetTx (task_id=<id:46>)","details":{"task_id":"<id:46>"}}}
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:46>)
+
+=== task move ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> ready --expected-revision 1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"ready","owner_id":"<id:4>","assignee_id":null,"revision":2,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task move with a stale revision ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_progress --expected-revision 1 --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"task.CheckExpectedRevision (current_revision=2 expected_revision=1)","details":{"current_revision":"2","expected_revision":"1"}}}
+--- stderr
+cohivela: revision_conflict: task.CheckExpectedRevision (current_revision=2 expected_revision=1)
+
+=== task move to a state that does not exist ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> limbo --expected-revision 2 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.Transition (field=to rule=unknown_state)","details":{"field":"to","rule":"unknown_state"}}}
+--- stderr
+cohivela: invalid: task.Transition (field=to rule=unknown_state)
+
+=== task move along an edge that does not exist ===
+$ cohivela --workspace <id:1> --as alice task move <id:39> done --expected-revision 2 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.CheckTransition (from=ready rule=no_such_transition to=done)","details":{"from":"ready","rule":"no_such_transition","to":"done"}}}
+--- stderr
+cohivela: invalid: task.CheckTransition (from=ready rule=no_such_transition to=done)
+
+=== task move along an edge that does not exist by an agent ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> done --expected-revision 2 --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"task.Transition (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+cohivela: forbidden: task.Transition (actor_kind=agent rule=kind_not_allowed)
+
+=== task move to in progress ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_progress --expected-revision 2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"in_progress","owner_id":"<id:4>","assignee_id":null,"revision":3,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task move to in review ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_review --expected-revision 3 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"in_review","owner_id":"<id:4>","assignee_id":null,"revision":4,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task move to done by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> done --expected-revision 4 --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"task.Transition (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+cohivela: forbidden: task.Transition (actor_kind=agent rule=kind_not_allowed)
+
+=== task move to blocked without a reason ===
+$ cohivela --workspace <id:1> --as bot task move <id:41> blocked --expected-revision 1 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.CheckTransition (field=reason rule=required)","details":{"field":"reason","rule":"required"}}}
+--- stderr
+cohivela: invalid: task.CheckTransition (field=reason rule=required)
+
+=== task move of the hostile task to ready ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> ready --expected-revision 1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:41>","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","objective":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","kind":"research","state":"ready","owner_id":"<id:4>","assignee_id":"<id:16>","revision":2,"created_by":"<id:4>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task move to blocked with a hostile reason ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> blocked --expected-revision 2 --reason "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:41>","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","objective":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","kind":"research","state":"blocked","owner_id":"<id:4>","assignee_id":"<id:16>","revision":3,"created_by":"<id:4>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== task move of a task that does not exist ===
+$ cohivela --workspace <id:1> --as alice task move <id:47> ready --expected-revision 1 --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"task.GetTx (task_id=<id:47>)","details":{"task_id":"<id:47>"}}}
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:47>)
+
+=== task move with a revision of zero ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> blocked --expected-revision 0 --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.Transition (field=expected_revision rule=min_1)","details":{"field":"expected_revision","rule":"min_1"}}}
+--- stderr
+cohivela: invalid: task.Transition (field=expected_revision rule=min_1)
+
+=== task show after the moves ===
+$ cohivela --workspace <id:1> --as bot task show <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.task.v1","id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","kind":"engineering","state":"in_review","owner_id":"<id:4>","assignee_id":null,"revision":4,"created_by":"<id:9>","created_at":"<time>","updated_at":"<time>"}
+--- stderr
+(empty)
+
+=== decision propose ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine" --context "Which cache? <fast> & cheap" --choose "redis:Use Redis: fast & <simple>" --rationale "Latency & simplicity" --alt "memcached:Use Memcached:no persistence: restarts lose data" --alt "none:No cache:too slow" --ref "Bench=https://example.com/bench?a=b&c=d" --expected-latest-revision 0 --owner alice --idempotency-key propose-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-1","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","reproposal":null}
+--- stderr
+(empty)
+
+=== decision propose replayed ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine" --context "Which cache? <fast> & cheap" --choose "redis:Use Redis: fast & <simple>" --rationale "Latency & simplicity" --alt "memcached:Use Memcached:no persistence: restarts lose data" --alt "none:No cache:too slow" --ref "Bench=https://example.com/bench?a=b&c=d" --expected-latest-revision 0 --owner alice --idempotency-key propose-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-1","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","reproposal":null}
+--- stderr
+(empty)
+
+=== decision propose with a stale expected revision ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"decision.Propose (expected_latest_revision=0 rule=record_exists)","details":{"expected_latest_revision":"0","rule":"record_exists"}}}
+--- stderr
+idempotency key: <id:49>
+cohivela: revision_conflict: decision.Propose (expected_latest_revision=0 rule=record_exists)
+
+=== decision propose with another body for the same key ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title Changed --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --idempotency-key propose-1 --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"idempotency_conflict","message":"idempotency.Do (operation=decision.propose rule=key_reused_with_different_request)","details":{"operation":"decision.propose","rule":"key_reused_with_different_request"}}}
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=decision.propose rule=key_reused_with_different_request)
+
+=== decision propose with an owner that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner ghost --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.PrincipalByHandle (field=handle rule=no_such_principal)","details":{"field":"handle","rule":"no_such_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== decision propose by an actor that does not exist ===
+$ cohivela --workspace <id:1> --as ghost decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"tenancy.ResolveActor (rule=no_active_principal)","details":{"rule":"no_active_principal"}}}
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== decision propose of a first revision without an owner ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"decision.Propose (field=owner_id rule=required_for_first_proposal)","details":{"field":"owner_id","rule":"required_for_first_proposal"}}}
+--- stderr
+idempotency key: <id:50>
+cohivela: invalid: decision.Propose (field=owner_id rule=required_for_first_proposal)
+
+=== decision propose with a subject that is not allowed ===
+$ cohivela --workspace <id:1> --as bot decision propose "Bad Subject" --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"decision.Propose (field=subject_key rule=format)","details":{"field":"subject_key","rule":"format"}}}
+--- stderr
+idempotency key: <id:51>
+cohivela: invalid: decision.Propose (field=subject_key rule=format)
+
+=== decision propose with an option key that is not allowed ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose "!!!:X" --rationale R --expected-latest-revision 0 --owner alice --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"decision.Propose (field=chosen.key rule=option_key)","details":{"field":"chosen.key","rule":"option_key"}}}
+--- stderr
+idempotency key: <id:52>
+cohivela: invalid: decision.Propose (field=chosen.key rule=option_key)
+
+=== decision propose with a reconsideration and no change ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --reconsider --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"decision.Propose (field=what_changed rule=required)","details":{"field":"what_changed","rule":"required"}}}
+--- stderr
+idempotency key: <id:53>
+cohivela: invalid: decision.Propose (field=what_changed rule=required)
+
+=== decision show ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:48>","subject_key":"cache/engine","owner_id":"<id:4>","latest_revision_no":1,"accepted_revision_no":null,"created_at":"<time>","revisions":[{"revision_no":1,"status":"proposed","title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"alternatives":[{"key":"memcached","summary":"Use Memcached","rejection_reason":"no persistence: restarts lose data"},{"key":"none","summary":"No cache","rejection_reason":"too slow"}],"references":[{"label":"Bench","url":"https://example.com/bench?a=b&c=d"}],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:1>","decision":null,"reproposal":null}]}
+--- stderr
+(empty)
+
+=== decision show of one revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:48>","subject_key":"cache/engine","owner_id":"<id:4>","latest_revision_no":1,"accepted_revision_no":null,"created_at":"<time>","revisions":[{"revision_no":1,"status":"proposed","title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"alternatives":[{"key":"memcached","summary":"Use Memcached","rejection_reason":"no persistence: restarts lose data"},{"key":"none","summary":"No cache","rejection_reason":"too slow"}],"references":[{"label":"Bench","url":"https://example.com/bench?a=b&c=d"}],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:1>","decision":null,"reproposal":null}]}
+--- stderr
+(empty)
+
+=== decision show of a revision that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 7 --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"cli.decision (rule=no_such_revision)","details":{"rule":"no_such_revision"}}}
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a negative revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision -1 --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"cli.decision (rule=no_such_revision)","details":{"rule":"no_such_revision"}}}
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a huge revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 9999999999 --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"cli.decision (rule=no_such_revision)","details":{"rule":"no_such_revision"}}}
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a subject that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision show nothing/here --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"decision.ViewBySubject (rule=no_record_for_subject)","details":{"rule":"no_record_for_subject"}}}
+--- stderr
+cohivela: not_found: decision.ViewBySubject (rule=no_record_for_subject)
+
+=== decision accept by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot decision accept cache/engine --revision 1 --hash <hash:1> --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"decision.Decide (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:54>
+cohivela: forbidden: decision.Decide (actor_kind=agent rule=kind_not_allowed)
+
+=== decision accept with another hash ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:2> --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"decision.Decide (field=content_hash rule=content_changed)","details":{"field":"content_hash","rule":"content_changed"}}}
+--- stderr
+idempotency key: <id:55>
+cohivela: revision_conflict: decision.Decide (field=content_hash rule=content_changed)
+
+=== decision accept of a revision that does not exist ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 9 --hash <hash:1> --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"decision.Decide (revision_no=9 rule=no_such_revision)","details":{"revision_no":"9","rule":"no_such_revision"}}}
+--- stderr
+idempotency key: <id:56>
+cohivela: not_found: decision.Decide (revision_no=9 rule=no_such_revision)
+
+=== decision accept of a subject that does not exist ===
+$ cohivela --workspace <id:1> --as alice decision accept nothing/here --revision 1 --hash <hash:1> --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"decision.Decide (rule=no_record_for_subject)","details":{"rule":"no_record_for_subject"}}}
+--- stderr
+idempotency key: <id:57>
+cohivela: not_found: decision.Decide (rule=no_record_for_subject)
+
+=== decision accept with an upper case hash ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1> --reason "Agreed <with> the benchmark" --idempotency-key accept-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"accept-1","decision_id":"<id:48>","decision":{"id":"<id:58>","revision_no":1,"content_hash":"<hash:1>","outcome":"accept","reason":"Agreed <with> the benchmark","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+(empty)
+
+=== decision accept replayed ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1> --reason "Agreed <with> the benchmark" --idempotency-key accept-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"accept-1","decision_id":"<id:48>","decision":{"id":"<id:58>","revision_no":1,"content_hash":"<hash:1>","outcome":"accept","reason":"Agreed <with> the benchmark","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+(empty)
+
+=== decision accept again ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1> --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"decision.Decide (rule=already_decided)","details":{"rule":"already_decided"}}}
+--- stderr
+idempotency key: <id:59>
+cohivela: revision_conflict: decision.Decide (rule=already_decided)
+
+=== decision reject of an accepted revision ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 1 --hash <hash:1> --reason r --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"decision.Decide (rule=already_decided)","details":{"rule":"already_decided"}}}
+--- stderr
+idempotency key: <id:60>
+cohivela: revision_conflict: decision.Decide (rule=already_decided)
+
+=== decision propose of a rejected option ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine, again" --context Again --choose "memcached:Memcached after all" --rationale Cheaper --expected-latest-revision 1 --idempotency-key propose-2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-2","decision_id":"<id:48>","revision_no":2,"content_hash":"<hash:3>","reproposal":{"option_key":"memcached","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":""}}
+--- stderr
+(empty)
+
+=== decision show of the flagged revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:48>","subject_key":"cache/engine","owner_id":"<id:4>","latest_revision_no":2,"accepted_revision_no":1,"created_at":"<time>","revisions":[{"revision_no":2,"status":"proposed","title":"Cache engine, again","context":"Again","chosen":{"key":"memcached","summary":"Memcached after all","rationale":"Cheaper"},"alternatives":[],"references":[],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:3>","decision":null,"reproposal":{"option_key":"memcached","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"no persistence: restarts lose data"}}]}
+--- stderr
+(empty)
+
+=== decision reject of the flagged revision ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 2 --hash <hash:3> --reason "No: restarts lose data <still>" --idempotency-key reject-2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"reject-2","decision_id":"<id:48>","decision":{"id":"<id:61>","revision_no":2,"content_hash":"<hash:3>","outcome":"reject","reason":"No: restarts lose data <still>","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+(empty)
+
+=== decision reject replayed ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 2 --hash <hash:3> --reason "No: restarts lose data <still>" --idempotency-key reject-2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"reject-2","decision_id":"<id:48>","decision":{"id":"<id:61>","revision_no":2,"content_hash":"<hash:3>","outcome":"reject","reason":"No: restarts lose data <still>","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+(empty)
+
+=== decision reject by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot decision reject cache/engine --revision 2 --hash <hash:3> --reason r --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"decision.Decide (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:62>
+cohivela: forbidden: decision.Decide (actor_kind=agent rule=kind_not_allowed)
+
+=== decision propose of a rejected option with a reconsideration ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine, reconsidered" --context Reconsidered --choose "memcached:Memcached with persistence" --rationale "Now persistent" --expected-latest-revision 2 --reconsider --what-changed "A persistent build exists" --idempotency-key propose-3 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-3","decision_id":"<id:48>","revision_no":3,"content_hash":"<hash:4>","reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":""}}
+--- stderr
+(empty)
+
+=== decision show of the whole history ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:48>","subject_key":"cache/engine","owner_id":"<id:4>","latest_revision_no":3,"accepted_revision_no":1,"created_at":"<time>","revisions":[{"revision_no":1,"status":"accepted","title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"alternatives":[{"key":"memcached","summary":"Use Memcached","rejection_reason":"no persistence: restarts lose data"},{"key":"none","summary":"No cache","rejection_reason":"too slow"}],"references":[{"label":"Bench","url":"https://example.com/bench?a=b&c=d"}],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:1>","decision":{"id":"<id:58>","revision_no":1,"content_hash":"<hash:1>","outcome":"accept","reason":"Agreed <with> the benchmark","decided_by":"<id:4>","decided_at":"<time>"},"reproposal":null},{"revision_no":2,"status":"rejected","title":"Cache engine, again","context":"Again","chosen":{"key":"memcached","summary":"Memcached after all","rationale":"Cheaper"},"alternatives":[],"references":[],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:3>","decision":{"id":"<id:61>","revision_no":2,"content_hash":"<hash:3>","outcome":"reject","reason":"No: restarts lose data <still>","decided_by":"<id:4>","decided_at":"<time>"},"reproposal":{"option_key":"memcached","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"no persistence: restarts lose data"}},{"revision_no":3,"status":"proposed","title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"references":[],"reconsiders":true,"what_changed":"A persistent build exists","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:4>","decision":null,"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"}}]}
+--- stderr
+(empty)
+
+=== decision show of the reconsidering revision ===
+$ cohivela --workspace <id:1> --as alice decision show cache/engine --revision 3 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:48>","subject_key":"cache/engine","owner_id":"<id:4>","latest_revision_no":3,"accepted_revision_no":1,"created_at":"<time>","revisions":[{"revision_no":3,"status":"proposed","title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"references":[],"reconsiders":true,"what_changed":"A persistent build exists","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:4>","decision":null,"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"}}]}
+--- stderr
+(empty)
+
+=== decision propose of a second subject ===
+$ cohivela --workspace <id:1> --as bot decision propose queue/broker --title "Queue broker" --context "Which broker?" --choose nats:NATS --rationale Small --alt "sqs:SQS:vendor lock-in" --expected-latest-revision 0 --owner alice --idempotency-key propose-q1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-q1","decision_id":"<id:63>","revision_no":1,"content_hash":"<hash:5>","reproposal":null}
+--- stderr
+(empty)
+
+=== decision accept of the second subject ===
+$ cohivela --workspace <id:1> --as alice decision accept queue/broker --revision 1 --hash <hash:5> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"<id:64>","decision_id":"<id:63>","decision":{"id":"<id:65>","revision_no":1,"content_hash":"<hash:5>","outcome":"accept","reason":"","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+idempotency key: <id:64>
+
+=== decision propose of the second subject, flagged ===
+$ cohivela --workspace <id:1> --as bot decision propose queue/broker --title "Queue broker, again" --context Again --choose sqs:SQS --rationale Managed --expected-latest-revision 1 --idempotency-key propose-q2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-q2","decision_id":"<id:63>","revision_no":2,"content_hash":"<hash:6>","reproposal":{"option_key":"sqs","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":""}}
+--- stderr
+(empty)
+
+=== decision propose with hostile text ===
+$ cohivela --workspace <id:1> --as bot decision propose hostile/subject --title "Hostile \x1b[31mred\x1b[0m <b>&amp;</b>\tTab \u202egnp.exe é 日本" --context "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --choose "evil:Summary \u2066isolate\u2069 <script>&" --rationale "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --alt "other:Summary \u2066isolate\u2069 <script>&:Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --ref "Label \x1b[2J=https://example.com/?q=<x>&y=\u202e" --expected-latest-revision 0 --owner alice --idempotency-key propose-h1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.proposed.v1","idempotency_key":"propose-h1","decision_id":"<id:66>","revision_no":1,"content_hash":"<hash:7>","reproposal":null}
+--- stderr
+(empty)
+
+=== decision accept with a hostile reason ===
+$ cohivela --workspace <id:1> --as alice decision accept hostile/subject --revision 1 --hash <hash:7> --reason "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.decided.v1","idempotency_key":"<id:67>","decision_id":"<id:66>","decision":{"id":"<id:68>","revision_no":1,"content_hash":"<hash:7>","outcome":"accept","reason":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","decided_by":"<id:4>","decided_at":"<time>"}}
+--- stderr
+idempotency key: <id:67>
+
+=== decision show with hostile text ===
+$ cohivela --workspace <id:1> --as alice decision show hostile/subject --json
+exit: 0
+--- stdout
+{"schema":"cohivela.decision.v1","decision_id":"<id:66>","subject_key":"hostile/subject","owner_id":"<id:4>","latest_revision_no":1,"accepted_revision_no":1,"created_at":"<time>","revisions":[{"revision_no":1,"status":"accepted","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","context":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","chosen":{"key":"evil","summary":"Summary \u2066isolate\u2069 <script>&","rationale":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]"},"alternatives":[{"key":"other","summary":"Summary \u2066isolate\u2069 <script>&","rejection_reason":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]"}],"references":[{"label":"Label \u001b[2J","url":"https://example.com/?q=<x>&y=\u202E"}],"reconsiders":false,"what_changed":"","proposed_via":"agent","author_id":"<id:9>","created_at":"<time>","content_hash":"<hash:7>","decision":{"id":"<id:68>","revision_no":1,"content_hash":"<hash:7>","outcome":"accept","reason":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","decided_by":"<id:4>","decided_at":"<time>"},"reproposal":null}]}
+--- stderr
+(empty)
+
+=== task subject add ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> cache/engine --idempotency-key sub-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.done.v1","idempotency_key":"sub-1"}
+--- stderr
+(empty)
+
+=== task subject add replayed ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> cache/engine --idempotency-key sub-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.done.v1","idempotency_key":"sub-1"}
+--- stderr
+(empty)
+
+=== task subject add with a generated key ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> queue/broker --json
+exit: 0
+--- stdout
+{"schema":"cohivela.done.v1","idempotency_key":"<id:69>"}
+--- stderr
+idempotency key: <id:69>
+
+=== task subject add of a subject without a record ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> no/record --json
+exit: 0
+--- stdout
+{"schema":"cohivela.done.v1","idempotency_key":"<id:70>"}
+--- stderr
+idempotency key: <id:70>
+
+=== task subject add with a subject that is not allowed ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> "Bad Subject" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"task.AddSubject (field=subject_key rule=format)","details":{"field":"subject_key","rule":"format"}}}
+--- stderr
+idempotency key: <id:71>
+cohivela: invalid: task.AddSubject (field=subject_key rule=format)
+
+=== task subject add to a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:72> cache/engine --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"task.AddSubject (rule=no_such_task)","details":{"rule":"no_such_task"}}}
+--- stderr
+idempotency key: <id:73>
+cohivela: not_found: task.AddSubject (rule=no_such_task)
+
+=== task subject add with hostile text ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:41> hostile/subject --json
+exit: 0
+--- stdout
+{"schema":"cohivela.done.v1","idempotency_key":"<id:74>"}
+--- stderr
+idempotency key: <id:74>
+
+=== dependency declare ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine contract:cache-api --idempotency-key dep-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.declared.v1","idempotency_key":"dep-1","decision_id":"<id:48>","dependency_key":"contract:cache-api","declared_by":"<id:4>","declared_at":"<time>"}
+--- stderr
+(empty)
+
+=== dependency declare replayed ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine contract:cache-api --idempotency-key dep-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.declared.v1","idempotency_key":"dep-1","decision_id":"<id:48>","dependency_key":"contract:cache-api","declared_by":"<id:4>","declared_at":"<time>"}
+--- stderr
+(empty)
+
+=== dependency declare on a subject that does not exist ===
+$ cohivela --workspace <id:1> --as alice dependency declare nothing/here contract:cache-api --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"decision.RecordBySubject (rule=no_record_for_subject)","details":{"rule":"no_record_for_subject"}}}
+--- stderr
+idempotency key: <id:75>
+cohivela: not_found: decision.RecordBySubject (rule=no_record_for_subject)
+
+=== dependency declare with a key that is not allowed ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine "Bad Key" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"validity.Declare (field=dependency_key rule=format)","details":{"field":"dependency_key","rule":"format"}}}
+--- stderr
+idempotency key: <id:76>
+cohivela: invalid: validity.Declare (field=dependency_key rule=format)
+
+=== dependency declare by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot dependency declare cache/engine contract:other --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"validity.Declare (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:77>
+cohivela: forbidden: validity.Declare (actor_kind=agent rule=kind_not_allowed)
+
+=== dependency record ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label "v1 <first>" --hash <hash:2> --idempotency-key ver-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"ver-1","dependency_key":"contract:cache-api","seq":1,"label":"v1 <first>","content_hash":"<hash:2>","observed_at":"<time>","source":"manual","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+(empty)
+
+=== dependency record replayed ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label "v1 <first>" --hash <hash:2> --idempotency-key ver-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"ver-1","dependency_key":"contract:cache-api","seq":1,"label":"v1 <first>","content_hash":"<hash:2>","observed_at":"<time>","source":"manual","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+(empty)
+
+=== dependency record with a source that is not allowed ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v --hash <hash:2> --source bogus --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"validity.RecordVersion (field=source rule=manual_or_fixture)","details":{"field":"source","rule":"manual_or_fixture"}}}
+--- stderr
+idempotency key: <id:78>
+cohivela: invalid: validity.RecordVersion (field=source rule=manual_or_fixture)
+
+=== validation record of a revision that is not accepted ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 3 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale r --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"validity.Validate (accepted_revision=1 revision_no=3 rule=not_accepted_revision)","details":{"accepted_revision":"1","revision_no":"3","rule":"not_accepted_revision"}}}
+--- stderr
+idempotency key: <id:79>
+cohivela: revision_conflict: validity.Validate (accepted_revision=1 revision_no=3 rule=not_accepted_revision)
+
+=== validation record with another hash ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:2> --result supported --checked contract:cache-api=1 --rationale r --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"validity.Validate (field=content_hash rule=content_changed)","details":{"field":"content_hash","rule":"content_changed"}}}
+--- stderr
+idempotency key: <id:80>
+cohivela: revision_conflict: validity.Validate (field=content_hash rule=content_changed)
+
+=== validation record without the declared dependency ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"validity.Validate (field=checked rule=declared_dependency_missing)","details":{"field":"checked","rule":"declared_dependency_missing"}}}
+--- stderr
+idempotency key: <id:81>
+cohivela: invalid: validity.Validate (field=checked rule=declared_dependency_missing)
+
+=== validation record of a version that does not exist ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=5 --rationale r --json
+exit: 3
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"revision_conflict","message":"validity.Validate (checked_seq=5 latest_seq=1 rule=not_latest_version)","details":{"checked_seq":"5","latest_seq":"1","rule":"not_latest_version"}}}
+--- stderr
+idempotency key: <id:82>
+cohivela: revision_conflict: validity.Validate (checked_seq=5 latest_seq=1 rule=not_latest_version)
+
+=== validation record with a result that does not exist ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result maybe --checked contract:cache-api=1 --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"validity.Validate (field=result rule=supported_uncertain_or_unsupported)","details":{"field":"result","rule":"supported_uncertain_or_unsupported"}}}
+--- stderr
+idempotency key: <id:83>
+cohivela: invalid: validity.Validate (field=result rule=supported_uncertain_or_unsupported)
+
+=== validation record by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale r --json
+exit: 4
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"forbidden","message":"validity.Validate (actor_kind=agent rule=kind_not_allowed)","details":{"actor_kind":"agent","rule":"kind_not_allowed"}}}
+--- stderr
+idempotency key: <id:84>
+cohivela: forbidden: validity.Validate (actor_kind=agent rule=kind_not_allowed)
+
+=== validation record ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale "Checked <against> v1" --idempotency-key val-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.validation.v1","idempotency_key":"val-1","id":"<id:85>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"supported","rationale":"Checked <against> v1","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":1,"content_hash":"<hash:2>"}]}
+--- stderr
+(empty)
+
+=== validation record replayed ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale "Checked <against> v1" --idempotency-key val-1 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.validation.v1","idempotency_key":"val-1","id":"<id:85>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"supported","rationale":"Checked <against> v1","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":1,"content_hash":"<hash:2>"}]}
+--- stderr
+(empty)
+
+=== brief with a supported dependency ===
+$ cohivela --workspace <id:1> --as bot brief <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.brief.v1","generated_at":"<time>","task":{"id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","created_by":{"by":"<id:9>","kind":"agent","proposed_via":""},"kind":"engineering","state":"in_review","revision":4},"subjects":[{"subject_key":"cache/engine","decision_id":"<id:48>","latest_revision":3,"accepted":{"revision_no":1,"title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"content_hash":"<hash:1>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":"Agreed <with> the benchmark"},"rejected_options":[{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":3,"status":"proposed","acknowledged":true,"what_changed":"A persistent build exists","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]},{"option_key":"none","summary":"No cache","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"too slow","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[]}],"pending":{"revision_no":3,"title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"content_hash":"<hash:4>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"},"earlier_rejection":{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":"A persistent build exists"},"validity":{"state":"current","last_validation":{"id":"<id:85>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"supported","rationale":"Checked <against> v1","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":1,"content_hash":"<hash:2>"}]},"latest_versions":[{"dependency_key":"contract:cache-api","seq":1,"content_hash":"<hash:2>"}]},"open_items":[]},{"subject_key":"queue/broker","decision_id":"<id:63>","latest_revision":2,"accepted":{"revision_no":1,"title":"Queue broker","context":"Which broker?","chosen":{"key":"nats","summary":"NATS","rationale":"Small"},"content_hash":"<hash:5>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":""},"rejected_options":[{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":2,"status":"proposed","acknowledged":false,"what_changed":"","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]}],"pending":{"revision_no":2,"title":"Queue broker, again","context":"Again","chosen":{"key":"sqs","summary":"SQS","rationale":"Managed"},"alternatives":[],"content_hash":"<hash:6>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"sqs","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"vendor lock-in"},"earlier_rejection":{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":""},"validity":{"state":"not_tracked","last_validation":null,"latest_versions":[]},"open_items":[]}],"omissions":[{"subject_key":"no/record","reason":"no_decision_record"}]}
+--- stderr
+(empty)
+
+=== dependency record with an observed time in the future ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v4 --hash <hash:8> --observed-at <time> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"<id:86>","dependency_key":"contract:cache-api","seq":2,"label":"v4","content_hash":"<hash:8>","observed_at":"<time>","source":"manual","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+idempotency key: <id:86>
+
+=== dependency record with a blank label ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label " " --hash <hash:9> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"<id:87>","dependency_key":"contract:cache-api","seq":3,"label":" ","content_hash":"<hash:9>","observed_at":"<time>","source":"manual","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+idempotency key: <id:87>
+
+=== dependency record from a file ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v2 --content-file <tmp>/contract-v2.txt --source fixture --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"<id:88>","dependency_key":"contract:cache-api","seq":4,"label":"v2","content_hash":"<hash:10>","observed_at":"<time>","source":"fixture","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+idempotency key: <id:88>
+
+=== dependency record with an observed time ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v3 --hash <hash:11> --observed-at <time> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.dependency.version.v1","idempotency_key":"<id:89>","dependency_key":"contract:cache-api","seq":5,"label":"v3","content_hash":"<hash:11>","observed_at":"<time>","source":"manual","recorded_by":"<id:12>","recorded_at":"<time>"}
+--- stderr
+idempotency key: <id:89>
+
+=== revalidation list before a scan ===
+$ cohivela --workspace <id:1> --as alice revalidation list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[]}
+--- stderr
+(empty)
+
+=== revalidation scan ===
+$ cohivela --workspace <id:1> --as svc revalidation scan --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.scan.v1","records":3,"created":1,"resolved":0,"obsolete":0}
+--- stderr
+(empty)
+
+=== revalidation scan again ===
+$ cohivela --workspace <id:1> --as alice revalidation scan --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.scan.v1","records":3,"created":0,"resolved":0,"obsolete":0}
+--- stderr
+(empty)
+
+=== revalidation list ===
+$ cohivela --workspace <id:1> --as alice revalidation list --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[{"id":"<id:90>","decision_id":"<id:48>","dependency_key":"contract:cache-api","accepted_revision_no":1,"fingerprint":"<hash:12>","validated_seq":1,"latest_seq":5,"owner_id":"<id:4>","state":"open","opened_at":"<time>","closed_at":null,"close_rule":""}]}
+--- stderr
+(empty)
+
+=== revalidation list of open items ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state open --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[{"id":"<id:90>","decision_id":"<id:48>","dependency_key":"contract:cache-api","accepted_revision_no":1,"fingerprint":"<hash:12>","validated_seq":1,"latest_seq":5,"owner_id":"<id:4>","state":"open","opened_at":"<time>","closed_at":null,"close_rule":""}]}
+--- stderr
+(empty)
+
+=== revalidation list of resolved items ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state resolved --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[]}
+--- stderr
+(empty)
+
+=== revalidation list with an empty state ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state "" --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[{"id":"<id:90>","decision_id":"<id:48>","dependency_key":"contract:cache-api","accepted_revision_no":1,"fingerprint":"<hash:12>","validated_seq":1,"latest_seq":5,"owner_id":"<id:4>","state":"open","opened_at":"<time>","closed_at":null,"close_rule":""}]}
+--- stderr
+(empty)
+
+=== revalidation list with a state that does not exist ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state bogus --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"validity.ListItems (field=state rule=open_resolved_or_obsolete)","details":{"field":"state","rule":"open_resolved_or_obsolete"}}}
+--- stderr
+cohivela: invalid: validity.ListItems (field=state rule=open_resolved_or_obsolete)
+
+=== brief with a dependency that needs revalidation ===
+$ cohivela --workspace <id:1> --as bot brief <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.brief.v1","generated_at":"<time>","task":{"id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","created_by":{"by":"<id:9>","kind":"agent","proposed_via":""},"kind":"engineering","state":"in_review","revision":4},"subjects":[{"subject_key":"cache/engine","decision_id":"<id:48>","latest_revision":3,"accepted":{"revision_no":1,"title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"content_hash":"<hash:1>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":"Agreed <with> the benchmark"},"rejected_options":[{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":3,"status":"proposed","acknowledged":true,"what_changed":"A persistent build exists","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]},{"option_key":"none","summary":"No cache","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"too slow","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[]}],"pending":{"revision_no":3,"title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"content_hash":"<hash:4>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"},"earlier_rejection":{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":"A persistent build exists"},"validity":{"state":"needs_revalidation","last_validation":{"id":"<id:85>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"supported","rationale":"Checked <against> v1","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":1,"content_hash":"<hash:2>"}]},"latest_versions":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]},"open_items":[{"id":"<id:90>","decision_id":"<id:48>","dependency_key":"contract:cache-api","accepted_revision_no":1,"fingerprint":"<hash:12>","validated_seq":1,"latest_seq":5,"owner_id":"<id:4>","state":"open","opened_at":"<time>","closed_at":null,"close_rule":""}]},{"subject_key":"queue/broker","decision_id":"<id:63>","latest_revision":2,"accepted":{"revision_no":1,"title":"Queue broker","context":"Which broker?","chosen":{"key":"nats","summary":"NATS","rationale":"Small"},"content_hash":"<hash:5>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":""},"rejected_options":[{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":2,"status":"proposed","acknowledged":false,"what_changed":"","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]}],"pending":{"revision_no":2,"title":"Queue broker, again","context":"Again","chosen":{"key":"sqs","summary":"SQS","rationale":"Managed"},"alternatives":[],"content_hash":"<hash:6>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"sqs","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"vendor lock-in"},"earlier_rejection":{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":""},"validity":{"state":"not_tracked","last_validation":null,"latest_versions":[]},"open_items":[]}],"omissions":[{"subject_key":"no/record","reason":"no_decision_record"}]}
+--- stderr
+(empty)
+
+=== validation record of the latest versions ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result uncertain --checked contract:cache-api=5 --rationale "Checked again" --idempotency-key val-2 --json
+exit: 0
+--- stdout
+{"schema":"cohivela.validation.v1","idempotency_key":"val-2","id":"<id:91>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"uncertain","rationale":"Checked again","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]}
+--- stderr
+(empty)
+
+=== revalidation scan resolves the item ===
+$ cohivela --workspace <id:1> --as alice revalidation scan --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.scan.v1","records":3,"created":0,"resolved":1,"obsolete":0}
+--- stderr
+(empty)
+
+=== revalidation list of resolved items after the scan ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state resolved --json
+exit: 0
+--- stdout
+{"schema":"cohivela.revalidation.items.v1","items":[{"id":"<id:90>","decision_id":"<id:48>","dependency_key":"contract:cache-api","accepted_revision_no":1,"fingerprint":"<hash:12>","validated_seq":1,"latest_seq":5,"owner_id":"<id:4>","state":"resolved","opened_at":"<time>","closed_at":"<time>","close_rule":"validated"}]}
+--- stderr
+(empty)
+
+=== brief ===
+$ cohivela --workspace <id:1> --as bot brief <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.brief.v1","generated_at":"<time>","task":{"id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","created_by":{"by":"<id:9>","kind":"agent","proposed_via":""},"kind":"engineering","state":"in_review","revision":4},"subjects":[{"subject_key":"cache/engine","decision_id":"<id:48>","latest_revision":3,"accepted":{"revision_no":1,"title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"content_hash":"<hash:1>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":"Agreed <with> the benchmark"},"rejected_options":[{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":3,"status":"proposed","acknowledged":true,"what_changed":"A persistent build exists","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]},{"option_key":"none","summary":"No cache","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"too slow","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[]}],"pending":{"revision_no":3,"title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"content_hash":"<hash:4>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"},"earlier_rejection":{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":"A persistent build exists"},"validity":{"state":"uncertain","last_validation":{"id":"<id:91>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"uncertain","rationale":"Checked again","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]},"latest_versions":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]},"open_items":[]},{"subject_key":"queue/broker","decision_id":"<id:63>","latest_revision":2,"accepted":{"revision_no":1,"title":"Queue broker","context":"Which broker?","chosen":{"key":"nats","summary":"NATS","rationale":"Small"},"content_hash":"<hash:5>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":""},"rejected_options":[{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":2,"status":"proposed","acknowledged":false,"what_changed":"","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]}],"pending":{"revision_no":2,"title":"Queue broker, again","context":"Again","chosen":{"key":"sqs","summary":"SQS","rationale":"Managed"},"alternatives":[],"content_hash":"<hash:6>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"sqs","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"vendor lock-in"},"earlier_rejection":{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":""},"validity":{"state":"not_tracked","last_validation":null,"latest_versions":[]},"open_items":[]}],"omissions":[{"subject_key":"no/record","reason":"no_decision_record"}]}
+--- stderr
+(empty)
+
+=== brief by a human ===
+$ cohivela --workspace <id:1> --as alice brief <id:39> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.brief.v1","generated_at":"<time>","task":{"id":"<id:39>","title":"Reserve IPs","objective":"Implement reservation","created_by":{"by":"<id:9>","kind":"agent","proposed_via":""},"kind":"engineering","state":"in_review","revision":4},"subjects":[{"subject_key":"cache/engine","decision_id":"<id:48>","latest_revision":3,"accepted":{"revision_no":1,"title":"Cache engine","context":"Which cache? <fast> & cheap","chosen":{"key":"redis","summary":"Use Redis: fast & <simple>","rationale":"Latency & simplicity"},"content_hash":"<hash:1>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":"Agreed <with> the benchmark"},"rejected_options":[{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":3,"status":"proposed","acknowledged":true,"what_changed":"A persistent build exists","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]},{"option_key":"none","summary":"No cache","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"too slow","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[]}],"pending":{"revision_no":3,"title":"Cache engine, reconsidered","context":"Reconsidered","chosen":{"key":"memcached","summary":"Memcached with persistence","rationale":"Now persistent"},"alternatives":[],"content_hash":"<hash:4>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"memcached","acknowledged":true,"matched_revision_no":2,"matched_source":"rejected_revision","earlier_reason":"No: restarts lose data <still>"},"earlier_rejection":{"option_key":"memcached","summary":"Memcached after all","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"No: restarts lose data <still>","reason_by":{"by":"<id:4>","kind":"human","proposed_via":""},"revision_no":2,"source":"rejected_revision","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":"A persistent build exists"},"validity":{"state":"uncertain","last_validation":{"id":"<id:91>","decision_id":"<id:48>","revision_no":1,"content_hash":"<hash:1>","result":"uncertain","rationale":"Checked again","validated_by":"<id:4>","validated_at":"<time>","checks":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]},"latest_versions":[{"dependency_key":"contract:cache-api","seq":5,"content_hash":"<hash:11>"}]},"open_items":[]},{"subject_key":"queue/broker","decision_id":"<id:63>","latest_revision":2,"accepted":{"revision_no":1,"title":"Queue broker","context":"Which broker?","chosen":{"key":"nats","summary":"NATS","rationale":"Small"},"content_hash":"<hash:5>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":""},"rejected_options":[{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[{"revision_no":2,"status":"proposed","acknowledged":false,"what_changed":"","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"}}]}],"pending":{"revision_no":2,"title":"Queue broker, again","context":"Again","chosen":{"key":"sqs","summary":"SQS","rationale":"Managed"},"alternatives":[],"content_hash":"<hash:6>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reproposal":{"option_key":"sqs","acknowledged":false,"matched_revision_no":1,"matched_source":"alternative","earlier_reason":"vendor lock-in"},"earlier_rejection":{"option_key":"sqs","summary":"SQS","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"vendor lock-in","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>"},"what_changed":""},"validity":{"state":"not_tracked","last_validation":null,"latest_versions":[]},"open_items":[]}],"omissions":[{"subject_key":"no/record","reason":"no_decision_record"}]}
+--- stderr
+(empty)
+
+=== brief with hostile text ===
+$ cohivela --workspace <id:1> --as bot brief <id:41> --json
+exit: 0
+--- stdout
+{"schema":"cohivela.brief.v1","generated_at":"<time>","task":{"id":"<id:41>","title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","objective":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","created_by":{"by":"<id:4>","kind":"human","proposed_via":""},"kind":"research","state":"blocked","revision":3},"subjects":[{"subject_key":"hostile/subject","decision_id":"<id:66>","latest_revision":1,"accepted":{"revision_no":1,"title":"Hostile \u001b[31mred\u001b[0m <b>&amp;</b>\tTab \u202Egnp.exe é 日本","context":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","chosen":{"key":"evil","summary":"Summary \u2066isolate\u2069 <script>&","rationale":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]"},"content_hash":"<hash:7>","proposal":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"accepted_by":"<id:4>","accepted_at":"<time>","reason":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]"},"rejected_options":[{"option_key":"other","summary":"Summary \u2066isolate\u2069 <script>&","summary_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"reason":"Line one\nLine two\u200B with a zero-width space\r\nforged: [by human <id:40>]","reason_by":{"by":"<id:9>","kind":"agent","proposed_via":"agent"},"revision_no":1,"source":"alternative","decided_by":"<id:4>","decided_at":"<time>","reconsiderations":[]}],"pending":null,"validity":{"state":"not_tracked","last_validation":null,"latest_versions":[]},"open_items":[]}],"omissions":[]}
+--- stderr
+(empty)
+
+=== brief of a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot brief <id:92> --json
+exit: 5
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"not_found","message":"task.GetTx (task_id=<id:92>)","details":{"task_id":"<id:92>"}}}
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:92>)
+
+=== doctor ===
+$ cohivela doctor --json
+exit: 0
+--- stdout
+postgres: ok (server_version=<version>)
+--- stderr
+(empty)
+
+=== migrate up ===
+$ cohivela migrate up --json
+exit: 0
+--- stdout
+schema is up to date
+--- stderr
+(empty)
+
+=== migrate status, migrations collapsed ===
+$ cohivela migrate status --json
+exit: 0
+--- stdout
+applied  <migration>  <time>
+--- stderr
+(empty)
+
+=== doctor with a database that is not there ===
+$ cohivela doctor --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.Doctor","details":{}}}
+--- stderr
+cohivela: unavailable: app.Doctor
+
+=== a command with a database that is not there ===
+$ cohivela --workspace <id:1> --as alice principal list --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.New","details":{}}}
+--- stderr
+cohivela: unavailable: app.New
+
+=== a keyed command with a database that is not there ===
+$ cohivela --workspace <id:1> --as alice principal add x --kind agent --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.New","details":{}}}
+--- stderr
+cohivela: unavailable: app.New
+
+=== migrate up with a database that is not there ===
+$ cohivela migrate up --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.MigrateUp","details":{}}}
+--- stderr
+cohivela: unavailable: app.MigrateUp
+
+=== migrate status with a database that is not there ===
+$ cohivela migrate status --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.MigrateStatus","details":{}}}
+--- stderr
+cohivela: unavailable: app.MigrateStatus
+
+=== workspace create with a database that is not there ===
+$ cohivela workspace create x --name N --first-human h --json
+exit: 1
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"unavailable","message":"app.New","details":{}}}
+--- stderr
+cohivela: unavailable: app.New
+
+=== doctor with a URL that cannot be read ===
+$ cohivela doctor --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"app.Doctor (rule=malformed variable=COHIVELA_DATABASE_URL)","details":{"rule":"malformed","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: app.Doctor (rule=malformed variable=COHIVELA_DATABASE_URL)
+
+=== a command with a URL that cannot be read ===
+$ cohivela --workspace w --as a task show <id:93> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"app.New (rule=malformed variable=COHIVELA_DATABASE_URL)","details":{"rule":"malformed","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: app.New (rule=malformed variable=COHIVELA_DATABASE_URL)

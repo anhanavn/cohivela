@@ -121,6 +121,7 @@ func TestDecodeJSONIsStrict(t *testing.T) {
 		{"a high surrogate before a newline escape and the digits of a low one", "application/json", `{"title":"\ud83d\ndc00"}`, "malformed"},
 		{"a high surrogate before text that ends like an escape of a low one", "application/json", `{"title":"\ud83dxudc00"}`, "malformed"},
 		{"a high surrogate before a fake escape in a member name", "application/json", `{"title":"t","extra":{"k\ud83d\\dc00":"v"}}`, "malformed"},
+		{"a high surrogate before a newline escape and the digits of a low one in a member name", "application/json", `{"title":"t","extra":{"k\ud83d\ndc00":"v"}}`, "malformed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -14,10 +14,11 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/anhanavn/cohivela/internal/adapter/client"
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
-	"github.com/anhanavn/cohivela/internal/decision"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
@@ -38,6 +39,8 @@ const (
 const Usage = `usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -73,6 +76,8 @@ validity:
 	revalidation scan
 	revalidation list [--state open|resolved|obsolete]
 	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
 `
 
 // doctorTimeout bounds the whole doctor check so an unreachable host never hangs the CLI.
@@ -97,8 +102,8 @@ var commands = map[string]func(*cmd, []string) error{
 	"task subject":       taskSubject,
 	"decision propose":   decisionPropose,
 	"decision show":      decisionShow,
-	"decision accept":    decisionDecide(decision.OutcomeAccept),
-	"decision reject":    decisionDecide(decision.OutcomeReject),
+	"decision accept":    decisionDecide(outcomeAccept),
+	"decision reject":    decisionDecide(outcomeReject),
 	"dependency declare": dependencyDeclare,
 	"dependency record":  dependencyRecord,
 	"validation record":  validationRecord,
@@ -116,6 +121,12 @@ func taskSubject(c *cmd, args []string) error {
 // Run executes one command and returns the process exit code. It writes only
 // to stdout and stderr, so tests drive it without a process.
 func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer) int {
+	return run(ctx, cfg, args, stdout, stderr, nil)
+}
+
+// run is Run with the backend of the commands that a test replaces; nil is the
+// local backend, which works on the database.
+func run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer, be backend) int {
 	g, args, err := splitGlobals(args, cfg)
 	if err != nil {
 		return report(stdout, stderr, g.json, err)
@@ -127,31 +138,46 @@ func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 		fmt.Fprint(stderr, Usage)
 		return ExitUsage
 	}
-	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr}
-	defer func() {
-		if c.svc != nil {
-			c.svc.Close()
-		}
-	}()
+	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr, be: be}
+	defer c.close()
+	// The checks of 09 §9.6 run in this order, before anything is sent, opened or
+	// listened on: the global flags (above), the local-only commands and the actor
+	// rule (gate), the command's own flags (its handler), then the settings (the
+	// backend, when the handler first calls it).
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, Usage)
 		return ExitOK
 	case "doctor":
-		err = doctor(ctx, cfg, args[1:], stdout)
+		if err = c.gate("doctor"); err == nil {
+			err = doctor(ctx, cfg, args[1:], stdout)
+		}
 	case "migrate":
-		err = migrate(ctx, cfg, args[1:], stdout)
+		if err = c.gate("migrate"); err == nil {
+			err = migrate(ctx, cfg, args[1:], stdout)
+		}
 	case "serve":
-		err = serve(ctx, cfg, args[1:], stderr)
+		if err = c.gate("serve"); err == nil {
+			err = serve(ctx, cfg, args[1:], stderr)
+		}
 	case "brief":
-		err = briefGet(c, args[1:])
+		if err = c.gate("brief"); err == nil {
+			err = briefGet(c, args[1:])
+		}
+	case "whoami":
+		if err = c.gate("whoami"); err == nil {
+			err = whoami(c, args[1:])
+		}
 	default:
-		handler, ok := commands[strings.Join(args[:min(2, len(args))], " ")]
+		name := strings.Join(args[:min(2, len(args))], " ")
+		handler, ok := commands[name]
 		if !ok {
-			err = usageError("unknown command %q", strings.Join(args[:min(2, len(args))], " "))
+			err = usageError("unknown command %q", name)
 			break
 		}
-		err = handler(c, args[2:])
+		if err = c.gate(name); err == nil {
+			err = handler(c, args[2:])
+		}
 	}
 	if err != nil {
 		return report(stdout, stderr, g.json, err)
@@ -220,10 +246,13 @@ func report(stdout, stderr io.Writer, asJSON bool, err error) int {
 	var doc wire.Error
 	code := ExitFailure
 	var e *errs.Error
+	var se *client.ServerError
 	switch {
 	case errors.Is(err, errUsage):
 		fmt.Fprintf(stderr, "cohivela: %s\n\n%s", err, Usage)
 		doc, code = wire.NewError("usage", err.Error(), nil), ExitUsage
+	case errors.As(err, &se): // before errs.Error: the client wraps the server's document in a kind
+		doc, code = reportServerError(stderr, se)
 	case errors.As(err, &e):
 		fmt.Fprintf(stderr, "cohivela: %s: %s\n", e.Kind, e.Message())
 		doc, code = wire.FromErr(e), exitCode(e.Kind)
@@ -235,6 +264,31 @@ func report(stdout, stderr io.Writer, asJSON bool, err error) int {
 		_ = json.NewEncoder(stdout).Encode(doc) // stdout is the caller's; a failed write leaves the exit code as the signal
 	}
 	return code
+}
+
+// serverMessageLimit is how many characters of a server's error message stderr shows
+// (09 §9.6, Answers and errors).
+const serverMessageLimit = 1024
+
+// reportServerError prints an error document the server wrote, as the CLI prints
+// its own, and returns the document for --json and the exit code of its kind. The
+// code, the message and the details are the server's (GO-CLI-03). On stderr the
+// message is escaped like a short field and cut at serverMessageLimit characters,
+// since in remote mode it comes from the network; the document keeps it as the
+// server wrote it, and JSON escapes control characters itself. A 500 has the code
+// internal and no kind: it stays "internal: unexpected error", whatever it said.
+func reportServerError(stderr io.Writer, se *client.ServerError) (wire.Error, int) {
+	if se.Body.Code == "internal" {
+		fmt.Fprintln(stderr, "cohivela: internal: unexpected error")
+		return wire.NewError("internal", "unexpected error", nil), ExitFailure
+	}
+	message := se.Body.Message
+	if utf8.RuneCountInString(message) > serverMessageLimit {
+		message = string([]rune(message)[:serverMessageLimit])
+	}
+	// The client has checked that the code is one of the kinds the status allows.
+	fmt.Fprintf(stderr, "cohivela: %s: %s\n", se.Body.Code, short(message))
+	return wire.Error{Schema: "cohivela.error.v1", Error: se.Body}, exitCode(errs.Kind(se.Body.Code))
 }
 
 // exitCode is the single mapping from error kind to exit code (GO-CLI-02).

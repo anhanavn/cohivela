@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 1. **Capture.** An agent or a person proposes a decision for a subject, such as `contract:reserve-ip`: the chosen option with its rationale, and every alternative that was rejected, each with a reason.
-2. **Decide.** A human accepts or rejects that exact revision. The decision is bound to the revision's content hash, so it can never silently apply to edited text. Agent principals cannot decide; in local mode this relies on the operating-system user, and server mode enforces it with authentication: over its HTTP API an agent token cannot accept, reject, declare or validate (see the [trust model](architecture/07-cross-cutting.md#71-trust-model); the CLI's remote mode and MCP, its clients, are not built yet).
+2. **Decide.** A human accepts or rejects that exact revision. The decision is bound to the revision's content hash, so it can never silently apply to edited text. Agent principals cannot decide; in local mode this relies on the operating-system user, and server mode enforces it with authentication: over its HTTP API an agent token cannot accept, reject, declare or validate (see the [trust model](architecture/07-cross-cutting.md#71-trust-model); of its clients, the CLI's remote mode with an agent token is built, and `cohivela login` for people and MCP are not).
 3. **Validate.** A human records that the decision holds against specific versions of what it depends on, such as an API contract.
 4. **Revalidate.** When a newer version of a dependency is recorded, the decision shows *needs revalidation* and its owner gets exactly one item for that change.
 5. **Brief.** An agent starting a task reads a brief with the accepted decisions, the rejected alternatives and their reasons, and the current validity of each.
@@ -76,7 +76,7 @@ Agents read the same brief as one JSON document with `--json`.
 
 ## Architecture
 
-One Go binary (`cohivela`) with a CLI and an HTTP API, both calling the same application services over PostgreSQL. In server mode the CLI's remote mode and an MCP server for agents are clients of the HTTP API, with no database access of their own (not built yet).
+One Go binary (`cohivela`) with a CLI and an HTTP API, both calling the same application services over PostgreSQL. In server mode the CLI's remote mode (built for agent and service tokens; `cohivela login` for people is not) and an MCP server for agents (not built yet) are clients of the HTTP API, with no database access of their own.
 
 | Read | For |
 |---|---|
@@ -142,6 +142,20 @@ cohivela decision propose contract:reserve-ip --as agent-a --expected-latest-rev
 
 `workspace create` also takes `--first-human-issuer` and `--first-human-subject`, which link the first human to an OIDC identity for [server mode](architecture/09-server-mode.md#93-identities-and-credentials); the story above does not need them. `cohivela --help` lists every command. `test/e2e` runs this story, including the deliberate reconsideration, as a test.
 
+### Remote mode with a token
+
+An agent or a script can use a server instead of the database. Set `COHIVELA_SERVER_URL` (`https`, or `http` on a loopback IP literal such as `127.0.0.1`), `COHIVELA_WORKSPACE` and `COHIVELA_TOKEN`, the `chv_` token that a person issued with `token issue`. No database URL is needed, and none is opened.
+
+```sh
+export COHIVELA_SERVER_URL=https://cohivela.example.com COHIVELA_WORKSPACE=demo
+export COHIVELA_TOKEN=chv_<token>   # a placeholder: the real secret is shown once by `token issue`
+cohivela whoami                     # target output: agent-a (agent) in workspace demo
+cohivela brief <task-id>
+cohivela decision show contract:reserve-ip
+```
+
+The commands, flags, text and `--json` documents are the same as in local mode, with the [differences](architecture/09-server-mode.md#answers-and-errors) the design lists. `--as` and `COHIVELA_ACTOR` are usage errors, because the token names the actor, and so are `workspace create`, `migrate`, `doctor` and `serve`, which work on the database. The server refuses an agent token on the commands only a person may run, such as `decision accept`, `decision reject`, `dependency declare` and `validation record`, with `forbidden` (exit code 4). A person cannot use the CLI in remote mode yet: `cohivela login` is not built, so without `COHIVELA_TOKEN` a command is `unauthenticated` (exit code 6) and sends nothing. Until then a person uses local mode, which verifies no one, or the HTTP API with an ID token.
+
 ## Roadmap
 
 Early and subject to change.
@@ -149,7 +163,7 @@ Early and subject to change.
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1 Walking skeleton** | Headless core and CLI: workspaces, tasks, decision records with alternatives, exact-revision human decisions, validations, revalidation, briefs, re-proposal flags | Done (local mode) |
-| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for decisions and changes of authority, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, `cohivela serve` with every route of the HTTP API, OIDC ID-token verification and step-up done; the CLI's remote mode and MCP are not |
+| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for decisions and changes of authority, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, `cohivela serve` with every route of the HTTP API, OIDC ID-token verification, step-up and the CLI's remote mode with agent and service tokens done; `cohivela login` and MCP are not |
 | **Later: agent access** | Search and listing tools, import of existing ADR and spec Markdown | Planned |
 | **Later: durable execution** | Worker, durable jobs, schedules, governed automations | Planned |
 

@@ -1,17 +1,15 @@
 package cli
 
 import (
-	"fmt"
-	"io"
-
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
-	"github.com/anhanavn/cohivela/internal/task"
-	"github.com/anhanavn/cohivela/internal/tenancy"
 )
+
+// defaultTaskKind is the kind of a task created without --kind (03 §3.5).
+const defaultTaskKind = "engineering"
 
 func workspaceCreate(c *cmd, args []string) error {
 	f := newFlags("workspace create")
@@ -30,21 +28,13 @@ func workspaceCreate(c *cmd, args []string) error {
 	if err := checkFirstHumanIdentity(c.cfg, *issuer, *subject); err != nil {
 		return err
 	}
-	s, err := c.services()
+	// It works on the database whatever the mode, and has no request document.
+	r, err := c.localBackend().createWorkspace(c.ctx, workspaceSpec{slug: pos[0], name: *name, firstHuman: *first, firstHumanName: *display,
+		firstHumanIssuer: *issuer, firstHumanSubject: *subject})
 	if err != nil {
 		return err
 	}
-	r, err := s.Tenancy.CreateWorkspace(c.ctx, tenancy.CreateWorkspaceInput{Slug: pos[0], Name: *name, FirstHumanHandle: *first,
-		FirstHumanDisplayName: *display, FirstHumanIssuer: *issuer, FirstHumanSubject: *subject})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewWorkspaceCreated(r), func(w io.Writer) {
-		fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", escape(r.Workspace.Slug), r.Workspace.ID, escape(r.FirstHuman.Handle), r.FirstHuman.ID)
-		if i := r.FirstHumanIdentity; i != nil {
-			fmt.Fprintf(w, "%s linked to %s %s\n", escape(r.FirstHuman.Handle), escape(i.Issuer), escape(i.Subject))
-		}
-	})
+	return emit(c, document[wire.WorkspaceCreated]{Doc: r}, workspaceText)
 }
 
 // checkFirstHumanIdentity refuses, before any database work, an issuer given
@@ -74,39 +64,22 @@ func principalAdd(c *cmd, args []string) error {
 	if err := required("principal add", map[string]string{"kind": *kind}); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().addPrincipal(c.ctx, c.key, wire.AddPrincipalRequest{Handle: pos[0], Kind: *kind, DisplayName: *display})
 	if err != nil {
 		return err
 	}
-	key := c.key()
-	p, err := s.Tenancy.AddPrincipal(c.ctx, actor, tenancy.AddPrincipalInput{Handle: pos[0], DisplayName: *display, Kind: tenancy.Kind(*kind), IdempotencyKey: key})
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewPrincipal(p, key), func(w io.Writer) { fmt.Fprintf(w, "principal %s (%s) added (id %s)\n", escape(p.Handle), p.Kind, p.ID) })
+	return emit(c, d, principalAddedText)
 }
 
 func principalList(c *cmd, args []string) error {
 	if _, err := newFlags("principal list").parse(args, 0); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().listPrincipals(c.ctx)
 	if err != nil {
 		return err
 	}
-	ps, err := s.Tenancy.ListPrincipals(c.ctx, actor)
-	if err != nil {
-		return err
-	}
-	return c.print(wire.NewPrincipals(ps), func(w io.Writer) {
-		for _, p := range ps {
-			state := ""
-			if p.DisabledAt != nil {
-				state = " (disabled)"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s%s\n", escape(p.Handle), p.Kind, p.ID, state)
-		}
-	})
+	return emit(c, d, principalsText)
 }
 
 func parseID(op, field, s string) (uuid.UUID, error) {
@@ -117,18 +90,11 @@ func parseID(op, field, s string) (uuid.UUID, error) {
 	return id, nil
 }
 
-func printTask(c *cmd, t task.Task, key string) error {
-	return c.print(wire.NewTask(t, key), func(w io.Writer) {
-		fmt.Fprintf(w, "task %s\n  title: %s\n  state: %s (revision %d; pass --expected-revision %d to move it)\n  kind: %s\n",
-			t.ID, escape(t.Title), t.State, t.Revision, t.Revision, t.Kind)
-	})
-}
-
 func taskCreate(c *cmd, args []string) error {
 	f := newFlags("task create")
 	title := f.String("title", "", "title")
 	objective := f.String("objective", "", "objective")
-	kind := f.String("kind", string(task.KindEngineering), "engineering, research, operations or other")
+	kind := f.String("kind", defaultTaskKind, "engineering, research, operations or other")
 	owner := f.String("owner", "", "owner handle (a human)")
 	assignee := f.String("assignee", "", "assignee handle")
 	if _, err := f.parse(args, 0); err != nil {
@@ -137,28 +103,11 @@ func taskCreate(c *cmd, args []string) error {
 	if err := required("task create", map[string]string{"title": *title, "objective": *objective, "owner": *owner}); err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().createTask(c.ctx, c.key, wire.CreateTaskRequest{Title: *title, Objective: *objective, Owner: *owner, Kind: kind, Assignee: *assignee})
 	if err != nil {
 		return err
 	}
-	ownerID, err := c.principalID(s, actor, *owner)
-	if err != nil {
-		return err
-	}
-	in := task.CreateInput{Title: *title, Objective: *objective, Kind: task.Kind(*kind), OwnerID: ownerID}
-	if *assignee != "" {
-		id, err := c.principalID(s, actor, *assignee)
-		if err != nil {
-			return err
-		}
-		in.AssigneeID = &id
-	}
-	in.IdempotencyKey = c.key()
-	t, err := s.Tasks.Create(c.ctx, actor, in)
-	if err != nil {
-		return err
-	}
-	return printTask(c, t, in.IdempotencyKey)
+	return emit(c, d, taskText)
 }
 
 func taskShow(c *cmd, args []string) error {
@@ -170,15 +119,11 @@ func taskShow(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().getTask(c.ctx, id)
 	if err != nil {
 		return err
 	}
-	t, err := s.Tasks.Get(c.ctx, actor, id)
-	if err != nil {
-		return err
-	}
-	return printTask(c, t, "")
+	return emit(c, d, taskText)
 }
 
 func taskMove(c *cmd, args []string) error {
@@ -200,15 +145,12 @@ func taskMove(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	expectedRevision := int64(rev)
+	d, err := c.backend().transitionTask(c.ctx, id, wire.TransitionTaskRequest{State: pos[1], ExpectedRevision: &expectedRevision, Reason: *reason})
 	if err != nil {
 		return err
 	}
-	t, err := s.Tasks.Transition(c.ctx, actor, task.TransitionInput{TaskID: id, To: task.State(pos[1]), ExpectedRevision: int64(rev), Reason: *reason})
-	if err != nil {
-		return err
-	}
-	return printTask(c, t, "")
+	return emit(c, d, taskText)
 }
 
 func taskSubjectAdd(c *cmd, args []string) error {
@@ -220,13 +162,9 @@ func taskSubjectAdd(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	s, actor, err := c.actor()
+	d, err := c.backend().addTaskSubject(c.ctx, id, c.key, wire.AddTaskSubjectRequest{SubjectKey: pos[1]})
 	if err != nil {
 		return err
 	}
-	key := c.key()
-	if err := s.Tasks.AddSubject(c.ctx, actor, task.AddSubjectInput{TaskID: id, SubjectKey: pos[1], IdempotencyKey: key}); err != nil {
-		return err
-	}
-	return c.print(wire.NewDone(key), func(w io.Writer) { fmt.Fprintf(w, "task %s depends on %s\n", id, escape(pos[1])) })
+	return emit(c, d, taskSubjectAddedText(id, pos[1]))
 }

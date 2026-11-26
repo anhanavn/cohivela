@@ -1,0 +1,1466 @@
+=== no command ===
+$ cohivela --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: no command","details":{}}}
+--- stderr
+cohivela: usage: no command
+
+<usage>
+
+=== help word ===
+$ cohivela help --json
+exit: 0
+--- stdout
+usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
+global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
+(--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
+
+operator:
+	doctor				check that Cohivela can reach its database
+	migrate up | status		apply or list database migrations (owner role)
+	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*, COHIVELA_OIDC_*, COHIVELA_STEP_UP_MAX_AGE)
+setup:
+	workspace create <slug> --name --first-human <handle> [--first-human-name]
+		[--first-human-issuer <url> --first-human-subject <sub>]
+	principal add <handle> --kind human|agent|service [--name]
+	principal list
+	principal disable <handle> --reason
+	identity link <handle> --issuer <url> --subject <sub>
+	token issue <agent-or-service-handle> --label [--expires-in 90d]
+	token list
+	token revoke <token-id>
+tasks:
+	task create --title --objective --owner <handle> [--kind] [--assignee <handle>]
+	task show <task-id>
+	task move <task-id> <state> --expected-revision <n> [--reason]
+	task subject add <task-id> <subject-key>
+decisions:
+	decision propose <subject> --title --context --choose key:summary --rationale
+		--expected-latest-revision <n> [--alt key:summary:reason]... [--ref label=url]...
+		[--owner <handle>] [--reconsider --what-changed]
+	decision show <subject> [--revision <n>]
+	decision accept <subject> --revision <n> --hash <hex> [--reason]
+	decision reject <subject> --revision <n> --hash <hex> --reason
+validity:
+	dependency declare <subject> <dependency-key>
+	dependency record <dependency-key> --label (--hash <hex> | --content-file <path>) [--observed-at] [--source]
+	validation record <subject> --revision <n> --hash <hex> --result supported|uncertain|unsupported
+		--checked <dependency>=<seq>... --rationale
+	revalidation scan
+	revalidation list [--state open|resolved|obsolete]
+	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+--- stderr
+(empty)
+
+=== help flag ===
+$ cohivela --help --json
+exit: 0
+--- stdout
+usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
+global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
+(--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
+
+operator:
+	doctor				check that Cohivela can reach its database
+	migrate up | status		apply or list database migrations (owner role)
+	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*, COHIVELA_OIDC_*, COHIVELA_STEP_UP_MAX_AGE)
+setup:
+	workspace create <slug> --name --first-human <handle> [--first-human-name]
+		[--first-human-issuer <url> --first-human-subject <sub>]
+	principal add <handle> --kind human|agent|service [--name]
+	principal list
+	principal disable <handle> --reason
+	identity link <handle> --issuer <url> --subject <sub>
+	token issue <agent-or-service-handle> --label [--expires-in 90d]
+	token list
+	token revoke <token-id>
+tasks:
+	task create --title --objective --owner <handle> [--kind] [--assignee <handle>]
+	task show <task-id>
+	task move <task-id> <state> --expected-revision <n> [--reason]
+	task subject add <task-id> <subject-key>
+decisions:
+	decision propose <subject> --title --context --choose key:summary --rationale
+		--expected-latest-revision <n> [--alt key:summary:reason]... [--ref label=url]...
+		[--owner <handle>] [--reconsider --what-changed]
+	decision show <subject> [--revision <n>]
+	decision accept <subject> --revision <n> --hash <hex> [--reason]
+	decision reject <subject> --revision <n> --hash <hex> --reason
+validity:
+	dependency declare <subject> <dependency-key>
+	dependency record <dependency-key> --label (--hash <hex> | --content-file <path>) [--observed-at] [--source]
+	validation record <subject> --revision <n> --hash <hex> --result supported|uncertain|unsupported
+		--checked <dependency>=<seq>... --rationale
+	revalidation scan
+	revalidation list [--state open|resolved|obsolete]
+	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+--- stderr
+(empty)
+
+=== short help flag ===
+$ cohivela -h --json
+exit: 0
+--- stdout
+usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
+global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
+(--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
+
+operator:
+	doctor				check that Cohivela can reach its database
+	migrate up | status		apply or list database migrations (owner role)
+	serve				run the HTTP API (server mode; settings in COHIVELA_HTTP_*, COHIVELA_TLS_*, COHIVELA_OIDC_*, COHIVELA_STEP_UP_MAX_AGE)
+setup:
+	workspace create <slug> --name --first-human <handle> [--first-human-name]
+		[--first-human-issuer <url> --first-human-subject <sub>]
+	principal add <handle> --kind human|agent|service [--name]
+	principal list
+	principal disable <handle> --reason
+	identity link <handle> --issuer <url> --subject <sub>
+	token issue <agent-or-service-handle> --label [--expires-in 90d]
+	token list
+	token revoke <token-id>
+tasks:
+	task create --title --objective --owner <handle> [--kind] [--assignee <handle>]
+	task show <task-id>
+	task move <task-id> <state> --expected-revision <n> [--reason]
+	task subject add <task-id> <subject-key>
+decisions:
+	decision propose <subject> --title --context --choose key:summary --rationale
+		--expected-latest-revision <n> [--alt key:summary:reason]... [--ref label=url]...
+		[--owner <handle>] [--reconsider --what-changed]
+	decision show <subject> [--revision <n>]
+	decision accept <subject> --revision <n> --hash <hex> [--reason]
+	decision reject <subject> --revision <n> --hash <hex> --reason
+validity:
+	dependency declare <subject> <dependency-key>
+	dependency record <dependency-key> --label (--hash <hex> | --content-file <path>) [--observed-at] [--source]
+	validation record <subject> --revision <n> --hash <hex> --result supported|uncertain|unsupported
+		--checked <dependency>=<seq>... --rationale
+	revalidation scan
+	revalidation list [--state open|resolved|obsolete]
+	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+--- stderr
+(empty)
+
+=== unknown command ===
+$ cohivela frobnicate --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown command \"frobnicate\"","details":{}}}
+--- stderr
+cohivela: usage: unknown command "frobnicate"
+
+<usage>
+
+=== unknown verb ===
+$ cohivela decision frobnicate --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown command \"decision frobnicate\"","details":{}}}
+--- stderr
+cohivela: usage: unknown command "decision frobnicate"
+
+<usage>
+
+=== noun without a verb ===
+$ cohivela decision --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown command \"decision\"","details":{}}}
+--- stderr
+cohivela: usage: unknown command "decision"
+
+<usage>
+
+=== unknown command with html characters ===
+$ cohivela "<a&b>" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown command \"\u003ca\u0026b\u003e\"","details":{}}}
+--- stderr
+cohivela: usage: unknown command "<a&b>"
+
+<usage>
+
+=== unknown command with a newline ===
+$ cohivela "a\nb" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown command \"a\\nb\"","details":{}}}
+--- stderr
+cohivela: usage: unknown command "a\nb"
+
+<usage>
+
+=== task subject without a verb ===
+$ cohivela task subject --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown task subject command; want: task subject add","details":{}}}
+--- stderr
+cohivela: usage: unknown task subject command; want: task subject add
+
+<usage>
+
+=== task subject with another verb ===
+$ cohivela task subject remove x y --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown task subject command; want: task subject add","details":{}}}
+--- stderr
+cohivela: usage: unknown task subject command; want: task subject add
+
+<usage>
+
+=== json given a value ===
+$ cohivela --json=1 principal list --json
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: usage: --json takes no value
+
+<usage>
+
+=== as without a value ===
+$ cohivela principal list --as --json
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)
+
+=== workspace without a value ===
+$ cohivela principal list --workspace --json
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: cli.actor (flag=--as rule=required variable=COHIVELA_ACTOR)
+
+=== idempotency key without a value ===
+$ cohivela principal list --idempotency-key --json
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)
+
+=== no workspace and no actor ===
+$ cohivela principal list --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)","details":{"flag":"--workspace","rule":"required","variable":"COHIVELA_WORKSPACE"}}}
+--- stderr
+cohivela: invalid: cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)
+
+=== no workspace ===
+$ cohivela --as a principal list --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)","details":{"flag":"--workspace","rule":"required","variable":"COHIVELA_WORKSPACE"}}}
+--- stderr
+cohivela: invalid: cli.actor (flag=--workspace rule=required variable=COHIVELA_WORKSPACE)
+
+=== no actor ===
+$ cohivela --workspace w principal list --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.actor (flag=--as rule=required variable=COHIVELA_ACTOR)","details":{"flag":"--as","rule":"required","variable":"COHIVELA_ACTOR"}}}
+--- stderr
+cohivela: invalid: cli.actor (flag=--as rule=required variable=COHIVELA_ACTOR)
+
+=== flag errors come before the actor rule ===
+$ cohivela task show not-a-uuid --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.task (field=task_id rule=uuid)
+
+=== global flags may follow the command ===
+$ cohivela principal list --workspace w --as a --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== doctor with an argument ===
+$ cohivela doctor x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: doctor takes no arguments","details":{}}}
+--- stderr
+cohivela: usage: doctor takes no arguments
+
+<usage>
+
+=== doctor without a database url ===
+$ cohivela doctor --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== migrate without an argument ===
+$ cohivela migrate --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: migrate needs exactly one of: up, status","details":{}}}
+--- stderr
+cohivela: usage: migrate needs exactly one of: up, status
+
+<usage>
+
+=== migrate with an unknown argument ===
+$ cohivela migrate sideways --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: unknown migrate command \"sideways\"","details":{}}}
+--- stderr
+cohivela: usage: unknown migrate command "sideways"
+
+<usage>
+
+=== migrate up without an owner url ===
+$ cohivela migrate up --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_MIGRATE_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_MIGRATE_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_MIGRATE_DATABASE_URL)
+
+=== migrate status without an owner url ===
+$ cohivela migrate status --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_MIGRATE_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_MIGRATE_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_MIGRATE_DATABASE_URL)
+
+=== serve with an argument ===
+$ cohivela serve x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: serve takes no arguments","details":{}}}
+--- stderr
+cohivela: usage: serve takes no arguments
+
+<usage>
+
+=== serve without settings ===
+$ cohivela serve --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"httpapi.ParseSettings (rule=required variable=COHIVELA_OIDC_CLIENT_ID)","details":{"rule":"required","variable":"COHIVELA_OIDC_CLIENT_ID"}}}
+--- stderr
+cohivela: invalid: httpapi.ParseSettings (rule=required variable=COHIVELA_OIDC_CLIENT_ID)
+
+=== workspace create without a slug ===
+$ cohivela workspace create --name N --first-human h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: workspace create takes 1 argument(s), got 0
+
+<usage>
+
+=== workspace create with two slugs ===
+$ cohivela workspace create a b --name N --first-human h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create takes 1 argument(s), got 2","details":{}}}
+--- stderr
+cohivela: usage: workspace create takes 1 argument(s), got 2
+
+<usage>
+
+=== workspace create without a name ===
+$ cohivela workspace create s --first-human h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create needs --name","details":{}}}
+--- stderr
+cohivela: usage: workspace create needs --name
+
+<usage>
+
+=== workspace create without a first human ===
+$ cohivela workspace create s --name N --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create needs --first-human","details":{}}}
+--- stderr
+cohivela: usage: workspace create needs --first-human
+
+<usage>
+
+=== workspace create with an issuer and no subject ===
+$ cohivela workspace create s --name N --first-human h --first-human-issuer https://issuer.example --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create needs --first-human-issuer and --first-human-subject together","details":{}}}
+--- stderr
+cohivela: usage: workspace create needs --first-human-issuer and --first-human-subject together
+
+<usage>
+
+=== workspace create with a subject and no issuer ===
+$ cohivela workspace create s --name N --first-human h --first-human-subject sub --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: workspace create needs --first-human-issuer and --first-human-subject together","details":{}}}
+--- stderr
+cohivela: usage: workspace create needs --first-human-issuer and --first-human-subject together
+
+<usage>
+
+=== workspace create with another issuer ===
+$ cohivela workspace create s --name N --first-human h --first-human-issuer https://other.example --first-human-subject sub --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.workspace (flag=--first-human-issuer rule=issuer_mismatch variable=COHIVELA_OIDC_ISSUER)","details":{"flag":"--first-human-issuer","rule":"issuer_mismatch","variable":"COHIVELA_OIDC_ISSUER"}}}
+--- stderr
+cohivela: invalid: cli.workspace (flag=--first-human-issuer rule=issuer_mismatch variable=COHIVELA_OIDC_ISSUER)
+
+=== workspace create reaches the database ===
+$ cohivela workspace create s --name N --first-human h --first-human-issuer https://issuer.example --first-human-subject sub --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== principal add without a handle ===
+$ cohivela --workspace w --as a principal add --kind agent --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal add takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: principal add takes 1 argument(s), got 0
+
+<usage>
+
+=== principal add with two handles ===
+$ cohivela --workspace w --as a principal add a b --kind agent --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal add takes 1 argument(s), got 2","details":{}}}
+--- stderr
+cohivela: usage: principal add takes 1 argument(s), got 2
+
+<usage>
+
+=== principal add without a kind ===
+$ cohivela --workspace w --as a principal add a --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal add needs --kind","details":{}}}
+--- stderr
+cohivela: usage: principal add needs --kind
+
+<usage>
+
+=== principal add with an unknown flag ===
+$ cohivela --workspace w --as a principal add a --kind agent --nope --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal add: flag provided but not defined: -nope","details":{}}}
+--- stderr
+cohivela: usage: principal add: flag provided but not defined: -nope
+
+<usage>
+
+=== principal add reaches the database ===
+$ cohivela --workspace w --as a principal add a --kind agent --name A --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== principal list with an argument ===
+$ cohivela --workspace w --as a principal list x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal list takes 0 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: principal list takes 0 argument(s), got 1
+
+<usage>
+
+=== principal list reaches the database ===
+$ cohivela --workspace w --as a principal list --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== principal disable without a handle ===
+$ cohivela --workspace w --as a principal disable --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal disable takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: principal disable takes 1 argument(s), got 0
+
+<usage>
+
+=== principal disable without a reason ===
+$ cohivela --workspace w --as a principal disable a --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: principal disable needs --reason","details":{}}}
+--- stderr
+cohivela: usage: principal disable needs --reason
+
+<usage>
+
+=== principal disable reaches the database ===
+$ cohivela --workspace w --as a principal disable a --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== identity link without an issuer ===
+$ cohivela --workspace w --as a identity link a --subject s --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: identity link needs --issuer","details":{}}}
+--- stderr
+cohivela: usage: identity link needs --issuer
+
+<usage>
+
+=== identity link without a subject ===
+$ cohivela --workspace w --as a identity link a --issuer https://issuer.example --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: identity link needs --subject","details":{}}}
+--- stderr
+cohivela: usage: identity link needs --subject
+
+<usage>
+
+=== identity link without a handle ===
+$ cohivela --workspace w --as a identity link --issuer https://issuer.example --subject s --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: identity link takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: identity link takes 1 argument(s), got 0
+
+<usage>
+
+=== identity link reaches the database ===
+$ cohivela --workspace w --as a identity link a --issuer https://issuer.example --subject s --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token issue without a label ===
+$ cohivela --workspace w --as a token issue a --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: token issue needs --label","details":{}}}
+--- stderr
+cohivela: usage: token issue needs --label
+
+<usage>
+
+=== token issue without a holder ===
+$ cohivela --workspace w --as a token issue --label l --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: token issue takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: token issue takes 1 argument(s), got 0
+
+<usage>
+
+=== token issue over 365 days ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in 366d --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=expires_in rule=max_365_days)","details":{"field":"expires_in","rule":"max_365_days"}}}
+--- stderr
+cohivela: invalid: cli.token (field=expires_in rule=max_365_days)
+
+=== token issue with a huge day count ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in 9223372036854775807d --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=expires_in rule=max_365_days)","details":{"field":"expires_in","rule":"max_365_days"}}}
+--- stderr
+cohivela: invalid: cli.token (field=expires_in rule=max_365_days)
+
+=== token issue with zero days ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in 0d --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=expires_in rule=days_or_duration)","details":{"field":"expires_in","rule":"days_or_duration"}}}
+--- stderr
+cohivela: invalid: cli.token (field=expires_in rule=days_or_duration)
+
+=== token issue with a negative lifetime ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in -1d --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=expires_in rule=days_or_duration)","details":{"field":"expires_in","rule":"days_or_duration"}}}
+--- stderr
+cohivela: invalid: cli.token (field=expires_in rule=days_or_duration)
+
+=== token issue with a lifetime that is no duration ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in soon --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=expires_in rule=days_or_duration)","details":{"field":"expires_in","rule":"days_or_duration"}}}
+--- stderr
+cohivela: invalid: cli.token (field=expires_in rule=days_or_duration)
+
+=== token issue with an empty lifetime reaches the database ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in "" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token issue with hours reaches the database ===
+$ cohivela --workspace w --as a token issue a --label l --expires-in 720h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token issue checks the label before the lifetime ===
+$ cohivela --workspace w --as a token issue a --expires-in soon --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: token issue needs --label","details":{}}}
+--- stderr
+cohivela: usage: token issue needs --label
+
+<usage>
+
+=== token list with an argument ===
+$ cohivela --workspace w --as a token list x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: token list takes 0 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: token list takes 0 argument(s), got 1
+
+<usage>
+
+=== token list reaches the database ===
+$ cohivela --workspace w --as a token list --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token revoke without an ID ===
+$ cohivela --workspace w --as a token revoke --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: token revoke takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: token revoke takes 1 argument(s), got 0
+
+<usage>
+
+=== token revoke with an ID that is no UUID ===
+$ cohivela --workspace w --as a token revoke not-a-uuid --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.token (field=token_id rule=uuid)","details":{"field":"token_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.token (field=token_id rule=uuid)
+
+=== token revoke with an upper case UUID reaches the database ===
+$ cohivela --workspace w --as a token revoke <id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token revoke with a braced UUID reaches the database ===
+$ cohivela --workspace w --as a token revoke "{<id:1>}" --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token revoke with a urn UUID reaches the database ===
+$ cohivela --workspace w --as a token revoke urn:uuid:<id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== token revoke with a UUID without hyphens reaches the database ===
+$ cohivela --workspace w --as a token revoke 0189000000007000800000000000000a --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== task create without anything ===
+$ cohivela --workspace w --as a task create --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task create needs --objective","details":{}}}
+--- stderr
+cohivela: usage: task create needs --objective
+
+<usage>
+
+=== task create without a title ===
+$ cohivela --workspace w --as a task create --objective o --owner h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task create needs --title","details":{}}}
+--- stderr
+cohivela: usage: task create needs --title
+
+<usage>
+
+=== task create without an owner ===
+$ cohivela --workspace w --as a task create --title t --objective o --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task create needs --owner","details":{}}}
+--- stderr
+cohivela: usage: task create needs --owner
+
+<usage>
+
+=== task create with an argument ===
+$ cohivela --workspace w --as a task create x --title t --objective o --owner h --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task create takes 0 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: task create takes 0 argument(s), got 1
+
+<usage>
+
+=== task create reaches the database ===
+$ cohivela --workspace w --as a task create --title t --objective o --owner h --assignee g --kind research --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== task show without an ID ===
+$ cohivela --workspace w --as a task show --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task show takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: task show takes 1 argument(s), got 0
+
+<usage>
+
+=== task show with an ID that is no UUID ===
+$ cohivela --workspace w --as a task show not-a-uuid --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.task (field=task_id rule=uuid)
+
+=== task show reaches the database ===
+$ cohivela --workspace w --as a task show <id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== task move without anything ===
+$ cohivela --workspace w --as a task move --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task move takes 2 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: task move takes 2 argument(s), got 0
+
+<usage>
+
+=== task move without an expected revision ===
+$ cohivela --workspace w --as a task move <id:1> ready --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task move needs --expected-revision","details":{}}}
+--- stderr
+cohivela: usage: task move needs --expected-revision
+
+<usage>
+
+=== task move with an ID that is no UUID ===
+$ cohivela --workspace w --as a task move not-a-uuid ready --expected-revision 1 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.task (field=task_id rule=uuid)
+
+=== task move with a revision that is no number ===
+$ cohivela --workspace w --as a task move <id:1> ready --expected-revision one --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=expected_revision rule=integer)","details":{"field":"expected_revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.task (field=expected_revision rule=integer)
+
+=== task move without a state ===
+$ cohivela --workspace w --as a task move <id:1> --expected-revision 1 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task move takes 2 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: task move takes 2 argument(s), got 1
+
+<usage>
+
+=== task move checks the ID before the revision number ===
+$ cohivela --workspace w --as a task move not-a-uuid ready --expected-revision one --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.task (field=task_id rule=uuid)
+
+=== task move checks the required flag before the ID ===
+$ cohivela --workspace w --as a task move not-a-uuid ready --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task move needs --expected-revision","details":{}}}
+--- stderr
+cohivela: usage: task move needs --expected-revision
+
+<usage>
+
+=== task move reaches the database ===
+$ cohivela --workspace w --as a task move <id:1> ready --expected-revision 1 --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== task subject add without a key ===
+$ cohivela --workspace w --as a task subject add <id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: task subject add takes 2 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: task subject add takes 2 argument(s), got 1
+
+<usage>
+
+=== task subject add with an ID that is no UUID ===
+$ cohivela --workspace w --as a task subject add not-a-uuid k --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.task (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.task (field=task_id rule=uuid)
+
+=== task subject add reaches the database ===
+$ cohivela --workspace w --as a task subject add <id:1> k --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== decision propose without a subject ===
+$ cohivela --workspace w --as a decision propose --title t --context c --choose k:s --rationale r --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: decision propose takes 1 argument(s), got 0
+
+<usage>
+
+=== decision propose without a title ===
+$ cohivela --workspace w --as a decision propose s --context c --choose k:s --rationale r --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --title","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --title
+
+<usage>
+
+=== decision propose without a context ===
+$ cohivela --workspace w --as a decision propose s --title t --choose k:s --rationale r --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --context","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --context
+
+<usage>
+
+=== decision propose without a choice ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --rationale r --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --choose","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --choose
+
+<usage>
+
+=== decision propose without a rationale ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --rationale","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --rationale
+
+<usage>
+
+=== decision propose without an expected revision ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --expected-latest-revision","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --expected-latest-revision
+
+<usage>
+
+=== decision propose with a revision that is no number ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision zero --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=expected_latest_revision rule=integer)","details":{"field":"expected_latest_revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=expected_latest_revision rule=integer)
+
+=== decision propose with a choice without a colon ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose nokey --rationale r --expected-latest-revision 0 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=choose rule=key_colon_summary)","details":{"field":"choose","rule":"key_colon_summary"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=choose rule=key_colon_summary)
+
+=== decision propose with an alternative without a reason ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision 0 --alt a:b --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=alt rule=key_colon_summary_colon_reason)","details":{"field":"alt","rule":"key_colon_summary_colon_reason"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=alt rule=key_colon_summary_colon_reason)
+
+=== decision propose with a reference without an equals sign ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision 0 --ref label --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=ref rule=label_equals_url)","details":{"field":"ref","rule":"label_equals_url"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=ref rule=label_equals_url)
+
+=== decision propose checks the revision before the choice ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose nokey --rationale r --expected-latest-revision zero --alt a:b --ref label --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=expected_latest_revision rule=integer)","details":{"field":"expected_latest_revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=expected_latest_revision rule=integer)
+
+=== decision propose checks the choice before the alternatives ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose nokey --rationale r --expected-latest-revision 0 --alt a:b --ref label --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=choose rule=key_colon_summary)","details":{"field":"choose","rule":"key_colon_summary"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=choose rule=key_colon_summary)
+
+=== decision propose checks the alternatives before the references ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision 0 --alt a:b --ref label --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=alt rule=key_colon_summary_colon_reason)","details":{"field":"alt","rule":"key_colon_summary_colon_reason"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=alt rule=key_colon_summary_colon_reason)
+
+=== decision propose checks the first bad alternative ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision 0 --alt a:A:r --alt b:B --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=alt rule=key_colon_summary_colon_reason)","details":{"field":"alt","rule":"key_colon_summary_colon_reason"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=alt rule=key_colon_summary_colon_reason)
+
+=== decision propose checks the required flags first ===
+$ cohivela --workspace w --as a decision propose s --choose nokey --expected-latest-revision zero --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision propose needs --context","details":{}}}
+--- stderr
+cohivela: usage: decision propose needs --context
+
+<usage>
+
+=== decision propose reaches the database ===
+$ cohivela --workspace w --as a decision propose s --title t --context c --choose k:s --rationale r --expected-latest-revision -3 --alt "a:A:r:with colons" --ref "l=https://e.example/?a=b" --owner h --reconsider --what-changed w --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== decision show without a subject ===
+$ cohivela --workspace w --as a decision show --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision show takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: decision show takes 1 argument(s), got 0
+
+<usage>
+
+=== decision show with a revision that is no number ===
+$ cohivela --workspace w --as a decision show s --revision abc --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision show: invalid value \"abc\" for flag -revision: parse error","details":{}}}
+--- stderr
+cohivela: usage: decision show: invalid value "abc" for flag -revision: parse error
+
+<usage>
+
+=== decision show reaches the database ===
+$ cohivela --workspace w --as a decision show s --revision 2 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== decision accept without a subject ===
+$ cohivela --workspace w --as a decision accept --revision 1 --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision accept takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: decision accept takes 1 argument(s), got 0
+
+<usage>
+
+=== decision accept without a revision ===
+$ cohivela --workspace w --as a decision accept s --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision accept needs --revision","details":{}}}
+--- stderr
+cohivela: usage: decision accept needs --revision
+
+<usage>
+
+=== decision accept without a hash ===
+$ cohivela --workspace w --as a decision accept s --revision 1 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision accept needs --hash","details":{}}}
+--- stderr
+cohivela: usage: decision accept needs --hash
+
+<usage>
+
+=== decision accept with a revision that is no number ===
+$ cohivela --workspace w --as a decision accept s --revision one --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=revision rule=integer)","details":{"field":"revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=revision rule=integer)
+
+=== decision accept with a short hash ===
+$ cohivela --workspace w --as a decision accept s --revision 1 --hash abcd --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=hash rule=hex_sha256)
+
+=== decision accept with a hash that is no hex ===
+$ cohivela --workspace w --as a decision accept s --revision 1 --hash zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=hash rule=hex_sha256)
+
+=== decision accept checks the revision before the hash ===
+$ cohivela --workspace w --as a decision accept s --revision one --hash abcd --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.decision (field=revision rule=integer)","details":{"field":"revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.decision (field=revision rule=integer)
+
+=== decision accept with an upper case hash reaches the database ===
+$ cohivela --workspace w --as a decision accept s --revision 0 --hash <hash:1> --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== decision reject without a reason ===
+$ cohivela --workspace w --as a decision reject s --revision 1 --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision reject needs --reason","details":{}}}
+--- stderr
+cohivela: usage: decision reject needs --reason
+
+<usage>
+
+=== decision reject checks the required flags in name order ===
+$ cohivela --workspace w --as a decision reject s --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: decision reject needs --hash","details":{}}}
+--- stderr
+cohivela: usage: decision reject needs --hash
+
+<usage>
+
+=== decision reject reaches the database ===
+$ cohivela --workspace w --as a decision reject s --revision 1 --hash <hash:1> --reason r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== dependency declare with one argument ===
+$ cohivela --workspace w --as a dependency declare s --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency declare takes 2 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: dependency declare takes 2 argument(s), got 1
+
+<usage>
+
+=== dependency declare with three arguments ===
+$ cohivela --workspace w --as a dependency declare s d e --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency declare takes 2 argument(s), got 3","details":{}}}
+--- stderr
+cohivela: usage: dependency declare takes 2 argument(s), got 3
+
+<usage>
+
+=== dependency declare reaches the database ===
+$ cohivela --workspace w --as a dependency declare s d --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== dependency record without a key ===
+$ cohivela --workspace w --as a dependency record --label v1 --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency record takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: dependency record takes 1 argument(s), got 0
+
+<usage>
+
+=== dependency record without a label ===
+$ cohivela --workspace w --as a dependency record d --hash <hash:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency record needs --label","details":{}}}
+--- stderr
+cohivela: usage: dependency record needs --label
+
+<usage>
+
+=== dependency record without a hash or a file ===
+$ cohivela --workspace w --as a dependency record d --label v1 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency record needs exactly one of --hash, --content-file","details":{}}}
+--- stderr
+cohivela: usage: dependency record needs exactly one of --hash, --content-file
+
+<usage>
+
+=== dependency record with a hash and a file ===
+$ cohivela --workspace w --as a dependency record d --label v1 --hash <hash:1> --content-file x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency record needs exactly one of --hash, --content-file","details":{}}}
+--- stderr
+cohivela: usage: dependency record needs exactly one of --hash, --content-file
+
+<usage>
+
+=== dependency record with a short hash ===
+$ cohivela --workspace w --as a dependency record d --label v1 --hash abcd --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.dependency (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.dependency (field=hash rule=hex_sha256)
+
+=== dependency record with a file that is not there ===
+$ cohivela --workspace w --as a dependency record d --label v1 --content-file testdata/golden/not-there --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.dependency (field=content_file rule=readable_regular_file)","details":{"field":"content_file","rule":"readable_regular_file"}}}
+--- stderr
+cohivela: invalid: cli.dependency (field=content_file rule=readable_regular_file)
+
+=== dependency record with a directory for a file ===
+$ cohivela --workspace w --as a dependency record d --label v1 --content-file . --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.dependency (field=content_file rule=readable_regular_file)","details":{"field":"content_file","rule":"readable_regular_file"}}}
+--- stderr
+cohivela: invalid: cli.dependency (field=content_file rule=readable_regular_file)
+
+=== dependency record with a time that is no RFC 3339 ===
+$ cohivela --workspace w --as a dependency record d --label v1 --hash <hash:1> --observed-at yesterday --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.dependency (field=observed_at rule=rfc3339)","details":{"field":"observed_at","rule":"rfc3339"}}}
+--- stderr
+cohivela: invalid: cli.dependency (field=observed_at rule=rfc3339)
+
+=== dependency record checks the hash before the time ===
+$ cohivela --workspace w --as a dependency record d --label v1 --hash abcd --observed-at yesterday --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.dependency (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.dependency (field=hash rule=hex_sha256)
+
+=== dependency record checks the label before the hash ===
+$ cohivela --workspace w --as a dependency record d --hash abcd --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: dependency record needs --label","details":{}}}
+--- stderr
+cohivela: usage: dependency record needs --label
+
+<usage>
+
+=== dependency record reaches the database ===
+$ cohivela --workspace w --as a dependency record d --label v1 --hash <hash:1> --observed-at <time> --source fixture --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== validation record without a subject ===
+$ cohivela --workspace w --as a validation record --revision 1 --hash <hash:1> --result supported --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: validation record takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: validation record takes 1 argument(s), got 0
+
+<usage>
+
+=== validation record without a result ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: validation record needs --result","details":{}}}
+--- stderr
+cohivela: usage: validation record needs --result
+
+<usage>
+
+=== validation record without a rationale ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --result supported --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: validation record needs --rationale","details":{}}}
+--- stderr
+cohivela: usage: validation record needs --rationale
+
+<usage>
+
+=== validation record with a revision that is no number ===
+$ cohivela --workspace w --as a validation record s --revision one --hash <hash:1> --result supported --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=revision rule=integer)","details":{"field":"revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=revision rule=integer)
+
+=== validation record with a short hash ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash abcd --result supported --rationale r --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=hash rule=hex_sha256)
+
+=== validation record with a check without an equals sign ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --result supported --rationale r --checked dep --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=checked rule=dependency_equals_seq)","details":{"field":"checked","rule":"dependency_equals_seq"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=checked rule=dependency_equals_seq)
+
+=== validation record with a check that has no sequence ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --result supported --rationale r --checked dep=two --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=checked rule=integer)","details":{"field":"checked","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=checked rule=integer)
+
+=== validation record checks the revision before the hash ===
+$ cohivela --workspace w --as a validation record s --revision one --hash abcd --result supported --rationale r --checked dep --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=revision rule=integer)","details":{"field":"revision","rule":"integer"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=revision rule=integer)
+
+=== validation record checks the hash before the checks ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash abcd --result supported --rationale r --checked dep --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=hash rule=hex_sha256)","details":{"field":"hash","rule":"hex_sha256"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=hash rule=hex_sha256)
+
+=== validation record checks the first bad check ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --result supported --rationale r --checked a=1 --checked b --checked c=x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.validation (field=checked rule=dependency_equals_seq)","details":{"field":"checked","rule":"dependency_equals_seq"}}}
+--- stderr
+cohivela: invalid: cli.validation (field=checked rule=dependency_equals_seq)
+
+=== validation record reaches the database ===
+$ cohivela --workspace w --as a validation record s --revision 1 --hash <hash:1> --result supported --rationale r --checked a=b=1 --checked c=2 --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== revalidation scan with an argument ===
+$ cohivela --workspace w --as a revalidation scan x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: revalidation scan takes 0 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: revalidation scan takes 0 argument(s), got 1
+
+<usage>
+
+=== revalidation scan reaches the database ===
+$ cohivela --workspace w --as a revalidation scan --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== revalidation list with an argument ===
+$ cohivela --workspace w --as a revalidation list x --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: revalidation list takes 0 argument(s), got 1","details":{}}}
+--- stderr
+cohivela: usage: revalidation list takes 0 argument(s), got 1
+
+<usage>
+
+=== revalidation list reaches the database ===
+$ cohivela --workspace w --as a revalidation list --state open --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)
+
+=== brief without a task ===
+$ cohivela --workspace w --as a brief --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: brief takes 1 argument(s), got 0","details":{}}}
+--- stderr
+cohivela: usage: brief takes 1 argument(s), got 0
+
+<usage>
+
+=== brief with an ID that is no UUID ===
+$ cohivela --workspace w --as a brief not-a-uuid --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"cli.brief (field=task_id rule=uuid)","details":{"field":"task_id","rule":"uuid"}}}
+--- stderr
+cohivela: invalid: cli.brief (field=task_id rule=uuid)
+
+=== brief with two IDs ===
+$ cohivela --workspace w --as a brief <id:1> <id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"usage","message":"usage: brief takes 1 argument(s), got 2","details":{}}}
+--- stderr
+cohivela: usage: brief takes 1 argument(s), got 2
+
+<usage>
+
+=== brief reaches the database ===
+$ cohivela --workspace w --as a brief <id:1> --json
+exit: 2
+--- stdout
+{"schema":"cohivela.error.v1","error":{"code":"invalid","message":"config.Require (rule=required variable=COHIVELA_DATABASE_URL)","details":{"rule":"required","variable":"COHIVELA_DATABASE_URL"}}}
+--- stderr
+cohivela: invalid: config.Require (rule=required variable=COHIVELA_DATABASE_URL)

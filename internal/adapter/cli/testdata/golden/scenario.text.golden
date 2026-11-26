@@ -1,0 +1,1763 @@
+=== workspace create with an identity ===
+$ cohivela workspace create <id:1> --name "Golden <Workspace> & Co" --first-human alice --first-human-name "Alice <A&B>" --first-human-issuer https://issuer.example --first-human-subject sub-<id:2>
+exit: 0
+--- stdout
+workspace <id:1> created (id <id:3>)
+first human alice (id <id:4>)
+alice linked to https://issuer.example sub-<id:2>
+--- stderr
+(empty)
+
+=== workspace create again is a conflict ===
+$ cohivela workspace create <id:1> --name Again --first-human alice
+exit: 3
+--- stdout
+(empty)
+--- stderr
+cohivela: conflict: tenancy.CreateWorkspace (field=slug rule=taken)
+
+=== workspace create without an identity ===
+$ cohivela workspace create <id:5> --name Plain --first-human zed
+exit: 0
+--- stdout
+workspace <id:5> created (id <id:6>)
+first human zed (id <id:7>)
+--- stderr
+(empty)
+
+=== workspace create with a slug that is not allowed ===
+$ cohivela workspace create "Bad Slug" --name N --first-human zed
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: tenancy.CreateWorkspace (field=slug rule=format)
+
+=== workspace create with a handle that is not allowed ===
+$ cohivela workspace create <id:8> --name N --first-human "Bad Handle"
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: tenancy.CreateWorkspace (field=handle rule=format)
+
+=== principal add an agent with a generated key ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent --name "Build Bot <b>" --idempotency-key k-add-bot
+exit: 0
+--- stdout
+principal bot (agent) added (id <id:9>)
+--- stderr
+(empty)
+
+=== principal add replayed with its key ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent --name "Build Bot <b>" --idempotency-key k-add-bot
+exit: 0
+--- stdout
+principal bot (agent) added (id <id:9>)
+--- stderr
+(empty)
+
+=== principal add with its key and another kind ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind service --idempotency-key k-add-bot
+exit: 3
+--- stdout
+(empty)
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=tenancy.add_principal rule=key_reused_with_different_request)
+
+=== principal add of a taken handle ===
+$ cohivela --workspace <id:1> --as alice principal add bot --kind agent
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:10>
+cohivela: conflict: tenancy.AddPrincipal (field=handle rule=taken)
+
+=== principal add a service ===
+$ cohivela --workspace <id:1> --as alice principal add svc --kind service
+exit: 0
+--- stdout
+principal svc (service) added (id <id:11>)
+--- stderr
+idempotency key: <id:12>
+
+=== principal add a human ===
+$ cohivela --workspace <id:1> --as alice principal add bob --kind human --name Bob
+exit: 0
+--- stdout
+principal bob (human) added (id <id:13>)
+--- stderr
+idempotency key: <id:14>
+
+=== principal add another human ===
+$ cohivela --workspace <id:1> --as alice principal add carol --kind human
+exit: 0
+--- stdout
+principal carol (human) added (id <id:15>)
+--- stderr
+idempotency key: <id:16>
+
+=== principal add with a handle that is not allowed ===
+$ cohivela --workspace <id:1> --as alice principal add "Bad Handle" --kind agent
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:17>
+cohivela: invalid: tenancy.AddPrincipal (field=handle rule=format)
+
+=== principal add with a kind that does not exist ===
+$ cohivela --workspace <id:1> --as alice principal add robot --kind robot
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:18>
+cohivela: invalid: tenancy.AddPrincipal (field=kind rule=unknown_kind)
+
+=== principal add by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot principal add evil --kind agent
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:19>
+cohivela: forbidden: tenancy.AddPrincipal (actor_kind=agent rule=kind_not_allowed)
+
+=== an actor that does not exist ===
+$ cohivela --workspace <id:1> --as ghost principal list
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== a workspace that does not exist ===
+$ cohivela --workspace nope-<id:20> --as alice principal list
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== principal list by a human ===
+$ cohivela --workspace <id:1> --as alice principal list
+exit: 0
+--- stdout
+alice	human	<id:4>
+bob	human	<id:13>
+bot	agent	<id:9>
+carol	human	<id:15>
+svc	service	<id:11>
+--- stderr
+(empty)
+
+=== principal disable ===
+$ cohivela --workspace <id:1> --as alice principal disable bob --reason "left <the> team" --idempotency-key k-disable-bob
+exit: 0
+--- stdout
+principal bob disabled
+--- stderr
+(empty)
+
+=== principal disable replayed ===
+$ cohivela --workspace <id:1> --as alice principal disable bob --reason "left <the> team" --idempotency-key k-disable-bob
+exit: 0
+--- stdout
+principal bob disabled
+--- stderr
+(empty)
+
+=== principal disable of a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice principal disable ghost --reason r
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== principal disable by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot principal disable carol --reason r
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:21>
+cohivela: forbidden: tenancy.DisablePrincipal (actor_kind=agent rule=kind_not_allowed)
+
+=== a disabled actor ===
+$ cohivela --workspace <id:1> --as bob principal list
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== principal list shows who is disabled ===
+$ cohivela --workspace <id:1> --as bot principal list
+exit: 0
+--- stdout
+alice	human	<id:4>
+bob	human	<id:13> (disabled)
+bot	agent	<id:9>
+carol	human	<id:15>
+svc	service	<id:11>
+--- stderr
+(empty)
+
+=== identity link ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer https://issuer.example --subject carol-<id:22> --idempotency-key k-link-carol
+exit: 0
+--- stdout
+carol linked to https://issuer.example carol-<id:22>
+--- stderr
+(empty)
+
+=== identity link replayed ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer https://issuer.example --subject carol-<id:22> --idempotency-key k-link-carol
+exit: 0
+--- stdout
+carol linked to https://issuer.example carol-<id:22>
+--- stderr
+(empty)
+
+=== identity link of an identity that is taken ===
+$ cohivela --workspace <id:1> --as alice identity link alice --issuer https://issuer.example --subject carol-<id:22>
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:23>
+cohivela: conflict: tenancy.LinkIdentity (rule=identity_linked)
+
+=== identity link of an identity to a disabled principal ===
+$ cohivela --workspace <id:1> --as alice identity link bob --issuer https://issuer.example --subject bob-<id:24>
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:25>
+cohivela: invalid: tenancy.LinkIdentity (field=principal_id rule=principal_disabled)
+
+=== identity link of a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice identity link ghost --issuer https://issuer.example --subject x
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== identity link with an issuer that is not a URL ===
+$ cohivela --workspace <id:1> --as alice identity link carol --issuer "not a url" --subject x
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:26>
+cohivela: invalid: tenancy.LinkIdentity (field=issuer rule=https_url)
+
+=== identity link by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot identity link carol --issuer https://issuer.example --subject y
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:27>
+cohivela: forbidden: tenancy.LinkIdentity (actor_kind=agent rule=kind_not_allowed)
+
+=== token issue ===
+$ cohivela --workspace <id:1> --as alice token issue bot --label "ci <token> & more" --expires-in 30d --idempotency-key k-token-1
+exit: 0
+--- stdout
+token <id:28> for bot, expires <time>
+secret (shown once; give it to the agent as COHIVELA_TOKEN): <secret>
+--- stderr
+(empty)
+
+=== token issue replayed, the secret is not shown again ===
+$ cohivela --workspace <id:1> --as alice token issue bot --label "ci <token> & more" --expires-in 30d --idempotency-key k-token-1
+exit: 0
+--- stdout
+token <id:28> for bot, expires <time>
+the secret was shown when the token was first issued and cannot be shown again; revoke it and issue a new one if it was lost
+--- stderr
+(empty)
+
+=== token issue for a service with the default lifetime ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label svc-token
+exit: 0
+--- stdout
+token <id:29> for svc, expires <time>
+secret (shown once; give it to the agent as COHIVELA_TOKEN): <secret>
+--- stderr
+idempotency key: <id:30>
+
+=== token issue with a lifetime in hours ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label short --expires-in 720h
+exit: 0
+--- stdout
+token <id:31> for svc, expires <time>
+secret (shown once; give it to the agent as COHIVELA_TOKEN): <secret>
+--- stderr
+idempotency key: <id:32>
+
+=== token issue with a lifetime below a day ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label tiny --expires-in 1h
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:33>
+cohivela: invalid: tenancy.IssueToken (field=expires_in rule=min_1_day)
+
+=== token issue with an empty lifetime ===
+$ cohivela --workspace <id:1> --as alice token issue svc --label empty --expires-in ""
+exit: 0
+--- stdout
+token <id:34> for svc, expires <time>
+secret (shown once; give it to the agent as COHIVELA_TOKEN): <secret>
+--- stderr
+idempotency key: <id:35>
+
+=== token issue for a human ===
+$ cohivela --workspace <id:1> --as alice token issue carol --label human
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:36>
+cohivela: invalid: tenancy.IssueToken (field=principal_id rule=agent_or_service_principal)
+
+=== token issue for a principal that does not exist ===
+$ cohivela --workspace <id:1> --as alice token issue ghost --label l
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== token issue by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot token issue svc --label l
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:37>
+cohivela: forbidden: tenancy.IssueToken (actor_kind=agent rule=kind_not_allowed)
+
+=== token list ===
+$ cohivela --workspace <id:1> --as alice token list
+exit: 0
+--- stdout
+<id:34>	service	active	expires <date>	empty
+<id:31>	service	active	expires <date>	short
+<id:29>	service	active	expires <date>	svc-token
+<id:28>	agent	active	expires <date>	ci <token> & more
+--- stderr
+(empty)
+
+=== token list by an agent ===
+$ cohivela --workspace <id:1> --as bot token list
+exit: 4
+--- stdout
+(empty)
+--- stderr
+cohivela: forbidden: tenancy.ListTokens (actor_kind=agent rule=kind_not_allowed)
+
+=== token revoke ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:28>
+exit: 0
+--- stdout
+token <id:28> revoked at <time>
+--- stderr
+(empty)
+
+=== token revoke again ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:28>
+exit: 0
+--- stdout
+token <id:28> revoked at <time>
+--- stderr
+(empty)
+
+=== token revoke of a token that does not exist ===
+$ cohivela --workspace <id:1> --as alice token revoke <id:38>
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.RevokeToken (rule=no_such_token)
+
+=== token revoke by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot token revoke <id:28>
+exit: 4
+--- stdout
+(empty)
+--- stderr
+cohivela: forbidden: tenancy.RevokeToken (actor_kind=agent rule=kind_not_allowed)
+
+=== token list shows the revocation ===
+$ cohivela --workspace <id:1> --as alice token list
+exit: 0
+--- stdout
+<id:34>	service	active	expires <date>	empty
+<id:31>	service	active	expires <date>	short
+<id:29>	service	active	expires <date>	svc-token
+<id:28>	agent	revoked	expires <date>	ci <token> & more
+--- stderr
+(empty)
+
+=== task create ===
+$ cohivela --workspace <id:1> --as bot task create --title "Reserve IPs" --objective "Implement reservation" --owner alice --idempotency-key task-1
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task create replayed ===
+$ cohivela --workspace <id:1> --as bot task create --title "Reserve IPs" --objective "Implement reservation" --owner alice --idempotency-key task-1
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task create with another body for the same key ===
+$ cohivela --workspace <id:1> --as bot task create --title Other --objective "Implement reservation" --owner alice --idempotency-key task-1
+exit: 3
+--- stdout
+(empty)
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=task.create rule=key_reused_with_different_request)
+
+=== task create with hostile text ===
+$ cohivela --workspace <id:1> --as alice task create --title "Hostile \x1b[31mred\x1b[0m <b>&amp;</b>\tTab \u202egnp.exe é 日本" --objective "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --owner alice --assignee carol --kind research --idempotency-key task-hostile
+exit: 0
+--- stdout
+task <id:41>
+  title: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: research
+--- stderr
+(empty)
+
+=== task create with a generated key ===
+$ cohivela --workspace <id:1> --as alice task create --title Generated --objective o --owner alice --kind operations
+exit: 0
+--- stdout
+task <id:42>
+  title: Generated
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: operations
+--- stderr
+idempotency key: <id:43>
+
+=== task create with a kind that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --kind bogus
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:44>
+cohivela: invalid: task.Create (field=kind rule=unknown_kind)
+
+=== task create with an empty kind ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --kind ""
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:45>
+cohivela: invalid: task.Create (field=kind rule=unknown_kind)
+
+=== task create with an owner that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner ghost
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== task create with an assignee that does not exist ===
+$ cohivela --workspace <id:1> --as alice task create --title t --objective o --owner alice --assignee ghost
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== task show ===
+$ cohivela --workspace <id:1> --as bot task show <id:39>
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task show with hostile text ===
+$ cohivela --workspace <id:1> --as bot task show <id:41>
+exit: 0
+--- stdout
+task <id:41>
+  title: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  state: backlog (revision 1; pass --expected-revision 1 to move it)
+  kind: research
+--- stderr
+(empty)
+
+=== task show of a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot task show <id:46>
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:46>)
+
+=== task move ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> ready --expected-revision 1
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: ready (revision 2; pass --expected-revision 2 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task move with a stale revision ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_progress --expected-revision 1
+exit: 3
+--- stdout
+(empty)
+--- stderr
+cohivela: revision_conflict: task.CheckExpectedRevision (current_revision=2 expected_revision=1)
+
+=== task move to a state that does not exist ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> limbo --expected-revision 2
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: task.Transition (field=to rule=unknown_state)
+
+=== task move along an edge that does not exist ===
+$ cohivela --workspace <id:1> --as alice task move <id:39> done --expected-revision 2
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: task.CheckTransition (from=ready rule=no_such_transition to=done)
+
+=== task move along an edge that does not exist by an agent ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> done --expected-revision 2
+exit: 4
+--- stdout
+(empty)
+--- stderr
+cohivela: forbidden: task.Transition (actor_kind=agent rule=kind_not_allowed)
+
+=== task move to in progress ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_progress --expected-revision 2
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: in_progress (revision 3; pass --expected-revision 3 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task move to in review ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> in_review --expected-revision 3
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: in_review (revision 4; pass --expected-revision 4 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== task move to done by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot task move <id:39> done --expected-revision 4
+exit: 4
+--- stdout
+(empty)
+--- stderr
+cohivela: forbidden: task.Transition (actor_kind=agent rule=kind_not_allowed)
+
+=== task move to blocked without a reason ===
+$ cohivela --workspace <id:1> --as bot task move <id:41> blocked --expected-revision 1
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: task.CheckTransition (field=reason rule=required)
+
+=== task move of the hostile task to ready ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> ready --expected-revision 1
+exit: 0
+--- stdout
+task <id:41>
+  title: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  state: ready (revision 2; pass --expected-revision 2 to move it)
+  kind: research
+--- stderr
+(empty)
+
+=== task move to blocked with a hostile reason ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> blocked --expected-revision 2 --reason "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]"
+exit: 0
+--- stdout
+task <id:41>
+  title: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  state: blocked (revision 3; pass --expected-revision 3 to move it)
+  kind: research
+--- stderr
+(empty)
+
+=== task move of a task that does not exist ===
+$ cohivela --workspace <id:1> --as alice task move <id:47> ready --expected-revision 1
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:47>)
+
+=== task move with a revision of zero ===
+$ cohivela --workspace <id:1> --as alice task move <id:41> blocked --expected-revision 0 --reason r
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: task.Transition (field=expected_revision rule=min_1)
+
+=== task show after the moves ===
+$ cohivela --workspace <id:1> --as bot task show <id:39>
+exit: 0
+--- stdout
+task <id:39>
+  title: Reserve IPs
+  state: in_review (revision 4; pass --expected-revision 4 to move it)
+  kind: engineering
+--- stderr
+(empty)
+
+=== decision propose ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine" --context "Which cache? <fast> & cheap" --choose "redis:Use Redis: fast & <simple>" --rationale "Latency & simplicity" --alt "memcached:Use Memcached:no persistence: restarts lose data" --alt "none:No cache:too slow" --ref "Bench=https://example.com/bench?a=b&c=d" --expected-latest-revision 0 --owner alice --idempotency-key propose-1
+exit: 0
+--- stdout
+revision 1 of cache/engine proposed
+  content hash: <hash:1>
+--- stderr
+(empty)
+
+=== decision propose replayed ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine" --context "Which cache? <fast> & cheap" --choose "redis:Use Redis: fast & <simple>" --rationale "Latency & simplicity" --alt "memcached:Use Memcached:no persistence: restarts lose data" --alt "none:No cache:too slow" --ref "Bench=https://example.com/bench?a=b&c=d" --expected-latest-revision 0 --owner alice --idempotency-key propose-1
+exit: 0
+--- stdout
+revision 1 of cache/engine proposed
+  content hash: <hash:1>
+--- stderr
+(empty)
+
+=== decision propose with a stale expected revision ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:48>
+cohivela: revision_conflict: decision.Propose (expected_latest_revision=0 rule=record_exists)
+
+=== decision propose with another body for the same key ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title Changed --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --idempotency-key propose-1
+exit: 3
+--- stdout
+(empty)
+--- stderr
+cohivela: idempotency_conflict: idempotency.Do (operation=decision.propose rule=key_reused_with_different_request)
+
+=== decision propose with an owner that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner ghost
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.PrincipalByHandle (field=handle rule=no_such_principal)
+
+=== decision propose by an actor that does not exist ===
+$ cohivela --workspace <id:1> --as ghost decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: tenancy.ResolveActor (rule=no_active_principal)
+
+=== decision propose of a first revision without an owner ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:49>
+cohivela: invalid: decision.Propose (field=owner_id rule=required_for_first_proposal)
+
+=== decision propose with a subject that is not allowed ===
+$ cohivela --workspace <id:1> --as bot decision propose "Bad Subject" --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:50>
+cohivela: invalid: decision.Propose (field=subject_key rule=format)
+
+=== decision propose with an option key that is not allowed ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose "!!!:X" --rationale R --expected-latest-revision 0 --owner alice
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:51>
+cohivela: invalid: decision.Propose (field=chosen.key rule=option_key)
+
+=== decision propose with a reconsideration and no change ===
+$ cohivela --workspace <id:1> --as bot decision propose other/subject --title T --context C --choose x:X --rationale R --expected-latest-revision 0 --owner alice --reconsider
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:52>
+cohivela: invalid: decision.Propose (field=what_changed rule=required)
+
+=== decision show ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine
+exit: 0
+--- stdout
+cache/engine: latest revision 1, accepted none
+
+revision 1 [proposed] proposed via agent
+  title: Cache engine
+  context:
+    | Which cache? <fast> & cheap
+  chosen: redis — Use Redis: fast & <simple>
+  rationale:
+    | Latency & simplicity
+  rejected alternative: memcached — Use Memcached
+    reason:
+      | no persistence: restarts lose data
+  rejected alternative: none — No cache
+    reason:
+      | too slow
+  reference:
+    label: Bench
+    url: https://example.com/bench?a=b&c=d
+  hash: <hash:1>
+--- stderr
+(empty)
+
+=== decision show of one revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 1
+exit: 0
+--- stdout
+cache/engine: latest revision 1, accepted none
+
+revision 1 [proposed] proposed via agent
+  title: Cache engine
+  context:
+    | Which cache? <fast> & cheap
+  chosen: redis — Use Redis: fast & <simple>
+  rationale:
+    | Latency & simplicity
+  rejected alternative: memcached — Use Memcached
+    reason:
+      | no persistence: restarts lose data
+  rejected alternative: none — No cache
+    reason:
+      | too slow
+  reference:
+    label: Bench
+    url: https://example.com/bench?a=b&c=d
+  hash: <hash:1>
+--- stderr
+(empty)
+
+=== decision show of a revision that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 7
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a negative revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision -1
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a huge revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 9999999999
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: cli.decision (rule=no_such_revision)
+
+=== decision show of a subject that does not exist ===
+$ cohivela --workspace <id:1> --as bot decision show nothing/here
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: decision.ViewBySubject (rule=no_record_for_subject)
+
+=== decision accept by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot decision accept cache/engine --revision 1 --hash <hash:1>
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:53>
+cohivela: forbidden: decision.Decide (actor_kind=agent rule=kind_not_allowed)
+
+=== decision accept with another hash ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:2>
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:54>
+cohivela: revision_conflict: decision.Decide (field=content_hash rule=content_changed)
+
+=== decision accept of a revision that does not exist ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 9 --hash <hash:1>
+exit: 5
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:55>
+cohivela: not_found: decision.Decide (revision_no=9 rule=no_such_revision)
+
+=== decision accept of a subject that does not exist ===
+$ cohivela --workspace <id:1> --as alice decision accept nothing/here --revision 1 --hash <hash:1>
+exit: 5
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:56>
+cohivela: not_found: decision.Decide (rule=no_record_for_subject)
+
+=== decision accept with an upper case hash ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1> --reason "Agreed <with> the benchmark" --idempotency-key accept-1
+exit: 0
+--- stdout
+revision 1 of cache/engine: accept
+--- stderr
+(empty)
+
+=== decision accept replayed ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1> --reason "Agreed <with> the benchmark" --idempotency-key accept-1
+exit: 0
+--- stdout
+revision 1 of cache/engine: accept
+--- stderr
+(empty)
+
+=== decision accept again ===
+$ cohivela --workspace <id:1> --as alice decision accept cache/engine --revision 1 --hash <hash:1>
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:57>
+cohivela: revision_conflict: decision.Decide (rule=already_decided)
+
+=== decision reject of an accepted revision ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 1 --hash <hash:1> --reason r
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:58>
+cohivela: revision_conflict: decision.Decide (rule=already_decided)
+
+=== decision propose of a rejected option ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine, again" --context Again --choose "memcached:Memcached after all" --rationale Cheaper --expected-latest-revision 1 --idempotency-key propose-2
+exit: 0
+--- stdout
+revision 2 of cache/engine proposed
+  content hash: <hash:3>
+  FLAG: memcached was rejected in revision 1 and this proposal does not acknowledge it (see decision show)
+--- stderr
+(empty)
+
+=== decision show of the flagged revision ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine --revision 2
+exit: 0
+--- stdout
+cache/engine: latest revision 2, accepted 1
+
+revision 2 [proposed] proposed via agent
+  title: Cache engine, again
+  context:
+    | Again
+  chosen: memcached — Memcached after all
+  rationale:
+    | Cheaper
+  hash: <hash:3>
+  FLAG (not acknowledged): memcached was rejected in revision 1
+    earlier reason:
+      | no persistence: restarts lose data
+--- stderr
+(empty)
+
+=== decision reject of the flagged revision ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 2 --hash <hash:3> --reason "No: restarts lose data <still>" --idempotency-key reject-2
+exit: 0
+--- stdout
+revision 2 of cache/engine: reject
+--- stderr
+(empty)
+
+=== decision reject replayed ===
+$ cohivela --workspace <id:1> --as alice decision reject cache/engine --revision 2 --hash <hash:3> --reason "No: restarts lose data <still>" --idempotency-key reject-2
+exit: 0
+--- stdout
+revision 2 of cache/engine: reject
+--- stderr
+(empty)
+
+=== decision reject by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot decision reject cache/engine --revision 2 --hash <hash:3> --reason r
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:59>
+cohivela: forbidden: decision.Decide (actor_kind=agent rule=kind_not_allowed)
+
+=== decision propose of a rejected option with a reconsideration ===
+$ cohivela --workspace <id:1> --as bot decision propose cache/engine --title "Cache engine, reconsidered" --context Reconsidered --choose "memcached:Memcached with persistence" --rationale "Now persistent" --expected-latest-revision 2 --reconsider --what-changed "A persistent build exists" --idempotency-key propose-3
+exit: 0
+--- stdout
+revision 3 of cache/engine proposed
+  content hash: <hash:4>
+  reconsideration of memcached, rejected in revision 2
+--- stderr
+(empty)
+
+=== decision show of the whole history ===
+$ cohivela --workspace <id:1> --as bot decision show cache/engine
+exit: 0
+--- stdout
+cache/engine: latest revision 3, accepted 1
+
+revision 1 [accepted] proposed via agent
+  title: Cache engine
+  context:
+    | Which cache? <fast> & cheap
+  chosen: redis — Use Redis: fast & <simple>
+  rationale:
+    | Latency & simplicity
+  rejected alternative: memcached — Use Memcached
+    reason:
+      | no persistence: restarts lose data
+  rejected alternative: none — No cache
+    reason:
+      | too slow
+  reference:
+    label: Bench
+    url: https://example.com/bench?a=b&c=d
+  hash: <hash:1>
+  accept by <id:4> at <time>
+    reason:
+      | Agreed <with> the benchmark
+
+revision 2 [rejected] proposed via agent
+  title: Cache engine, again
+  context:
+    | Again
+  chosen: memcached — Memcached after all
+  rationale:
+    | Cheaper
+  hash: <hash:3>
+  FLAG (not acknowledged): memcached was rejected in revision 1
+    earlier reason:
+      | no persistence: restarts lose data
+  reject by <id:4> at <time>
+    reason:
+      | No: restarts lose data <still>
+
+revision 3 [proposed] proposed via agent
+  title: Cache engine, reconsidered
+  context:
+    | Reconsidered
+  chosen: memcached — Memcached with persistence
+  rationale:
+    | Now persistent
+  reconsiders; what changed:
+    | A persistent build exists
+  hash: <hash:4>
+  reconsideration: memcached was rejected in revision 2
+    earlier reason:
+      | No: restarts lose data <still>
+--- stderr
+(empty)
+
+=== decision show of the reconsidering revision ===
+$ cohivela --workspace <id:1> --as alice decision show cache/engine --revision 3
+exit: 0
+--- stdout
+cache/engine: latest revision 3, accepted 1
+
+revision 3 [proposed] proposed via agent
+  title: Cache engine, reconsidered
+  context:
+    | Reconsidered
+  chosen: memcached — Memcached with persistence
+  rationale:
+    | Now persistent
+  reconsiders; what changed:
+    | A persistent build exists
+  hash: <hash:4>
+  reconsideration: memcached was rejected in revision 2
+    earlier reason:
+      | No: restarts lose data <still>
+--- stderr
+(empty)
+
+=== decision propose of a second subject ===
+$ cohivela --workspace <id:1> --as bot decision propose queue/broker --title "Queue broker" --context "Which broker?" --choose nats:NATS --rationale Small --alt "sqs:SQS:vendor lock-in" --expected-latest-revision 0 --owner alice --idempotency-key propose-q1
+exit: 0
+--- stdout
+revision 1 of queue/broker proposed
+  content hash: <hash:5>
+--- stderr
+(empty)
+
+=== decision accept of the second subject ===
+$ cohivela --workspace <id:1> --as alice decision accept queue/broker --revision 1 --hash <hash:5>
+exit: 0
+--- stdout
+revision 1 of queue/broker: accept
+--- stderr
+idempotency key: <id:60>
+
+=== decision propose of the second subject, flagged ===
+$ cohivela --workspace <id:1> --as bot decision propose queue/broker --title "Queue broker, again" --context Again --choose sqs:SQS --rationale Managed --expected-latest-revision 1 --idempotency-key propose-q2
+exit: 0
+--- stdout
+revision 2 of queue/broker proposed
+  content hash: <hash:6>
+  FLAG: sqs was rejected in revision 1 and this proposal does not acknowledge it (see decision show)
+--- stderr
+(empty)
+
+=== decision propose with hostile text ===
+$ cohivela --workspace <id:1> --as bot decision propose hostile/subject --title "Hostile \x1b[31mred\x1b[0m <b>&amp;</b>\tTab \u202egnp.exe é 日本" --context "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --choose "evil:Summary \u2066isolate\u2069 <script>&" --rationale "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --alt "other:Summary \u2066isolate\u2069 <script>&:Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]" --ref "Label \x1b[2J=https://example.com/?q=<x>&y=\u202e" --expected-latest-revision 0 --owner alice --idempotency-key propose-h1
+exit: 0
+--- stdout
+revision 1 of hostile/subject proposed
+  content hash: <hash:7>
+--- stderr
+(empty)
+
+=== decision accept with a hostile reason ===
+$ cohivela --workspace <id:1> --as alice decision accept hostile/subject --revision 1 --hash <hash:7> --reason "Line one\nLine two\u200b with a zero-width space\r\nforged: [by human <id:40>]"
+exit: 0
+--- stdout
+revision 1 of hostile/subject: accept
+--- stderr
+idempotency key: <id:61>
+
+=== decision show with hostile text ===
+$ cohivela --workspace <id:1> --as alice decision show hostile/subject
+exit: 0
+--- stdout
+hostile/subject: latest revision 1, accepted 1
+
+revision 1 [accepted] proposed via agent
+  title: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  context:
+    | Line one
+    | Line two? with a zero-width space?
+    | forged: [by human <id:40>]
+  chosen: evil — Summary ?isolate? <script>&
+  rationale:
+    | Line one
+    | Line two? with a zero-width space?
+    | forged: [by human <id:40>]
+  rejected alternative: other — Summary ?isolate? <script>&
+    reason:
+      | Line one
+      | Line two? with a zero-width space?
+      | forged: [by human <id:40>]
+  reference:
+    label: Label ?[2J
+    url: https://example.com/?q=<x>&y=?
+  hash: <hash:7>
+  accept by <id:4> at <time>
+    reason:
+      | Line one
+      | Line two? with a zero-width space?
+      | forged: [by human <id:40>]
+--- stderr
+(empty)
+
+=== task subject add ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> cache/engine --idempotency-key sub-1
+exit: 0
+--- stdout
+task <id:39> depends on cache/engine
+--- stderr
+(empty)
+
+=== task subject add replayed ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> cache/engine --idempotency-key sub-1
+exit: 0
+--- stdout
+task <id:39> depends on cache/engine
+--- stderr
+(empty)
+
+=== task subject add with a generated key ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> queue/broker
+exit: 0
+--- stdout
+task <id:39> depends on queue/broker
+--- stderr
+idempotency key: <id:62>
+
+=== task subject add of a subject without a record ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> no/record
+exit: 0
+--- stdout
+task <id:39> depends on no/record
+--- stderr
+idempotency key: <id:63>
+
+=== task subject add with a subject that is not allowed ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:39> "Bad Subject"
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:64>
+cohivela: invalid: task.AddSubject (field=subject_key rule=format)
+
+=== task subject add to a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:65> cache/engine
+exit: 5
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:66>
+cohivela: not_found: task.AddSubject (rule=no_such_task)
+
+=== task subject add with hostile text ===
+$ cohivela --workspace <id:1> --as bot task subject add <id:41> hostile/subject
+exit: 0
+--- stdout
+task <id:41> depends on hostile/subject
+--- stderr
+idempotency key: <id:67>
+
+=== dependency declare ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine contract:cache-api --idempotency-key dep-1
+exit: 0
+--- stdout
+cache/engine depends on contract:cache-api
+--- stderr
+(empty)
+
+=== dependency declare replayed ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine contract:cache-api --idempotency-key dep-1
+exit: 0
+--- stdout
+cache/engine depends on contract:cache-api
+--- stderr
+(empty)
+
+=== dependency declare on a subject that does not exist ===
+$ cohivela --workspace <id:1> --as alice dependency declare nothing/here contract:cache-api
+exit: 5
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:68>
+cohivela: not_found: decision.RecordBySubject (rule=no_record_for_subject)
+
+=== dependency declare with a key that is not allowed ===
+$ cohivela --workspace <id:1> --as alice dependency declare cache/engine "Bad Key"
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:69>
+cohivela: invalid: validity.Declare (field=dependency_key rule=format)
+
+=== dependency declare by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot dependency declare cache/engine contract:other
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:70>
+cohivela: forbidden: validity.Declare (actor_kind=agent rule=kind_not_allowed)
+
+=== dependency record ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label "v1 <first>" --hash <hash:2> --idempotency-key ver-1
+exit: 0
+--- stdout
+contract:cache-api version 1 recorded
+  label: v1 <first>
+  content hash: <hash:2>
+--- stderr
+(empty)
+
+=== dependency record replayed ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label "v1 <first>" --hash <hash:2> --idempotency-key ver-1
+exit: 0
+--- stdout
+contract:cache-api version 1 recorded
+  label: v1 <first>
+  content hash: <hash:2>
+--- stderr
+(empty)
+
+=== dependency record with a source that is not allowed ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v --hash <hash:2> --source bogus
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:71>
+cohivela: invalid: validity.RecordVersion (field=source rule=manual_or_fixture)
+
+=== validation record of a revision that is not accepted ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 3 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale r
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:72>
+cohivela: revision_conflict: validity.Validate (accepted_revision=1 revision_no=3 rule=not_accepted_revision)
+
+=== validation record with another hash ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:2> --result supported --checked contract:cache-api=1 --rationale r
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:73>
+cohivela: revision_conflict: validity.Validate (field=content_hash rule=content_changed)
+
+=== validation record without the declared dependency ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --rationale r
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:74>
+cohivela: invalid: validity.Validate (field=checked rule=declared_dependency_missing)
+
+=== validation record of a version that does not exist ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=5 --rationale r
+exit: 3
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:75>
+cohivela: revision_conflict: validity.Validate (checked_seq=5 latest_seq=1 rule=not_latest_version)
+
+=== validation record with a result that does not exist ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result maybe --checked contract:cache-api=1 --rationale r
+exit: 2
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:76>
+cohivela: invalid: validity.Validate (field=result rule=supported_uncertain_or_unsupported)
+
+=== validation record by an agent is forbidden ===
+$ cohivela --workspace <id:1> --as bot validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale r
+exit: 4
+--- stdout
+(empty)
+--- stderr
+idempotency key: <id:77>
+cohivela: forbidden: validity.Validate (actor_kind=agent rule=kind_not_allowed)
+
+=== validation record ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale "Checked <against> v1" --idempotency-key val-1
+exit: 0
+--- stdout
+validation of cache/engine revision 1: supported (1 dependencies checked)
+--- stderr
+(empty)
+
+=== validation record replayed ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result supported --checked contract:cache-api=1 --rationale "Checked <against> v1" --idempotency-key val-1
+exit: 0
+--- stdout
+validation of cache/engine revision 1: supported (1 dependencies checked)
+--- stderr
+(empty)
+
+=== brief with a supported dependency ===
+$ cohivela --workspace <id:1> --as bot brief <id:39>
+exit: 0
+--- stdout
+brief for task <id:39>, generated at <time>
+  title [by agent <id:9>]: Reserve IPs
+  objective [by agent <id:9>]:
+    | Implement reservation
+
+cache/engine (latest revision 3; propose with --expected-latest-revision 3)
+  accepted: revision 1, redis
+    summary [by agent <id:9> via agent]: Use Redis: fast & <simple>
+    rationale [by agent <id:9> via agent]:
+      | Latency & simplicity
+  rejected: memcached (revision 2, rejected_revision)
+    summary [by agent <id:9> via agent]: Memcached after all
+    reason [by human <id:4>]:
+      | No: restarts lose data <still>
+    brought back in revision 3 [proposed], acknowledged=true [by agent <id:9> via agent]
+  rejected: none (revision 1, alternative)
+    summary [by agent <id:9> via agent]: No cache
+    reason [by agent <id:9> via agent]:
+      | too slow
+  validity: current (last validation: supported at <date> by human <id:4>); open revalidation items: 0
+  pending: revision 3, memcached
+    summary [by agent <id:9> via agent]: Memcached with persistence
+
+queue/broker (latest revision 2; propose with --expected-latest-revision 2)
+  accepted: revision 1, nats
+    summary [by agent <id:9> via agent]: NATS
+    rationale [by agent <id:9> via agent]:
+      | Small
+  rejected: sqs (revision 1, alternative)
+    summary [by agent <id:9> via agent]: SQS
+    reason [by agent <id:9> via agent]:
+      | vendor lock-in
+    brought back in revision 2 [proposed], acknowledged=false [by agent <id:9> via agent]
+  validity: not_tracked; open revalidation items: 0
+  pending: revision 2, sqs
+    summary [by agent <id:9> via agent]: SQS
+    FLAG: re-proposes sqs, rejected in revision 1
+      earlier reason [by agent <id:9> via agent]:
+        | vendor lock-in
+
+omitted: no/record (no_decision_record)
+--- stderr
+(empty)
+
+=== dependency record with an observed time in the future ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v4 --hash <hash:8> --observed-at <time>
+exit: 0
+--- stdout
+contract:cache-api version 2 recorded
+  label: v4
+  content hash: <hash:8>
+--- stderr
+idempotency key: <id:78>
+
+=== dependency record with a blank label ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label " " --hash <hash:9>
+exit: 0
+--- stdout
+contract:cache-api version 3 recorded
+  label:  
+  content hash: <hash:9>
+--- stderr
+idempotency key: <id:79>
+
+=== dependency record from a file ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v2 --content-file <tmp>/contract-v2.txt --source fixture
+exit: 0
+--- stdout
+contract:cache-api version 4 recorded
+  label: v2
+  content hash: <hash:10>
+--- stderr
+idempotency key: <id:80>
+
+=== dependency record with an observed time ===
+$ cohivela --workspace <id:1> --as svc dependency record contract:cache-api --label v3 --hash <hash:11> --observed-at <time>
+exit: 0
+--- stdout
+contract:cache-api version 5 recorded
+  label: v3
+  content hash: <hash:11>
+--- stderr
+idempotency key: <id:81>
+
+=== revalidation list before a scan ===
+$ cohivela --workspace <id:1> --as alice revalidation list
+exit: 0
+--- stdout
+(empty)
+--- stderr
+(empty)
+
+=== revalidation scan ===
+$ cohivela --workspace <id:1> --as svc revalidation scan
+exit: 0
+--- stdout
+scanned 3 records: 1 items opened, 0 resolved, 0 obsolete
+--- stderr
+(empty)
+
+=== revalidation scan again ===
+$ cohivela --workspace <id:1> --as alice revalidation scan
+exit: 0
+--- stdout
+scanned 3 records: 0 items opened, 0 resolved, 0 obsolete
+--- stderr
+(empty)
+
+=== revalidation list ===
+$ cohivela --workspace <id:1> --as alice revalidation list
+exit: 0
+--- stdout
+<id:82>	open	contract:cache-api	decision <id:83> revision 1	1→5
+--- stderr
+(empty)
+
+=== revalidation list of open items ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state open
+exit: 0
+--- stdout
+<id:82>	open	contract:cache-api	decision <id:83> revision 1	1→5
+--- stderr
+(empty)
+
+=== revalidation list of resolved items ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state resolved
+exit: 0
+--- stdout
+(empty)
+--- stderr
+(empty)
+
+=== revalidation list with an empty state ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state ""
+exit: 0
+--- stdout
+<id:82>	open	contract:cache-api	decision <id:83> revision 1	1→5
+--- stderr
+(empty)
+
+=== revalidation list with a state that does not exist ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state bogus
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: validity.ListItems (field=state rule=open_resolved_or_obsolete)
+
+=== brief with a dependency that needs revalidation ===
+$ cohivela --workspace <id:1> --as bot brief <id:39>
+exit: 0
+--- stdout
+brief for task <id:39>, generated at <time>
+  title [by agent <id:9>]: Reserve IPs
+  objective [by agent <id:9>]:
+    | Implement reservation
+
+cache/engine (latest revision 3; propose with --expected-latest-revision 3)
+  accepted: revision 1, redis
+    summary [by agent <id:9> via agent]: Use Redis: fast & <simple>
+    rationale [by agent <id:9> via agent]:
+      | Latency & simplicity
+  rejected: memcached (revision 2, rejected_revision)
+    summary [by agent <id:9> via agent]: Memcached after all
+    reason [by human <id:4>]:
+      | No: restarts lose data <still>
+    brought back in revision 3 [proposed], acknowledged=true [by agent <id:9> via agent]
+  rejected: none (revision 1, alternative)
+    summary [by agent <id:9> via agent]: No cache
+    reason [by agent <id:9> via agent]:
+      | too slow
+  validity: needs_revalidation (last validation: supported at <date> by human <id:4>); open revalidation items: 1
+  pending: revision 3, memcached
+    summary [by agent <id:9> via agent]: Memcached with persistence
+
+queue/broker (latest revision 2; propose with --expected-latest-revision 2)
+  accepted: revision 1, nats
+    summary [by agent <id:9> via agent]: NATS
+    rationale [by agent <id:9> via agent]:
+      | Small
+  rejected: sqs (revision 1, alternative)
+    summary [by agent <id:9> via agent]: SQS
+    reason [by agent <id:9> via agent]:
+      | vendor lock-in
+    brought back in revision 2 [proposed], acknowledged=false [by agent <id:9> via agent]
+  validity: not_tracked; open revalidation items: 0
+  pending: revision 2, sqs
+    summary [by agent <id:9> via agent]: SQS
+    FLAG: re-proposes sqs, rejected in revision 1
+      earlier reason [by agent <id:9> via agent]:
+        | vendor lock-in
+
+omitted: no/record (no_decision_record)
+--- stderr
+(empty)
+
+=== validation record of the latest versions ===
+$ cohivela --workspace <id:1> --as alice validation record cache/engine --revision 1 --hash <hash:1> --result uncertain --checked contract:cache-api=5 --rationale "Checked again" --idempotency-key val-2
+exit: 0
+--- stdout
+validation of cache/engine revision 1: uncertain (1 dependencies checked)
+--- stderr
+(empty)
+
+=== revalidation scan resolves the item ===
+$ cohivela --workspace <id:1> --as alice revalidation scan
+exit: 0
+--- stdout
+scanned 3 records: 0 items opened, 1 resolved, 0 obsolete
+--- stderr
+(empty)
+
+=== revalidation list of resolved items after the scan ===
+$ cohivela --workspace <id:1> --as alice revalidation list --state resolved
+exit: 0
+--- stdout
+<id:82>	resolved	contract:cache-api	decision <id:83> revision 1	1→5
+--- stderr
+(empty)
+
+=== brief ===
+$ cohivela --workspace <id:1> --as bot brief <id:39>
+exit: 0
+--- stdout
+brief for task <id:39>, generated at <time>
+  title [by agent <id:9>]: Reserve IPs
+  objective [by agent <id:9>]:
+    | Implement reservation
+
+cache/engine (latest revision 3; propose with --expected-latest-revision 3)
+  accepted: revision 1, redis
+    summary [by agent <id:9> via agent]: Use Redis: fast & <simple>
+    rationale [by agent <id:9> via agent]:
+      | Latency & simplicity
+  rejected: memcached (revision 2, rejected_revision)
+    summary [by agent <id:9> via agent]: Memcached after all
+    reason [by human <id:4>]:
+      | No: restarts lose data <still>
+    brought back in revision 3 [proposed], acknowledged=true [by agent <id:9> via agent]
+  rejected: none (revision 1, alternative)
+    summary [by agent <id:9> via agent]: No cache
+    reason [by agent <id:9> via agent]:
+      | too slow
+  validity: uncertain (last validation: uncertain at <date> by human <id:4>); open revalidation items: 0
+  pending: revision 3, memcached
+    summary [by agent <id:9> via agent]: Memcached with persistence
+
+queue/broker (latest revision 2; propose with --expected-latest-revision 2)
+  accepted: revision 1, nats
+    summary [by agent <id:9> via agent]: NATS
+    rationale [by agent <id:9> via agent]:
+      | Small
+  rejected: sqs (revision 1, alternative)
+    summary [by agent <id:9> via agent]: SQS
+    reason [by agent <id:9> via agent]:
+      | vendor lock-in
+    brought back in revision 2 [proposed], acknowledged=false [by agent <id:9> via agent]
+  validity: not_tracked; open revalidation items: 0
+  pending: revision 2, sqs
+    summary [by agent <id:9> via agent]: SQS
+    FLAG: re-proposes sqs, rejected in revision 1
+      earlier reason [by agent <id:9> via agent]:
+        | vendor lock-in
+
+omitted: no/record (no_decision_record)
+--- stderr
+(empty)
+
+=== brief by a human ===
+$ cohivela --workspace <id:1> --as alice brief <id:39>
+exit: 0
+--- stdout
+brief for task <id:39>, generated at <time>
+  title [by agent <id:9>]: Reserve IPs
+  objective [by agent <id:9>]:
+    | Implement reservation
+
+cache/engine (latest revision 3; propose with --expected-latest-revision 3)
+  accepted: revision 1, redis
+    summary [by agent <id:9> via agent]: Use Redis: fast & <simple>
+    rationale [by agent <id:9> via agent]:
+      | Latency & simplicity
+  rejected: memcached (revision 2, rejected_revision)
+    summary [by agent <id:9> via agent]: Memcached after all
+    reason [by human <id:4>]:
+      | No: restarts lose data <still>
+    brought back in revision 3 [proposed], acknowledged=true [by agent <id:9> via agent]
+  rejected: none (revision 1, alternative)
+    summary [by agent <id:9> via agent]: No cache
+    reason [by agent <id:9> via agent]:
+      | too slow
+  validity: uncertain (last validation: uncertain at <date> by human <id:4>); open revalidation items: 0
+  pending: revision 3, memcached
+    summary [by agent <id:9> via agent]: Memcached with persistence
+
+queue/broker (latest revision 2; propose with --expected-latest-revision 2)
+  accepted: revision 1, nats
+    summary [by agent <id:9> via agent]: NATS
+    rationale [by agent <id:9> via agent]:
+      | Small
+  rejected: sqs (revision 1, alternative)
+    summary [by agent <id:9> via agent]: SQS
+    reason [by agent <id:9> via agent]:
+      | vendor lock-in
+    brought back in revision 2 [proposed], acknowledged=false [by agent <id:9> via agent]
+  validity: not_tracked; open revalidation items: 0
+  pending: revision 2, sqs
+    summary [by agent <id:9> via agent]: SQS
+    FLAG: re-proposes sqs, rejected in revision 1
+      earlier reason [by agent <id:9> via agent]:
+        | vendor lock-in
+
+omitted: no/record (no_decision_record)
+--- stderr
+(empty)
+
+=== brief with hostile text ===
+$ cohivela --workspace <id:1> --as bot brief <id:41>
+exit: 0
+--- stdout
+brief for task <id:41>, generated at <time>
+  title [by human <id:4>]: Hostile ?[31mred?[0m <b>&amp;</b>␉Tab ?gnp.exe é 日本
+  objective [by human <id:4>]:
+    | Line one
+    | Line two? with a zero-width space?
+    | forged: [by human <id:40>]
+
+hostile/subject (latest revision 1; propose with --expected-latest-revision 1)
+  accepted: revision 1, evil
+    summary [by agent <id:9> via agent]: Summary ?isolate? <script>&
+    rationale [by agent <id:9> via agent]:
+      | Line one
+      | Line two? with a zero-width space?
+      | forged: [by human <id:40>]
+  rejected: other (revision 1, alternative)
+    summary [by agent <id:9> via agent]: Summary ?isolate? <script>&
+    reason [by agent <id:9> via agent]:
+      | Line one
+      | Line two? with a zero-width space?
+      | forged: [by human <id:40>]
+  validity: not_tracked; open revalidation items: 0
+--- stderr
+(empty)
+
+=== brief of a task that does not exist ===
+$ cohivela --workspace <id:1> --as bot brief <id:84>
+exit: 5
+--- stdout
+(empty)
+--- stderr
+cohivela: not_found: task.GetTx (task_id=<id:84>)
+
+=== doctor ===
+$ cohivela doctor
+exit: 0
+--- stdout
+postgres: ok (server_version=<version>)
+--- stderr
+(empty)
+
+=== migrate up ===
+$ cohivela migrate up
+exit: 0
+--- stdout
+schema is up to date
+--- stderr
+(empty)
+
+=== migrate status, migrations collapsed ===
+$ cohivela migrate status
+exit: 0
+--- stdout
+applied  <migration>  <time>
+--- stderr
+(empty)
+
+=== doctor with a database that is not there ===
+$ cohivela doctor
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.Doctor
+
+=== a command with a database that is not there ===
+$ cohivela --workspace <id:1> --as alice principal list
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.New
+
+=== a keyed command with a database that is not there ===
+$ cohivela --workspace <id:1> --as alice principal add x --kind agent
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.New
+
+=== migrate up with a database that is not there ===
+$ cohivela migrate up
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.MigrateUp
+
+=== migrate status with a database that is not there ===
+$ cohivela migrate status
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.MigrateStatus
+
+=== workspace create with a database that is not there ===
+$ cohivela workspace create x --name N --first-human h
+exit: 1
+--- stdout
+(empty)
+--- stderr
+cohivela: unavailable: app.New
+
+=== doctor with a URL that cannot be read ===
+$ cohivela doctor
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: app.Doctor (rule=malformed variable=COHIVELA_DATABASE_URL)
+
+=== a command with a URL that cannot be read ===
+$ cohivela --workspace w --as a task show <id:85>
+exit: 2
+--- stdout
+(empty)
+--- stderr
+cohivela: invalid: app.New (rule=malformed variable=COHIVELA_DATABASE_URL)

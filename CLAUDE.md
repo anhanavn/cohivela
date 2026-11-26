@@ -6,7 +6,7 @@ Guidance for Claude Code (and humans) working in this repository.
 
 Cohivela is a decision layer shared by people and coding agents. A *decision record* holds one question. Agents and people propose answers as immutable *revisions*, each naming the chosen option and the rejected alternatives with reasons. Only a human accepts or rejects a revision, bound to that exact revision and its content hash. A human *validation* records which version of each declared dependency was checked; a newer dependency version derives the decision as *needs revalidation*. An agent starting a *task* reads a *brief* of the decisions it depends on. The full summary is [The design in one page](architecture/README.md#the-design-in-one-page); terms are defined in the [glossary](architecture/glossary.md).
 
-The project is **pre-1.0**. Milestones ([architecture/README.md](architecture/README.md#milestones-covered)): M1 headless core and CLI *(built, local mode)*; 1.0 server mode: HTTP API, OIDC with step-up, agent tokens, row-level security, MCP *(in progress: row-level security, credentials, `serve` with every HTTP route, OIDC ID-token verification and step-up built; the CLI's remote mode and MCP not yet; [architecture/09-server-mode.md](architecture/09-server-mode.md))*; search, import and the worker come later.
+The project is **pre-1.0**. Milestones ([architecture/README.md](architecture/README.md#milestones-covered)): M1 headless core and CLI *(built, local mode)*; 1.0 server mode: HTTP API, OIDC with step-up, agent tokens, row-level security, MCP *(in progress: row-level security, credentials, `serve` with every HTTP route, OIDC ID-token verification and step-up built, and the CLI's remote mode with agent and service tokens; `login` and MCP not yet; [architecture/09-server-mode.md](architecture/09-server-mode.md))*; search, import and the worker come later.
 
 ## Stack
 
@@ -43,3 +43,5 @@ The nine [design invariants](architecture/README.md#design-invariants) are bindi
 | `make test-db` | Migrate the test database, then all tests with `-race`; database tests fail instead of skipping |
 | `make test-integration` / `make test-e2e` | The two halves of `make test-db`: module and CLI tests, or the end-to-end scenario |
 | `make build` | Build `./bin/cohivela` |
+
+When you run `cat`, send its output to a file outside the repository and show only the lines that matter (for example with `grep` or `sed -n`).

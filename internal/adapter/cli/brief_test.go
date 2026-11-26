@@ -35,14 +35,23 @@ func labeledBrief() (brief.Brief, brief.Written, brief.Written, brief.Written) {
 // summary is never shown under the human reason's label.
 func TestBriefLabelsEveryFreeTextField(t *testing.T) {
 	t.Parallel()
-	b, agent, human, svc := labeledBrief()
+	b, _, _, _ := labeledBrief()
+	shown := wire.NewBrief(b)
 	var out bytes.Buffer
-	briefText(&out, b)
+	briefText(&out, shown)
 	text := out.String()
+	// The labels are read from the document, which is what the renderer is given.
+	svc := shown.Task.CreatedBy
+	agent, human := shown.Subjects[0].RejectedOptions[0].SummaryBy, shown.Subjects[0].RejectedOptions[0].ReasonBy
+	// Each label stands before the text it describes: on the line of a short field,
+	// and on the line of the name of a long one, above its block (09 §9.6).
 	for _, want := range []string{
-		"title: Service title " + by(svc), "objective: Service objective " + by(svc),
-		"summary: Agent summary " + by(agent), "reason: Human reason " + by(human),
-		"pending: revision 2, memcached: Again " + by(agent), "rejected in revision 1: Human reason " + by(human),
+		"  title " + by(svc) + ": Service title\n",
+		"  objective " + by(svc) + ":\n    | Service objective\n",
+		"    summary " + by(agent) + ": Agent summary\n",
+		"    reason " + by(human) + ":\n      | Human reason\n",
+		"  pending: revision 2, memcached\n    summary " + by(agent) + ": Again\n",
+		"    FLAG: re-proposes memcached, rejected in revision 1\n      earlier reason " + by(human) + ":\n        | Human reason\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text brief lacks %q:\n%s", want, text)
