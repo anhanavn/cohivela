@@ -1,6 +1,6 @@
 # 9. Server mode (1.0)
 
-> **Status: designed for 1.0, being built.** Built: row-level security (§9.5); the credentials of §9.3 (tables, `tenancy` operations taking principal IDs, local-mode CLI commands that resolve handles); `cohivela serve` with the start-up checks and TLS rules of §9.2, OIDC ID-token verification with issuer discovery and the step-up check of §9.3, every route of §9.4 with its request document, authentication with agent tokens and ID tokens and the error mapping, and the limits, logging, health checks and shutdown of §9.7; the first-human identity flags of `workspace create` (§9.3, Bootstrap); and the escaping and layout of text in the CLI's text output (§9.6). Not built: the clients of §9.6 (the CLI's remote mode with `cohivela login`, `logout` and `whoami`, and MCP), so people and agents reach the server only through the HTTP API itself for now; the `prune-idempotency` command and the operator guide of §9.7; and removing and listing identities (§9.9). [ADR-0014](decisions/0014-server-mode-identity.md), [ADR-0015](decisions/0015-row-level-security-by-workspace.md), [ADR-0016](decisions/0016-unauthenticated-error-kind.md), [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md), [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md) (the field names of request documents) and [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md) (the CLI's remote mode) are accepted.
+> **Status: designed for 1.0, being built.** Built: row-level security (§9.5); the credentials of §9.3 (tables, `tenancy` operations taking principal IDs, local-mode CLI commands that resolve handles); `cohivela serve` with the start-up checks and TLS rules of §9.2, OIDC ID-token verification with issuer discovery and the step-up check of §9.3, every route of §9.4 with its request document, authentication with agent tokens and ID tokens and the error mapping, and the limits, logging, health checks and shutdown of §9.7; the first-human identity flags of `workspace create` (§9.3, Bootstrap); the HTTP client package `adapter/client` and the CLI's remote mode with an agent or service token in `COHIVELA_TOKEN`, with `whoami` (§9.6); and the escaping and layout of text in the CLI's text output (§9.6). Not built: `cohivela login`, `logout`, the stored login and step-up in the CLI (§9.6), so a person cannot yet use the CLI in remote mode and reaches the server only through the HTTP API itself, with an ID token; MCP (§9.6); the `prune-idempotency` command and the operator guide of §9.7; and removing and listing identities (§9.9). [ADR-0014](decisions/0014-server-mode-identity.md), [ADR-0015](decisions/0015-row-level-security-by-workspace.md), [ADR-0016](decisions/0016-unauthenticated-error-kind.md), [ADR-0017](decisions/0017-http-api-v1-and-api-clients.md), [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md) (the field names of request documents) and [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md) (the CLI's remote mode) are accepted.
 
 Server mode is how a team runs Cohivela for real: one `cohivela serve` process holds the database credentials, people log in with their organization's OIDC provider, and agents hold only a token a person issued. It is the first mode that **enforces** "only humans decide" ([trust model](07-cross-cutting.md#71-trust-model)) under the condition stated in §9.1. Local mode stays for development, demos and single-user use, and keeps its warning.
 
@@ -201,11 +201,13 @@ Defense in depth for tenant isolation ([ADR-0015](decisions/0015-row-level-secur
 
 ## 9.6 Clients
 
-The CLI and MCP talk to the server through one HTTP client package, `internal/adapter/client`, which takes a credential as a value and knows no login. `internal/adapter/login` holds the OIDC login, the stored login and its renewal, for the CLI only: `mcp` never imports it ([08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports)). Only adapters import `go-oidc` and `oauth2` ([ADR-0014](decisions/0014-server-mode-identity.md)). *Neither package exists yet. Nothing in this section is built except [Displaying untrusted text](#displaying-untrusted-text).*
+The CLI and MCP talk to the server through one HTTP client package, `internal/adapter/client`, which takes a credential as a value and knows no login. `internal/adapter/login` holds the OIDC login, the stored login and its renewal, for the CLI only: `mcp` never imports it ([08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports)). Only adapters import `go-oidc` and `oauth2` ([ADR-0014](decisions/0014-server-mode-identity.md)). *`adapter/client` is built, and so are the CLI's remote mode for an agent or service token in `COHIVELA_TOKEN`, `whoami` and the escaping of text. `adapter/login` is not, so `login`, `logout`, the stored login, step-up in the CLI and a person's use of remote mode are not built, and neither is `cohivela mcp`. Each subsection says what is built.*
 
 ### Mode and settings
 
 `COHIVELA_SERVER_URL` chooses remote mode. An empty variable counts as unset.
+
+*(Built, except what belongs to a login: `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID` for the CLI, `COHIVELA_LOGIN_PORT`, the stored login, and the parts of the rows below that name `login` or `logout`. With no stored login to read, a command in remote mode without `COHIVELA_TOKEN` is `unauthenticated` with `rule=not_logged_in` and sends nothing.)*
 
 | Setting or command | Rule |
 |---|---|
@@ -222,9 +224,11 @@ The CLI and MCP talk to the server through one HTTP client package, `internal/ad
 
 The checks run in this order, before anything is sent, opened or listened on: the global flags, local-only commands, the actor rule, the command's own flags, then the settings. No error shows a value.
 
-**Commands.** The same names, flags, text and `--json` output in both modes, apart from the differences listed below. `principal disable`, `identity link`, `token issue`, `token list` and `token revoke` gain the remote mode like every other command; `login`, `logout` and `whoami` are new. Each command maps its flags once to a request document of §9.4 (`adapter/wire`), gives it to one of two backends (the services, or `adapter/client`, which encodes it) and renders the response document. So the mapping to the fields of [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md), the text and the `--json` form exist once per command. This place of the mapping is [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md), as are the CLI's egress and its own `unauthenticated` rules below. Both modes give the same result, up to IDs, times and the differences below; a test runs every command in both.
+**Commands.** The same names, flags, text and `--json` output in both modes, apart from the differences listed below. `principal disable`, `identity link`, `token issue`, `token list` and `token revoke` gain the remote mode like every other command; `login`, `logout` and `whoami` are new. Each command maps its flags once to a request document of §9.4 (`adapter/wire`), gives it to one of two backends (the services, or `adapter/client`, which encodes it) and renders the response document. So the mapping to the fields of [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md), the text and the `--json` form exist once per command. This place of the mapping is [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md), as are the CLI's egress and its own `unauthenticated` rules below. Both modes give the same result, up to IDs, times and the differences below; a test runs every command in both, as an agent or a service until `login` is built.
 
 ### Requests
+
+*(Built, except the step-up retry.)*
 
 - TLS 1.2 or later against the system's root certificates, with the standard proxy and certificate environment as in §9.3; a loopback address goes through no proxy. There is no setting that skips the certificate check. Each request has 45 seconds in all, more than the server's 30.
 - No redirect is followed: a 3xx is an answer the CLI does not understand (below), and its `Location` is never printed or requested. No cookies. No request is repeated, and `Retry-After` is not read; the one exception is the step-up retry.
@@ -236,6 +240,8 @@ The checks run in this order, before anything is sent, opened or listened on: th
 - `decision show --revision n` sends `revision_no` only for 1 to 2,147,483,647, and nothing for 0, which is the whole record as in local mode. For any other n it reads the whole record and chooses with `wire.OnlyRevision`, so the answer is `not_found` with `rule=no_such_revision`, as in local mode.
 
 ### Answers and errors
+
+*(Built. Some cases of the table of differences below only a person's credential reaches, for example a step-up operation, `identity link` with another issuer, and a negative `--revision` of `decision accept` or `decision reject`. The CLI cannot carry that credential until `login` is built, so those cases are not run through it.)*
 
 **Success** is status 200 with the media type `application/json`, with no charset or `utf-8`, at most 32 MiB of valid UTF-8 that holds exactly one JSON object, whose `schema` is the one the route returns and whose known fields have their types. Unknown fields are ignored, since adding one is compatible ([06 §6.5](06-interfaces.md#65-compatibility)). With `--json` the CLI writes the server's bytes unchanged.
 
@@ -273,6 +279,8 @@ The error texts of libraries, URLs, headers and bodies are never printed. After 
 
 ### Login
 
+*(Not built.)*
+
 `cohivela login` runs the authorization code flow with PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)) as a public client on a loopback redirect ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)). It never contacts the Cohivela server, so it works before the workspace exists, and it starts no process.
 
 1. **Discovery document.** Read from `<issuer>/.well-known/openid-configuration` with the request rules of §9.3 (`https`, no redirect, 1 MiB, 10 seconds). Its members are found by their exact names. `issuer` must equal `COHIVELA_OIDC_ISSUER` byte for byte, and at least one of `RS256`, `PS256`, `ES256` must be listed. `authorization_endpoint`, `token_endpoint` and `jwks_uri`, and `revocation_endpoint` when present, are `https` URLs of at most 2,048 printable ASCII characters with a host, without user information or fragment. `code_challenge_methods_supported`, when present, must list `S256`.
@@ -287,6 +295,8 @@ Requests go only to the hosts of the issuer, `token_endpoint`, `jwks_uri` and `r
 
 ### Stored login
 
+*(Not built: no login file is read, written or removed.)*
+
 - **Where.** `login.json` in `os.UserConfigDir()/cohivela`. One login per operating-system user; a new one replaces it. The file is one JSON document with `schema` (`cohivela.login-file.v1`), `server_url`, `issuer`, `client_id`, `id_token` and, when the provider gave one, `refresh_token`. It is private to this version of the CLI and not a public contract.
 - **Use.** The CLI sends the ID token only to the recorded server URL. Without a file, or when `COHIVELA_SERVER_URL` or a set OIDC variable differs from what it records, the person is not logged in (`rule=not_logged_in`) and nothing is sent.
 - **Safe or refused.** The directory, with any missing parents, is created `0700` and must be a directory, not a symbolic link, owned by the user and without group or other permissions; directories above it are not checked. The file is opened without following a symbolic link, and the open file must be a regular file of at most 64 KiB, owned by the user, without group or other permissions. Otherwise it is `rule=login_file_unsafe`; nothing is repaired. A file that is safe but not this document is `rule=login_file_malformed`. `logout` removes an unsafe or malformed `login.json`, the unsafe one without reading it; an unsafe directory or lock file is removed by hand.
@@ -298,6 +308,8 @@ Requests go only to the hosts of the issuer, `token_endpoint`, `jwks_uri` and `r
 - **Systems** without `flock`, Windows included, have no stored login in 1.0 (`rule=unsupported_platform`): use `COHIVELA_TOKEN`, or WSL on Windows.
 
 ### Login errors
+
+*(Not built, except `not_logged_in`, which a command in remote mode without `COHIVELA_TOKEN` answers.)*
 
 | Kind | `rule` | When |
 |---|---|---|
@@ -316,6 +328,8 @@ These rules of the kind `unauthenticated` are the CLI's own, about a login on th
 
 ### Step-up in the CLI
 
+*(Not built. An agent or service token has no login: on a step-up route it gets the server's `forbidden`, which the CLI reports like any server error.)*
+
 - It applies only with a stored login, only to the 401 with `rule=recent_login_required` (§9.4), and at most once per command. With `COHIVELA_TOKEN` there is no login: an agent or service gets `forbidden`.
 - It starts only when the standard error stream is a terminal: a character device that is not the null device. Otherwise the command ends with exit code 6 and the rule, and scripts and agents do not wait.
 - The CLI names on stderr the command, its arguments (escaped) and, for a decision or a validation, the revision, and then runs the login above with `prompt=login` and `max_age=0` and the issuer and client ID of the stored login.
@@ -324,15 +338,19 @@ These rules of the kind `unauthenticated` are the CLI's own, about a login on th
 
 ### Documents of the new commands
 
-| Command | `--json` document | Text *(target output)* |
+*(`whoami` is built; `login` and `logout` are not.)*
+
+| Command | `--json` document | Text |
 |---|---|---|
 | `login` | `cohivela.login.v1`: `server_url`, `issuer`, `subject`, `expires_at` (the ID token's `exp`, RFC 3339 in UTC), `refreshable` (whether a refresh token was stored) | `logged in to <server URL>`, then a line each for `issuer:` and `subject:` |
 | `logout` | `cohivela.logout.v1`: `removed` (whether a login file was deleted), `revocation` (`revoked`; `not_supported`: no revocation endpoint; `failed`: not confirmed, which includes a file that was unsafe or malformed; `none`: no refresh token was stored) | `logged out` or `no stored login`, and a line when the refresh token was not revoked |
 | `whoami` | `cohivela.me.v1` as `GET /me` returns it | `<handle> (<kind>) in workspace <slug>` |
 
-No document holds a token. The authorization URL is on stderr in both output modes.
+No document holds a token. The authorization URL is on stderr in both output modes. The text of `whoami` is built; the text of `login` and `logout` is target output.
 
 ### MCP
+
+*(Not built.)*
 
 `cohivela mcp` serves the Model Context Protocol over stdio for one coding agent, as a client of the server, with `COHIVELA_SERVER_URL`, `COHIVELA_WORKSPACE` and `COHIVELA_TOKEN`; it never reads a stored login. At start it calls `GET …/me` and refuses to run unless the token's principal is an `agent`. Its tools in 1.0: `get_task_brief`, `get_task`, `create_task`, `add_task_subject`, `show_decision`, `propose_decision`. There is no tool to accept, reject, validate or declare, and the server would refuse them anyway. Search and listing tools arrive with search (M2).
 
@@ -342,9 +360,9 @@ No document holds a token. The authorization URL is on stderr in both output mod
 
 ### Text output
 
-*(Built for the text of every command; `--json` stays as it is. The message of a server's error on stderr and the arguments the step-up names on stderr follow the same rules in the CLI's remote mode, which is not built.)*
+*(Built for the text of every command, in both modes, and for the message of a server's error on stderr in remote mode; `--json` stays as it is. The arguments the step-up names on stderr follow the same rules; step-up is not built.)*
 
-- **What is escaped.** Every string of a document goes through the escape, in both modes, the fixed words and hashes included: in remote mode all of them come from the network. An ID is read as a UUID before it is printed, so it holds nothing to escape. So does the message of a server's error, where §9.6 prints it on stderr (*remote mode, not built*).
+- **What is escaped.** Every string of a document goes through the escape, in both modes, the fixed words and hashes included: in remote mode all of them come from the network. An ID is read as a UUID before it is printed, so it holds nothing to escape. So does the message of a server's error, where §9.6 prints it on stderr in remote mode.
 - **What `?` replaces.** A character whose Unicode general category is `Cc` (newline and tab excepted), `Cf`, `Zl` or `Zp`, or that has the property `Other_Default_Ignorable_Code_Point` or `Variation_Selector`. These stay as they are: U+00AD, U+200C, U+200D, the variation selectors U+FE0E and U+FE0F, characters with `Prepended_Concatenation_Mark`, and the Egyptian hieroglyph controls U+13430 to U+1343F. The tables are those of Go's `unicode` package, so a new Go release can add characters. The rule covers every character of the list above, the tag characters, the other variation selectors, U+2028 and U+2029. Flags written with tag characters lose them.
 - **Short and long fields.** A long field is one that [07 §7.9](07-cross-cutting.md#79-limits) limits in bytes: objective, context, rationale, reasons and what changed. Every other string is short.
 - **Short fields** stay on one line: a newline is printed as `␤` and a tab as `␉`.
@@ -365,13 +383,13 @@ Target output, with placeholders for IDs:
 
 | Concern | 1.0 behavior |
 |---|---|
-| Configuration | §7.7 gains `COHIVELA_HTTP_ADDR`, `COHIVELA_HTTP_ALLOW_PLAINTEXT`, `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE`, `COHIVELA_OIDC_ISSUER`, `COHIVELA_OIDC_CLIENT_ID`, `COHIVELA_STEP_UP_MAX_AGE`, `COHIVELA_TRUSTED_PROXIES`, and for the CLI's remote mode (*not read yet*) `COHIVELA_SERVER_URL`, `COHIVELA_TOKEN` and `COHIVELA_LOGIN_PORT` (§9.6); `COHIVELA_LOG_LEVEL` starts being read. `serve` requires `COHIVELA_OIDC_ISSUER` (an `https` URL of at most 2,048 characters, with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer, §9.3) and `COHIVELA_OIDC_CLIENT_ID` (at most 255 characters, no whitespace or control characters). `COHIVELA_STEP_UP_MAX_AGE` is a Go duration in whole seconds, from `1m` to `60m`, default `10m`. Validated at start; secrets are never printed |
+| Configuration | §7.7 gains `COHIVELA_HTTP_ADDR`, `COHIVELA_HTTP_ALLOW_PLAINTEXT`, `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE`, `COHIVELA_OIDC_ISSUER`, `COHIVELA_OIDC_CLIENT_ID`, `COHIVELA_STEP_UP_MAX_AGE`, `COHIVELA_TRUSTED_PROXIES`, and for the CLI's remote mode `COHIVELA_SERVER_URL` and `COHIVELA_TOKEN`, and for `login` `COHIVELA_LOGIN_PORT` (*not read yet*) (§9.6); `COHIVELA_LOG_LEVEL` starts being read. `serve` requires `COHIVELA_OIDC_ISSUER` (an `https` URL of at most 2,048 characters, with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer, §9.3) and `COHIVELA_OIDC_CLIENT_ID` (at most 255 characters, no whitespace or control characters). `COHIVELA_STEP_UP_MAX_AGE` is a Go duration in whole seconds, from `1m` to `60m`, default `10m`. Validated at start; secrets are never printed |
 | Logging | `log/slog` JSON on stderr, timestamps in UTC, one line per request: `request_id` (a UUIDv7 the server generates and returns as `X-Request-Id`; a client's value is never used), `method`, `route` (the pattern, never the path), `workspace_id`, `actor_id` and `actor_kind`, `status`, `error` (kind), `duration_ms`, `token_id` of a presented agent token, `sqlstate` (the 5-character SQLSTATE code, never the database's message) for a 5xx caused by the database, including an error while a credential is authenticated that is answered as `internal` (§9.4) and a failed `/readyz`, whenever the error carries one (two do not, §9.10), and `failure_reason`, a fixed word from the list below this table, for a 401, for the 503 `issuer_unavailable` or for a failed `/readyz`. Three more kinds of line concern the issuer, and none carries a `request_id`: `issuer request` for each outbound request, with its `target` (`discovery` or `jwks`) and its `outcome` (`ok`: the issuer answered 200; `status`: it answered with another status; `refused`: the limits of §9.3 refused the request and nothing was sent, and a refused request for `jwks` is logged at most once per 60 seconds, so a flood of tokens with unknown key IDs cannot flood the log; `error`: it was sent and no answer came), at level info for `ok` and warn for the rest; a warning that discovery failed at start, with a `reason` of `request_failed` or `http_status`; and an error line `issuer discovery document unusable` with its `rule`, written when a later attempt fetches a document that cannot be used (at most once every 10 seconds). None of them contains a URL, a header, a token or the text of a library error. A request refused before routing (in-flight cap, rate limit) is logged with route `refused_before_routing`, a path no route matches with `unmatched`. A 500 is logged at error level with only the Go type of its cause; a panic is logged with its stack, never its value, and a panic after the response has started aborts the connection. Never secrets, ID tokens, request bodies, paths or content |
 | Limits | Read-header 10 s, read 30 s, write 60 s, idle 120 s; headers 64 KiB; body 1 MiB; request deadline 30 s; at most 256 requests in flight. Every request first spends one of its client address's 10 tokens per second; a request that authenticates spends one of its principal's (20 per second, bursts of 40) and, only when that admits it, gets the address token back. So unauthenticated and failed requests, and requests of a principal over its limit, are limited per address; admitted ones per principal. The client address is the TCP peer; when the peer is in `COHIVELA_TRUSTED_PROXIES` (comma-separated IPs or CIDR prefixes), it is the rightmost `X-Forwarded-For` entry that is not a trusted proxy. IPv6 addresses count per /64. `/healthz` is exempt from the in-flight cap and the limits. Credential shape and ID-token signature are checked before any database query. Each limiter holds at most 65,536 keys: when it is full, a sweep drops the buckets that have refilled, at most once per second; until then a new key gets 429, so memory stays bounded and the server fails closed. Log fields stay classes: a non-standard method is logged as `other`. The database pool keeps pgx's default size (the larger of 4 and the number of CPUs) unless `COHIVELA_DATABASE_URL` sets `pool_max_conns`; requests beyond it wait for a connection within their deadline |
 | Shutdown | `SIGTERM` stops accepting, lets in-flight requests finish for up to 25 s (the signal does not cancel them), then closes what is left, which cancels their requests, and closes the pool |
 | Idempotency keys | `cohivela maintenance prune-idempotency --older-than 7d`, run by the operator with the owner role, e.g. daily from cron |
 | Backup and upgrade | `pg_dump`; upgrade = stop, `cohivela migrate up` with the new binary, start. The operator guide documents both, the §9.1 condition and the limits of §9.10 |
-| Egress | The server connects only to PostgreSQL and to the issuer's discovery document and `jwks_uri` (HTTPS, 10 s timeout, never inside a transaction), through the proxy that `HTTPS_PROXY` names when it is set, and, on Linux and other Unix systems except macOS, trusting the roots that `SSL_CERT_FILE` or `SSL_CERT_DIR` name when set (§9.3; operator-controlled, §9.10). The CLI in remote mode (*not built*) connects only to the server and, for a login, a renewal or a logout, to the hosts of the issuer and of its token, key set and revocation endpoints (§9.6, [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md)) |
+| Egress | The server connects only to PostgreSQL and to the issuer's discovery document and `jwks_uri` (HTTPS, 10 s timeout, never inside a transaction), through the proxy that `HTTPS_PROXY` names when it is set, and, on Linux and other Unix systems except macOS, trusting the roots that `SSL_CERT_FILE` or `SSL_CERT_DIR` name when set (§9.3; operator-controlled, §9.10). The CLI in remote mode connects only to the server and, for a login, a renewal or a logout (*not built*), to the hosts of the issuer and of its token, key set and revocation endpoints (§9.6, [ADR-0019](decisions/0019-cli-remote-mode-mapping-egress-errors.md)) |
 
 ### Failure reasons
 
@@ -401,7 +419,7 @@ Local mode (the CLI with a database URL and `--as`) remains for development, dem
 3. **`serve` skeleton:** routing, error mapping, limits, logging, health, shutdown, TLS and role checks; token authentication. *(built)*
 4. **OIDC verification and step-up** (enforced per route in the adapter) with a fake issuer in tests; bootstrap flags. *(built: ID tokens are verified, the step-up check exists and the bootstrap flags exist)*
 5. **Endpoints** for every route, with end-to-end tests over HTTP. *(built)*
-6. **Client package and CLI remote mode** (§9.6), in two parts: first the client package, remote mode with `COHIVELA_TOKEN`, `whoami`, and the text output rules; then `login`, `logout`, the stored login and step-up.
+6. **Client package and CLI remote mode** (§9.6), in two parts: first the client package, remote mode with `COHIVELA_TOKEN`, `whoami`, and the text output rules *(built)*; then `login`, `logout`, the stored login and step-up *(not built)*.
 7. **MCP** over the API.
 8. **Operations:** prune command, operator guide, configuration docs.
 9. **Removing and listing identities** *(planned)*: not designed yet; needs its own ADR, because `identities` is immutable.
@@ -418,7 +436,7 @@ Local mode (the CLI with a database URL and `--as`) remains for development, dem
 | At a provider that rotates refresh tokens, a login is lost when a renewal fails after the provider accepted the refresh token: the CLI ends, the answer is lost, the time is over, the new ID token is refused or the write fails (*not built*) | The person logs in again. The lock keeps concurrent commands from causing it, and the key set is fetched before the refresh token is sent |
 | A refresh token can stay valid at the provider after it has left the disk: when a revocation fails or the provider names no revocation endpoint, and when a new login or a step-up replaces it, since only `logout` revokes (*not built*) | `logout` says whether the token was revoked; the provider's own session controls end it; outside the step-up window it cannot perform step-up operations (§9.1) |
 | `cohivela login` (*not built*) needs a provider that accepts a public client without a secret and an IPv4 loopback redirect (`http://127.0.0.1:<port>/callback`), and a browser that reaches that address; there is no device flow. The CLI asks only for `openid`, so at a provider that then gives no refresh token a person logs in again whenever the ID token expires | `COHIVELA_LOGIN_PORT` serves providers that match the port and an SSH tunnel; a wider scope can be added later as an opt-in |
-| A request that got no usable answer may have taken effect (*remote mode, not built*) | The key on stderr makes a retry safe; a task move is guarded by its expected revision |
+| A request that got no usable answer may have taken effect (remote mode) | The key on stderr makes a retry safe; a task move is guarded by its expected revision |
 | A reverse proxy that decodes `%2F` or `%2E` in a path, or normalizes it, makes keys with `/`, and the keys `.` and `..`, unreachable | The operator guide says to pass the path unchanged |
 | Response timing shows whether a token ID exists | Token IDs are not secrets; the secret check is constant-time |
 | Operators and anyone with the server's database credentials can act as anyone | Operators are trusted; agents never get database credentials |

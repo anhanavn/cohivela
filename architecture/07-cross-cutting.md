@@ -7,7 +7,7 @@ Who is trusted for what, stated plainly, because a decision layer is only useful
 | Mode | How the actor is established | What is actually guaranteed |
 |---|---|---|
 | **Local CLI (M1)** | `--as <handle>` or `COHIVELA_ACTOR`, read from the local user's shell | Nothing beyond the operating-system user. Anyone who can run the CLI with the database URL can act as any principal — **including a coding agent with shell access**, which may simply follow an instruction to run `cohivela --as <human> decision accept`. This mode is for development, demos and single-user use |
-| **Server (1.0, being built, [§9](09-server-mode.md))** | OIDC ID tokens for humans, with step-up (a recent login) for the operations in bold in [03 §3.7](03-domain-model.md#37-authority-matrix); issued, revocable tokens for agents and services; database credentials only on the server. The CLI in remote mode and `cohivela mcp` are clients | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee, **under the condition of [§9.1](09-server-mode.md#91-what-10-guarantees-and-under-which-condition)**: agents cannot read a person's CLI login or use their browser session; within the step-up window an agent running as the same OS user can still use a fresh login ([§9.10](09-server-mode.md#910-known-limits-of-10)). *Today* `cohivela serve` enforces this on every route of its HTTP API: an agent or service token gets `403` on accept, reject, declare and validate, and a person needs a recent login for them. The clients, the CLI's remote mode and `cohivela mcp`, are not built yet, so people and agents reach the server only through the HTTP API itself |
+| **Server (1.0, being built, [§9](09-server-mode.md))** | OIDC ID tokens for humans, with step-up (a recent login) for the operations in bold in [03 §3.7](03-domain-model.md#37-authority-matrix); issued, revocable tokens for agents and services; database credentials only on the server. The CLI in remote mode and `cohivela mcp` are clients | Agents can only propose. Humans authenticate. This is the first mode with an enforced "agents cannot decide" guarantee, **under the condition of [§9.1](09-server-mode.md#91-what-10-guarantees-and-under-which-condition)**: agents cannot read a person's CLI login or use their browser session; within the step-up window an agent running as the same OS user can still use a fresh login ([§9.10](09-server-mode.md#910-known-limits-of-10)). *Today* `cohivela serve` enforces this on every route of its HTTP API: an agent or service token gets `403` on accept, reject, declare and validate, and a person needs a recent login for them. The CLI's remote mode with an agent or service token in `COHIVELA_TOKEN` is built, so an agent can use the server through the CLI. A person cannot yet: `cohivela login` and `cohivela mcp` are not built, so a person reaches the server only through the HTTP API itself, with an ID token |
 
 Public documentation repeats this table. The project never claims more than the current mode guarantees: "only humans decide" means *only principals of kind human*, and until server mode, who acts as that principal is not verified.
 
@@ -73,20 +73,20 @@ All configuration comes from environment variables, read once at start-up by `pl
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `COHIVELA_DATABASE_URL` | All commands except `migrate`; ignored in remote mode (*not built*) | Application role |
+| `COHIVELA_DATABASE_URL` | All commands except `migrate`; ignored in remote mode | Application role |
 | `COHIVELA_MIGRATE_DATABASE_URL` | `migrate` | Owner role |
 | `COHIVELA_WORKSPACE` | CLI | Default workspace |
-| `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only). A usage error in remote mode (*not built*) |
-| `COHIVELA_SERVER_URL` *(not read yet)* | CLI | Chooses remote mode: the server's URL, `https`, or `http` with a loopback IP literal, without user information, path, query or fragment ([§9.6](09-server-mode.md#mode-and-settings)) |
-| `COHIVELA_TOKEN` *(not read yet)* | CLI in remote mode, `cohivela mcp` | An agent's or service's `chv_` token. A secret |
+| `COHIVELA_ACTOR` | CLI | Default actor handle (local trust only). A usage error in remote mode, and always for `whoami` |
+| `COHIVELA_SERVER_URL` | CLI | Chooses remote mode: the server's URL, `https`, or `http` with a loopback IP literal, without user information, path, query or fragment ([§9.6](09-server-mode.md#mode-and-settings)) |
+| `COHIVELA_TOKEN` | CLI in remote mode; `cohivela mcp` *(not built)* | An agent's or service's `chv_` token. A secret |
 | `COHIVELA_LOGIN_PORT` *(not read yet)* | `login`, and remote mode with a stored login | Fixed port of the login callback, 1024–65535; unset: a free port |
 | `COHIVELA_HTTP_ADDR` | `serve` | Listen address, default `127.0.0.1:8080` ([§9.2](09-server-mode.md#92-deployment)) |
 | `COHIVELA_HTTP_ALLOW_PLAINTEXT` | `serve` | `1` allows plain HTTP off loopback, with a warning at every start; `0` or unset does not |
 | `COHIVELA_TLS_CERT_FILE`, `COHIVELA_TLS_KEY_FILE` | `serve` | PEM certificate and key, both or neither; required off loopback without the opt-in |
 | `COHIVELA_TRUSTED_PROXIES` | `serve` | Comma-separated IPs or CIDR prefixes whose `X-Forwarded-For` is believed ([§9.7](09-server-mode.md#97-operations)) |
 | `COHIVELA_LOG_LEVEL` | `serve` (the other commands do not log) | `debug`, `info` (default), `warn`, `error` |
-| `COHIVELA_OIDC_ISSUER` | `serve`; `workspace create` when it links the first human; `login`, and remote mode with a stored login (compared only, [§9.6](09-server-mode.md#mode-and-settings)) (*not built*) | The one OIDC issuer, written as the provider writes its `issuer`: an `https` URL of at most 2,048 characters with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer (`^https://[!-~]+$`). Required by `serve`, which compares it byte for byte with the `issuer` of the discovery document and the `iss` of every ID token ([§9.3](09-server-mode.md#93-identities-and-credentials)). `workspace create --first-human-issuer` must equal it string for string, so a final `/` makes a difference; the command reads it for that comparison only and checks nothing else about it |
-| `COHIVELA_OIDC_CLIENT_ID` | `serve`; `login`, and remote mode with a stored login (compared only, [§9.6](09-server-mode.md#mode-and-settings)) (*not built*) | The client ID the CLI uses, and the audience of ID tokens: 1–255 characters without whitespace or control characters. Required |
+| `COHIVELA_OIDC_ISSUER` | `serve`; `workspace create` when it links the first human; `login` and remote mode with a stored login (compared only, [§9.6](09-server-mode.md#mode-and-settings); *both not built*) | The one OIDC issuer, written as the provider writes its `issuer`: an `https` URL of at most 2,048 characters with no user information, query or fragment, in printable ASCII without spaces like an identity's issuer (`^https://[!-~]+$`). Required by `serve`, which compares it byte for byte with the `issuer` of the discovery document and the `iss` of every ID token ([§9.3](09-server-mode.md#93-identities-and-credentials)). `workspace create --first-human-issuer` must equal it string for string, so a final `/` makes a difference; the command reads it for that comparison only and checks nothing else about it |
+| `COHIVELA_OIDC_CLIENT_ID` | `serve`; `login` and remote mode with a stored login (compared only, [§9.6](09-server-mode.md#mode-and-settings); *both not built*) | The client ID the CLI uses, and the audience of ID tokens: 1–255 characters without whitespace or control characters. Required |
 | `COHIVELA_STEP_UP_MAX_AGE` | `serve` | How recent a person's login must be for a step-up operation ([§9.3](09-server-mode.md#93-identities-and-credentials)): a Go duration in whole seconds, from `1m` to `60m` (for example `90s` or `15m`); default `10m` |
 | `COHIVELA_TEST_DATABASE_URL`, `COHIVELA_TEST_MIGRATE_DATABASE_URL` | Tests | A dedicated test database |
 | `COHIVELA_REQUIRE_DB` | Tests | `1` turns a skipped database test into a failure |
@@ -124,7 +124,8 @@ Connection URLs and `COHIVELA_TOKEN` contain credentials. They are never printed
 | Declared dependencies per record, checked versions per validation | Not limited in M1; a validation must name exactly the declared set |
 | References per revision | 20; URL 2,048 characters, absolute `http`/`https` only |
 | Idempotency key | 1–128 printable ASCII characters (space to `~`). Over HTTP, so in remote mode too, not a space at either end ([§9.4](09-server-mode.md#request-documents)) |
-| CLI in remote mode *(not built)* | Answer 32 MiB, error answer 64 KiB, request 45 seconds; login file 64 KiB, login 5 minutes ([§9.6](09-server-mode.md#96-clients)) |
+| CLI in remote mode | Answer 32 MiB, error answer 64 KiB, request 45 seconds ([§9.6](09-server-mode.md#answers-and-errors)) |
+| CLI login *(not built)* | Login file 64 KiB, login 5 minutes ([§9.6](09-server-mode.md#login)) |
 | Search results (M2) | 20 |
 
 Short fields (keys, title) are limited in characters (`char_length`); long text fields in bytes (`octet_length`). All text must be valid UTF-8 without NUL characters, checked before hashing. Limits are enforced by the service (`invalid`) and mirrored by database checks.
@@ -148,7 +149,7 @@ Recorded here so they are designed, not discovered.
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` *(planned; review until then)* |
 | Database roles | App role cannot run DDL or mutate immutable rows; row-level security hides other workspaces in every mode, and `serve` refuses a role that would bypass it or the grants ([§9.2](09-server-mode.md#92-deployment)) | Integration tests under each role |
-| End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes; and over the HTTP API, with people on ID tokens from a fake issuer and agents on issued tokens, asserting statuses and documents | `test/e2e` (`make test-e2e`) |
+| End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes; over the HTTP API, with people on ID tokens from a fake issuer and agents on issued tokens, asserting statuses and documents; and through the CLI's remote mode with agent tokens, against the handler on a loopback listener, asserting the same outputs as local mode | `test/e2e` (`make test-e2e`) |
 
 Rules:
 

@@ -44,7 +44,7 @@ flowchart TB
   cohivela -. "validate tokens (1.0)" .-> idp
 ```
 
-**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages. All arrows point *into* Cohivela except fetching the identity provider's keys in server mode and, in the CLI's remote mode (1.0, designed), a person's login at the identity provider.
+**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages. All arrows point *into* Cohivela except fetching the identity provider's keys in server mode and, with `cohivela login` (1.0, designed), a person's login at the identity provider.
 
 ## 8.2 HLD 2 — Containers
 
@@ -79,7 +79,7 @@ flowchart LR
   mig -- "role: cohivela_owner (DDL)" --> pg
   cli -- "role: cohivela_app" --> pg
   mcp -- "HTTPS, agent token" --> serve
-  cli -. "remote mode (1.0): HTTPS,<br/>ID token or agent token" .-> serve
+  cli -. "remote mode (1.0): HTTPS,<br/>agent token, or ID token<br/>with login (not built)" .-> serve
   serve -. "role: cohivela_app + RLS" .-> pg
   worker -. "role: cohivela_app" .-> pg
 
@@ -88,14 +88,14 @@ flowchart LR
 
 | Container | Lifetime | Talks to | Database role | Milestone |
 |---|---|---|---|---|
-| `cohivela <cmd>` | One command | PostgreSQL; in remote mode (1.0, designed) `cohivela serve` and the IdP (HTTPS) instead | `cohivela_app`; none in remote mode | M1 |
+| `cohivela <cmd>` | One command | PostgreSQL; in remote mode (1.0) `cohivela serve` (HTTPS), and with a login (designed) the IdP, instead | `cohivela_app`; none in remote mode | M1 |
 | `cohivela migrate` | One command | PostgreSQL | `cohivela_owner` | M1 |
 | `cohivela mcp` | Life of the agent session | Agent (stdio), `cohivela serve` (HTTPS) | none | 1.0 (designed) |
 | `cohivela worker` | Long-running | PostgreSQL | `cohivela_app` | M3 |
 | `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (being built) |
 | PostgreSQL | Persistent | — | — | M1 |
 
-**Processes that hold database credentials do not talk to each other.** They coordinate only through PostgreSQL rows, transactions and locks, which keeps them stateless and restartable. The clients of `cohivela serve` (the CLI's remote mode and `cohivela mcp`, both designed) talk to it over HTTPS and to nothing else of Cohivela. The only state a client keeps is a person's stored login ([§9.6](09-server-mode.md#stored-login)), which concurrent commands share through a file lock.
+**Processes that hold database credentials do not talk to each other.** They coordinate only through PostgreSQL rows, transactions and locks, which keeps them stateless and restartable. The clients of `cohivela serve` (the CLI's remote mode, built for agent and service tokens, and `cohivela mcp`, designed) talk to it over HTTPS and to nothing else of Cohivela. The only state a client keeps is a person's stored login ([§9.6](09-server-mode.md#stored-login), *not built*), which concurrent commands share through a file lock.
 
 ## 8.3 HLD 3 — Components
 
@@ -829,7 +829,7 @@ sequenceDiagram
   L->>L: one log line: route pattern, actor, status, never the body
 ```
 
-The same command in the CLI's remote mode (*not built*), with a person's stored login and a login that is not recent. The rules are those of [§9.6](09-server-mode.md#96-clients).
+The same command in the CLI's remote mode, with a person's stored login and a login that is not recent (*not built*: it needs `login`; remote mode with an agent or service token is built and has no login or step-up). The rules are those of [§9.6](09-server-mode.md#96-clients).
 
 ```mermaid
 sequenceDiagram
@@ -904,7 +904,7 @@ flowchart LR
   svc --> cli["CLI: stderr 'cohivela: code: message'<br/>exit 1–6"]
   svc --> mcp["MCP: tool result isError + body"]
   svc --> http["HTTP: status + JSON error"]
-  http -. "remote mode (not built)" .-> client["client: error document of the table of §9.6,<br/>anything else is unavailable"]
+  http -. "remote mode" .-> client["client: error document of the table of §9.6,<br/>anything else is unavailable"]
   client -.-> cli
 ```
 

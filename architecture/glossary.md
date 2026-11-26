@@ -33,7 +33,7 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Proposed** | Status of the latest revision of a record while no human has decided it |
 | **Reconsideration** | A revision that deliberately brings back a rejected option and states what changed |
 | **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when its most recent verdict is a rejection — as an alternative of an accepted revision, or as the choice of a rejected revision |
-| **Remote mode** | The CLI as a client of a server, chosen by `COHIVELA_SERVER_URL`; not built yet ([§9.6](09-server-mode.md#96-clients)) |
+| **Remote mode** | The CLI as a client of a server, chosen by `COHIVELA_SERVER_URL`; built for an agent or service token in `COHIVELA_TOKEN`, not yet for a person's stored login ([§9.6](09-server-mode.md#96-clients)) |
 | **Request document** | The strict JSON body of an HTTP API request; its fields use the names of the response documents, with handles where the CLI takes handles ([§9.4](09-server-mode.md#94-requests-and-errors), [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md)) |
 | **Revalidation item** | A routed work item telling a decision's owner that a dependency it was validated against has changed |
 | **Revision** | One immutable proposed answer within a decision record, numbered from 1 |

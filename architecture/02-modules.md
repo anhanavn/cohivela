@@ -51,7 +51,7 @@ flowchart TB
 | Layer | Knows about | Never knows about |
 |---|---|---|
 | **Entry point** (`cmd/cohivela`) | Process concerns: signals, environment, stdout/stderr, exit codes | SQL, domain rules |
-| **Adapters** | Transport formats: flags, MCP tool schemas, HTTP JSON. Resolve handles to principal IDs through `tenancy`, build the module's input types, call the service, and translate a domain error to a transport error. `client` and `login` (*designed, not built*) call no service: they are the client side of the HTTP API and of the OIDC provider ([§9.6](09-server-mode.md#96-clients)) | SQL, business rules |
+| **Adapters** | Transport formats: flags, MCP tool schemas, HTTP JSON. Resolve handles to principal IDs through `tenancy`, build the module's input types, call the service, and translate a domain error to a transport error. `client` and `login` call no service: they are the client side of the HTTP API and of the OIDC provider ([§9.6](09-server-mode.md#96-clients)); `login` is *designed, not built* | SQL, business rules |
 | **Composition root** (`internal/app`) | How to build every service and what each needs | Transport formats |
 | **Domain modules** | Their own rules, their own tables, other modules' exported APIs | Transports, other modules' tables |
 | **Platform** | Technical building blocks with no business meaning | Any domain module |
@@ -212,7 +212,7 @@ internal/
   adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
   adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0: every route of 09 §9.4, errors, limits, agent-token and ID-token authentication, step-up)
   adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens)
-  adapter/client/          HTTP client of the API, for the CLI's remote mode and MCP; knows no login (1.0, designed)
+  adapter/client/          HTTP client of the API, for the CLI's remote mode and MCP; knows no login (1.0)
   adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0, designed)
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/
