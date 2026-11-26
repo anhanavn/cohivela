@@ -108,7 +108,10 @@ func IDTokenCases(now time.Time, extra map[string]any) []IDTokenCase {
 	longSubject := func(n int, r string) string { return strings.Repeat(r, n) }
 
 	cases := []IDTokenCase{
-		// The algorithm.
+		// The algorithm: each of the three Cohivela accepts, and the ones it does not.
+		{Name: "an RS256 token is accepted", Options: []MintOption{WithAlg(RS256)}},
+		{Name: "a PS256 token is accepted", Options: []MintOption{WithAlg(PS256)}},
+		{Name: "an ES256 token is accepted", Options: []MintOption{WithAlg(ES256)}},
 		{Name: "alg none is refused", Options: []MintOption{WithHeader("alg", "none"), WithSignature(nil)}, Want: algNotAllowed},
 		{Name: "alg none with a signature is refused", Options: []MintOption{WithHeader("alg", "none"), WithSignature([]byte("sig"))}, Want: algNotAllowed},
 		{Name: "HS256 signed with the RSA public key as secret is refused", Want: algNotAllowed, Build: confusion(rsaDER)},

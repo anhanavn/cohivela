@@ -197,7 +197,7 @@ Order of checks inside a mutation:
 |---|---|
 | Imports point downward | `internal/archtest` *(planned)* lists packages with `go list -deps` and fails on a forbidden edge |
 | Platform never imports a domain module | Same test *(planned)* |
-| Only `adapter/cli` imports `adapter/login`, so `mcp` can never read a stored login *(`login` and `mcp` are not built)* | Same test *(planned)* |
+| Only `adapter/cli` imports `adapter/login`, so `mcp` can never read a stored login *(`login` is built in part, `mcp` is not)* | Same test *(planned)* |
 | A module does not query another module's tables | Code review, helped by the ownership table in §2.2. (Scanning SQL literals automatically is deferred until the module count makes review unreliable) |
 | Only adapters import transport libraries (MCP SDK, `net/http`) | Same test *(planned)* |
 | Mutations use expected revisions and idempotency | Integration tests per operation, including concurrent ones |
@@ -211,9 +211,9 @@ internal/
   adapter/wire/            the versioned JSON documents adapters print, the request documents of the HTTP API (request.go) and the parsing both adapters share (parse.go: a hex hash, a token's lifetime; OnlyRevision: one revision of a record); imported by adapters only
   adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
   adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0: every route of 09 §9.4, errors, limits, agent-token and ID-token authentication, step-up)
-  adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens, the endpoints of a login) and the table of ID tokens for the verifiers of adapter/httpapi and, once built, adapter/login
+  adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens, the endpoints of a login) and the table of ID tokens for the verifiers of adapter/httpapi and adapter/login
   adapter/client/          HTTP client of the API, for the CLI's remote mode and MCP; knows no login (1.0)
-  adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0, designed)
+  adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0: the login flow and the stored login are built, no command calls them yet; the renewal is designed)
   app/                     composition root
   tenancy/ task/ decision/ validity/ brief/
   platform/

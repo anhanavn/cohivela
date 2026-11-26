@@ -971,6 +971,45 @@ func TestIssuerIDTokenFaults(t *testing.T) {
 	}
 }
 
+func TestIssuerIDTokenFaultRawIsTheTokenOfTheAnswerWhateverElseTheFaultSays(t *testing.T) {
+	t.Parallel()
+	const raw = "not.a.signed-token"
+	tests := []struct {
+		name  string
+		fault httpapitest.IDTokenFault
+		want  any // the id_token member of the answer; nil: absent
+	}{
+		{name: "Raw alone", fault: httpapitest.IDTokenFault{Raw: raw}, want: raw},
+		{name: "Raw wins over Claims and Options", want: raw, fault: httpapitest.IDTokenFault{
+			Raw: raw, Claims: map[string]any{"sub": "ignored"}, Options: []httpapitest.MintOption{httpapitest.WithAlg(httpapitest.ES256)},
+		}},
+		{name: "Omit wins over Raw", fault: httpapitest.IDTokenFault{Raw: raw, Omit: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			iss, _ := newProvider(t)
+			fault := tt.fault
+			iss.SetIDTokenFault(httpapitest.GrantCode, &fault)
+			got := login(t, iss, nil)
+			if v, present := got["id_token"]; present != (tt.want != nil) || (present && v != tt.want) {
+				t.Errorf("id_token = %v (present %t), want %v", v, present, tt.want)
+			}
+			if str(got["access_token"]) == "" {
+				t.Error("the answer has no access_token: the rest of the answer must stay a valid token response")
+			}
+		})
+	}
+	t.Run("an empty Raw changes nothing", func(t *testing.T) {
+		t.Parallel()
+		iss, _ := newProvider(t)
+		iss.SetIDTokenFault(httpapitest.GrantCode, &httpapitest.IDTokenFault{})
+		if got := claimsOf(t, login(t, iss, nil)["id_token"])["sub"]; got != "test-subject" {
+			t.Errorf("sub = %v, want test-subject: an empty Raw is no raw token", got)
+		}
+	})
+}
+
 func TestIssuerIDTokenFaultIsPerGrantAndCanBeRemoved(t *testing.T) {
 	t.Parallel()
 	iss, _ := newProvider(t)

@@ -116,6 +116,11 @@ type IDTokenFault struct {
 	Claims map[string]any
 	// Options are given to Mint (a bad algorithm, kid or signature).
 	Options []MintOption
+	// Raw, when it is not empty, is the id_token of the answer exactly as
+	// given, and Claims and Options are not used: a token that is not a signed
+	// JWS, or one a case of IDTokenCases built. An empty Raw is no raw token;
+	// Omit leaves id_token out, which a verifier reads as the empty token.
+	Raw string
 }
 
 // SetIDTokenFault makes every ID token the token endpoint returns for g carry
@@ -517,6 +522,9 @@ func (i *Issuer) idToken(g Grant, res issued, now time.Time, b Behavior) (token 
 	i.mu.Unlock()
 	if fault.Omit {
 		return "", false, nil
+	}
+	if fault.Raw != "" {
+		return fault.Raw, true, nil
 	}
 	over := map[string]any{"sub": res.sub, "auth_time": res.authTime.Unix()}
 	if res.nonce != "" && (g == GrantCode || b.RefreshKeepsNonce) {
