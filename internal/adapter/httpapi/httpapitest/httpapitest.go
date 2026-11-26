@@ -3,8 +3,9 @@
 // document and a JWKS, mints ID tokens, correct or deliberately broken, and
 // plays the provider side of the authorization code flow with PKCE (an
 // authorization endpoint, a token endpoint with refresh-token rotation and a
-// revocation endpoint; oauth.go). Only _test.go files import it
-// (GO-LAYOUT-12).
+// revocation endpoint; oauth.go). It also holds the table of ID tokens that
+// the server's verifier and the CLI's run alike (IDTokenCases; idtokens.go).
+// Only _test.go files import it (GO-LAYOUT-12).
 //
 // The fake is as strict as the standards it imitates: base64url without
 // padding (RFC 7515), RS256 and PS256 as RFC 7518 §3.3 and §3.5 define them

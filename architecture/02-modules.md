@@ -211,7 +211,7 @@ internal/
   adapter/wire/            the versioned JSON documents adapters print, the request documents of the HTTP API (request.go) and the parsing both adapters share (parse.go: a hex hash, a token's lifetime; OnlyRevision: one revision of a record); imported by adapters only
   adapter/mcp/             MCP tools over stdio, a client of the API (1.0, designed)
   adapter/httpapi/         HTTP API and OIDC ID-token verification with go-oidc (1.0: every route of 09 §9.4, errors, limits, agent-token and ID-token authentication, step-up)
-  adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens)
+  adapter/httpapi/httpapitest/ test helper: a fake OIDC issuer (discovery document, JWKS, minted ID tokens, the endpoints of a login) and the table of ID tokens for the verifiers of adapter/httpapi and, once built, adapter/login
   adapter/client/          HTTP client of the API, for the CLI's remote mode and MCP; knows no login (1.0)
   adapter/login/           OIDC login, stored login and its renewal, for the CLI only (1.0, designed)
   app/                     composition root
