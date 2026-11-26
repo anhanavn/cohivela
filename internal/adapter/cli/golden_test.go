@@ -40,9 +40,13 @@ var (
 	reUUID    = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	reHash    = regexp.MustCompile(`(?i)\b[0-9a-f]{64}\b`)
 	reDate    = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
-	reVersion = regexp.MustCompile(`server_version=\S+`)
+	reVersion = regexp.MustCompile(`server_version=.*\)`) // the whole version of `doctor`, with the build a distribution adds, up to the last ")" of the line
 	reAddr    = regexp.MustCompile(`127\.0\.0\.1:\d+`)
 )
+
+// reStatusLine matches the name of a migration at the start of a line of
+// `migrate status`.
+var reStatusLine = regexp.MustCompile(`^(applied|pending)  \S+`)
 
 // normalizer replaces the values that differ between two runs of the same commands.
 type normalizer struct {
@@ -74,7 +78,22 @@ func (n *normalizer) apply(s string) string {
 	s = reUUID.ReplaceAllStringFunc(s, func(m string) string { return n.number(n.ids, "id", m) })
 	s = reHash.ReplaceAllStringFunc(s, func(m string) string { return n.number(n.hashes, "hash", m) })
 	s = reDate.ReplaceAllString(s, "<date>")
-	return reVersion.ReplaceAllString(s, "server_version=<version>")
+	return reVersion.ReplaceAllString(s, "server_version=<version>)")
+}
+
+// collapseMigrationStatus is the output of `migrate status` with the name and the
+// time of each migration replaced and equal lines collapsed, so that the number of
+// migrations and the seconds in which they were applied (all in one on a fresh
+// database, one by one on a database that has had them for a while) change nothing.
+func collapseMigrationStatus(stdout string) string {
+	var lines []string
+	for _, l := range strings.SplitAfter(stdout, "\n") {
+		l = reTime.ReplaceAllString(reStatusLine.ReplaceAllString(l, "$1  <migration>"), "<time>")
+		if len(lines) == 0 || lines[len(lines)-1] != l {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 // visible writes s so that a character a terminal acts on or cannot show is
@@ -372,6 +391,36 @@ var noDatabaseCases = []goldenCase{
 	{"brief with an ID that is no UUID", true, []string{"brief", "not-a-uuid"}},
 	{"brief with two IDs", true, []string{"brief", uuidLike, uuidLike}},
 	{"brief reaches the database", true, []string{"brief", uuidLike}},
+}
+
+// TestGoldenNormalizerIgnoresWhatTheMachineDecides: the version of the server, with
+// the build a distribution adds to it, and the number and the times of the
+// migrations, are what differs between the machine that records a golden and the one
+// that compares it (a CI run applies every migration in one second, a database that
+// has had them for a while has one second each), and none of it may show.
+func TestGoldenNormalizerIgnoresWhatTheMachineDecides(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"18.6 (Debian 18.6-1.pgdg13+2)", "18.7 (Debian 18.7-1.pgdg13+5)", "19.0", "18.7 (Ubuntu 18.7-1)"} {
+		got := newNormalizer("").apply("postgres: ok (server_version=" + version + ")\n")
+		if want := "postgres: ok (server_version=<version>)\n"; got != want {
+			t.Errorf("doctor with server %q = %q, want %q", version, got, want)
+		}
+	}
+
+	line := func(name, at string) string { return "applied  " + name + "  " + at + "\n" }
+	oneSecond := line("0001_a.sql", "2026-11-26T10:00:00Z") + line("0002_b.sql", "2026-11-26T10:00:00Z") + line("0003_c.sql", "2026-11-26T10:00:00Z")
+	manySeconds := line("0001_a.sql", "2026-01-02T10:00:00Z") + line("0002_b.sql", "2026-02-03T11:00:01+07:00") + line("0003_c.sql", "2026-03-04T12:00:02.5Z") +
+		line("0004_d.sql", "2026-03-05T12:00:02Z") + line("0005_e.sql", "2026-03-06T12:00:03Z") + line("0006_f.sql", "2026-03-07T12:00:04Z")
+	const want = "applied  <migration>  <time>\n"
+	for name, in := range map[string]string{"one second": oneSecond, "many seconds": manySeconds, "one migration": line("0001_a.sql", "2026-11-26T10:00:00Z")} {
+		if got := collapseMigrationStatus(in); got != want {
+			t.Errorf("migrate status, %s: %q, want %q", name, got, want)
+		}
+	}
+	// A migration that is not applied yet is a line of its own.
+	if got, want := collapseMigrationStatus(oneSecond+"pending  0004_d.sql\n"), want+"pending  <migration>\n"; got != want {
+		t.Errorf("migrate status with a pending migration: %q, want %q", got, want)
+	}
 }
 
 // TestGoldenErrorsAndUsage runs every line of noDatabaseCases in text and with

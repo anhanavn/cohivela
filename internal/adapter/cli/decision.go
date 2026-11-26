@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-	"io"
 	"strings"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
@@ -94,16 +92,7 @@ func decisionPropose(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, r wire.Proposed) {
-		fmt.Fprintf(w, "revision %d of %s proposed\n  content hash: %s\n", r.RevisionNo, escape(pos[0]), r.ContentHash)
-		if m := r.Reproposal; m != nil {
-			if m.Acknowledged {
-				fmt.Fprintf(w, "  reconsideration of %s, rejected in revision %d\n", escape(m.OptionKey), m.MatchedRevisionNo)
-			} else {
-				fmt.Fprintf(w, "  FLAG: %s was rejected in revision %d and this proposal does not acknowledge it (see decision show)\n", escape(m.OptionKey), m.MatchedRevisionNo)
-			}
-		}
-	})
+	return emit(c, d, proposedText(pos[0]))
 }
 
 func decisionShow(c *cmd, args []string) error {
@@ -121,40 +110,6 @@ func decisionShow(c *cmd, args []string) error {
 		return err
 	}
 	return emit(c, d, showText)
-}
-
-// showText prints the record and the revisions of its document. Every field a
-// principal wrote goes through escape (09 §9.6).
-func showText(w io.Writer, doc wire.Decision) {
-	accepted := "none"
-	if doc.AcceptedRevisionNo != nil {
-		accepted = fmt.Sprint(*doc.AcceptedRevisionNo)
-	}
-	fmt.Fprintf(w, "%s: latest revision %d, accepted %s\n", escape(doc.SubjectKey), doc.LatestRevisionNo, accepted)
-	for _, r := range doc.Revisions {
-		fmt.Fprintf(w, "\nrevision %d [%s] proposed via %s\n  title: %s\n  chosen: %s — %s\n  hash: %s\n",
-			r.RevisionNo, r.Status, r.ProposedVia, escape(r.Title), escape(r.Chosen.Key), escape(r.Chosen.Summary), r.ContentHash)
-		for _, a := range r.Alternatives {
-			fmt.Fprintf(w, "  rejected alternative: %s — %s (reason: %s)\n", escape(a.Key), escape(a.Summary), escape(a.RejectionReason))
-		}
-		if r.Reconsiders {
-			fmt.Fprintf(w, "  reconsiders; what changed: %s\n", escape(r.WhatChanged))
-		}
-		if m := r.Reproposal; m != nil {
-			label := "FLAG (not acknowledged)"
-			if m.Acknowledged {
-				label = "reconsideration"
-			}
-			fmt.Fprintf(w, "  %s: %s was rejected in revision %d; earlier reason: %s\n", label, escape(m.OptionKey), m.MatchedRevisionNo, escape(m.EarlierReason))
-		}
-		if d := r.Decision; d != nil {
-			fmt.Fprintf(w, "  %s by %s at %s", d.Outcome, d.DecidedBy, d.DecidedAt.Format("2006-01-02T15:04:05Z07:00"))
-			if d.Reason != "" {
-				fmt.Fprintf(w, " (reason: %s)", escape(d.Reason))
-			}
-			fmt.Fprintln(w)
-		}
-	}
 }
 
 func decisionDecide(outcome string) func(c *cmd, args []string) error {
@@ -189,8 +144,6 @@ func decisionDecide(outcome string) func(c *cmd, args []string) error {
 		if err != nil {
 			return err
 		}
-		return emit(c, d, func(w io.Writer, r wire.Decided) {
-			fmt.Fprintf(w, "revision %d of %s: %s\n", r.Decision.RevisionNo, escape(pos[0]), r.Decision.Outcome)
-		})
+		return emit(c, d, decidedText(pos[0]))
 	}
 }

@@ -40,7 +40,7 @@ Global flags may appear anywhere on the line. `doctor` and `migrate` print text 
 | `task move <id> <state> --expected-revision [--reason]` | `task.Transition` | |
 | `task subject add <id> <subject-key>` | `task.AddSubject` | |
 | `decision propose <subject> --title … --context … --choose <key>:"summary" --rationale … [--alt <key>:"summary":"reason" …] [--ref label=url …] --expected-latest-revision <n> [--owner <handle>] [--reconsider --what-changed …]` | `decision.Propose` | `--alt` and `--ref` repeat; an `--alt` summary cannot contain `:` (the reason can); `--owner` required when n = 0 |
-| `decision show <subject> [--revision n]` | `decision.Show` | Prints the content hash to decide on, and beside a re-proposal flag the earlier rejection's reason |
+| `decision show <subject> [--revision n]` | `decision.Show` | Prints each revision with its context, rationale and references, which its content hash covers, the hash to decide on, and beside a re-proposal flag the earlier rejection's reason |
 | `decision accept <subject> --revision n --hash <hex> [--reason]` | `decision.Decide` | Human only |
 | `decision reject <subject> --revision n --hash <hex> --reason` | `decision.Decide` | Human only |
 | `dependency declare <subject> <dependency-key>` | `validity.Declare` | Human only |

@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-	"io"
 	"time"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
@@ -22,7 +20,7 @@ func principalDisable(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, p wire.PrincipalDoc) { fmt.Fprintf(w, "principal %s disabled\n", escape(p.Handle)) })
+	return emit(c, d, principalDisabledText)
 }
 
 func identityLink(c *cmd, args []string) error {
@@ -40,9 +38,7 @@ func identityLink(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, i wire.Identity) {
-		fmt.Fprintf(w, "%s linked to %s %s\n", escape(pos[0]), escape(i.Issuer), escape(i.Subject))
-	})
+	return emit(c, d, identityLinkedText(pos[0]))
 }
 
 // parseLifetime reads "90d" or a Go duration such as "720h" with the parser the
@@ -72,14 +68,7 @@ func tokenIssue(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, t wire.IssuedToken) {
-		fmt.Fprintf(w, "token %s for %s, expires %s\n", t.ID, escape(pos[0]), t.ExpiresAt.Format(time.RFC3339))
-		if t.SecretShown {
-			fmt.Fprintf(w, "secret (shown once; give it to the agent as COHIVELA_TOKEN): %s\n", t.Secret)
-		} else {
-			fmt.Fprintln(w, "the secret was shown when the token was first issued and cannot be shown again; revoke it and issue a new one if it was lost")
-		}
-	})
+	return emit(c, d, tokenIssuedText(pos[0]))
 }
 
 func tokenList(c *cmd, args []string) error {
@@ -90,15 +79,7 @@ func tokenList(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, ts wire.Tokens) {
-		for _, t := range ts.Tokens {
-			state := "active"
-			if t.Revocation != nil {
-				state = "revoked"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\texpires %s\t%s\n", t.ID, t.HolderKind, state, t.ExpiresAt.Format("2006-01-02"), escape(t.Label))
-		}
-	})
+	return emit(c, d, tokensText)
 }
 
 func tokenRevoke(c *cmd, args []string) error {
@@ -114,7 +95,5 @@ func tokenRevoke(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, r wire.RevocationDoc) {
-		fmt.Fprintf(w, "token %s revoked at %s\n", r.TokenID, r.RevokedAt.Format(time.RFC3339))
-	})
+	return emit(c, d, tokenRevokedText)
 }

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"crypto/sha256"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -21,9 +20,7 @@ func dependencyDeclare(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, _ wire.Declared) {
-		fmt.Fprintf(w, "%s depends on %s\n", escape(pos[0]), escape(pos[1]))
-	})
+	return emit(c, d, declaredText(pos[0]))
 }
 
 func dependencyRecord(c *cmd, args []string) error {
@@ -67,9 +64,7 @@ func dependencyRecord(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, v wire.Version) {
-		fmt.Fprintf(w, "%s version %d (%s) recorded\n  content hash: %s\n", escape(v.DependencyKey), v.Seq, escape(v.Label), v.ContentHash)
-	})
+	return emit(c, d, versionText)
 }
 
 // hashFile streams a regular file through plain SHA-256, the value sha256sum
@@ -137,9 +132,7 @@ func validationRecord(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, v wire.ValidationDoc) {
-		fmt.Fprintf(w, "validation of %s revision %d: %s (%d dependencies checked)\n", escape(pos[0]), v.RevisionNo, v.Result, len(v.Checks))
-	})
+	return emit(c, d, validatedText(pos[0]))
 }
 
 func revalidationScan(c *cmd, args []string) error {
@@ -150,9 +143,7 @@ func revalidationScan(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, r wire.Scan) {
-		fmt.Fprintf(w, "scanned %d records: %d items opened, %d resolved, %d obsolete\n", r.Records, r.Created, r.Resolved, r.Obsolete)
-	})
+	return emit(c, d, scanText)
 }
 
 func revalidationList(c *cmd, args []string) error {
@@ -165,17 +156,5 @@ func revalidationList(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, items wire.Items) {
-		for _, it := range items.Items {
-			fmt.Fprintf(w, "%s\t%s\t%s\tdecision %s revision %d\t%s→%s\n", it.ID, it.State, escape(it.DependencyKey), it.DecisionID, it.AcceptedRevisionNo,
-				seqText(it.ValidatedSeq), seqText(it.LatestSeq))
-		}
-	})
-}
-
-func seqText(p *int) string {
-	if p == nil {
-		return "none"
-	}
-	return fmt.Sprint(*p)
+	return emit(c, d, itemsText)
 }

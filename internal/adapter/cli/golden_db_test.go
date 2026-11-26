@@ -386,14 +386,7 @@ func (s *scenario) migrateStatus(cfg config.Config) {
 		args = append(args, "--json")
 	}
 	r := runCLI(s.t, cfg, args...)
-	var lines []string
-	for _, l := range strings.SplitAfter(r.stdout, "\n") {
-		l = regexp.MustCompile(`^(applied|pending)  \S+`).ReplaceAllString(l, "$1  <migration>")
-		if len(lines) == 0 || lines[len(lines)-1] != l {
-			lines = append(lines, l)
-		}
-	}
-	r.stdout = strings.Join(lines, "")
+	r.stdout = collapseMigrationStatus(r.stdout)
 	s.blocks = append(s.blocks, s.n.block("migrate status, migrations collapsed", args, r))
 }
 

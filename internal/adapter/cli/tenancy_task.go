@@ -1,9 +1,6 @@
 package cli
 
 import (
-	"fmt"
-	"io"
-
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
@@ -37,12 +34,7 @@ func workspaceCreate(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, document[wire.WorkspaceCreated]{Doc: r}, func(w io.Writer, r wire.WorkspaceCreated) {
-		fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", escape(r.Slug), r.ID, escape(r.FirstHuman.Handle), r.FirstHuman.ID)
-		if i := r.FirstHumanIdentity; i != nil {
-			fmt.Fprintf(w, "%s linked to %s %s\n", escape(r.FirstHuman.Handle), escape(i.Issuer), escape(i.Subject))
-		}
-	})
+	return emit(c, document[wire.WorkspaceCreated]{Doc: r}, workspaceText)
 }
 
 // checkFirstHumanIdentity refuses, before any database work, an issuer given
@@ -76,9 +68,7 @@ func principalAdd(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, p wire.PrincipalDoc) {
-		fmt.Fprintf(w, "principal %s (%s) added (id %s)\n", escape(p.Handle), p.Kind, p.ID)
-	})
+	return emit(c, d, principalAddedText)
 }
 
 func principalList(c *cmd, args []string) error {
@@ -89,15 +79,7 @@ func principalList(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, ps wire.Principals) {
-		for _, p := range ps.Principals {
-			state := ""
-			if p.DisabledAt != nil {
-				state = " (disabled)"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s%s\n", escape(p.Handle), p.Kind, p.ID, state)
-		}
-	})
+	return emit(c, d, principalsText)
 }
 
 func parseID(op, field, s string) (uuid.UUID, error) {
@@ -106,12 +88,6 @@ func parseID(op, field, s string) (uuid.UUID, error) {
 		return uuid.Nil, errs.InvalidField(op, field, "uuid")
 	}
 	return id, nil
-}
-
-// taskText is the text of every command that answers with a task.
-func taskText(w io.Writer, t wire.Task) {
-	fmt.Fprintf(w, "task %s\n  title: %s\n  state: %s (revision %d; pass --expected-revision %d to move it)\n  kind: %s\n",
-		t.ID, escape(t.Title), t.State, t.Revision, t.Revision, t.Kind)
 }
 
 func taskCreate(c *cmd, args []string) error {
@@ -190,5 +166,5 @@ func taskSubjectAdd(c *cmd, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emit(c, d, func(w io.Writer, _ wire.Done) { fmt.Fprintf(w, "task %s depends on %s\n", id, escape(pos[1])) })
+	return emit(c, d, taskSubjectAddedText(id, pos[1]))
 }

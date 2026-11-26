@@ -1280,7 +1280,7 @@ cohivela: not_found: task.GetTx (task_id=<id:92>)
 $ cohivela doctor --json
 exit: 0
 --- stdout
-postgres: ok (server_version=<version> (Debian 18.6-1.pgdg13+2))
+postgres: ok (server_version=<version>)
 --- stderr
 (empty)
 
@@ -1296,11 +1296,6 @@ schema is up to date
 $ cohivela migrate status --json
 exit: 0
 --- stdout
-applied  <migration>  <time>
-applied  <migration>  <time>
-applied  <migration>  <time>
-applied  <migration>  <time>
-applied  <migration>  <time>
 applied  <migration>  <time>
 --- stderr
 (empty)

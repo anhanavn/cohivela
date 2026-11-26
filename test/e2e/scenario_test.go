@@ -231,7 +231,7 @@ func TestIntegrationScenarioM1(t *testing.T) {
 		t.Errorf("revision 2 = %v, want flagged not acknowledged", p2)
 	}
 	if show := s.ok("alice", "decision", "show", "contract:reserve-ip", "--revision", "2"); !strings.Contains(show, "FLAG (not acknowledged): v1-sync") ||
-		!strings.Contains(show, "earlier reason: callers time out under load") {
+		!strings.Contains(show, "earlier reason:") || !strings.Contains(show, "| callers time out under load") {
 		t.Errorf("decision show for the human = %q, want the flag and the earlier reason", show)
 	}
 
