@@ -15,6 +15,8 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -50,6 +52,8 @@ validity:
 	revalidation scan
 	revalidation list [--state open|resolved|obsolete]
 	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
 --- stderr
 (empty)
 
@@ -60,6 +64,8 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -95,6 +101,8 @@ validity:
 	revalidation scan
 	revalidation list [--state open|resolved|obsolete]
 	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
 --- stderr
 (empty)
 
@@ -105,6 +113,8 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
+--as is then a usage error, and so are doctor, migrate, serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -140,6 +150,8 @@ validity:
 	revalidation scan
 	revalidation list [--state open|resolved|obsolete]
 	brief <task-id>
+remote mode:
+	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
 --- stderr
 (empty)
 

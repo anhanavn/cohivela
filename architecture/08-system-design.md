@@ -165,8 +165,8 @@ flowchart TB
 
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
-| `adapter/cli` | — | `app` services, `adapter/wire`, `adapter/httpapi` (`serve`, and the checks of the OIDC settings for `login`, *not built*), `adapter/client` and `adapter/login` (*not built*) | `cmd/cohivela` |
-| `adapter/client` *(designed, not built)* | — | The HTTP API; `adapter/wire` (request and response documents) | `adapter/cli`, `adapter/mcp` |
+| `adapter/cli` | — | `app` services (local mode), `adapter/wire`, `adapter/httpapi` (`serve`, and the checks of the OIDC settings for `login`, *not built*), `adapter/client` (remote mode, with `tenancy` to parse the token of `COHIVELA_TOKEN`), `adapter/login` (*not built*) | `cmd/cohivela` |
+| `adapter/client` | — | The HTTP API; `adapter/wire` (request and response documents) | `adapter/cli`, `adapter/mcp` *(not built)* |
 | `adapter/login` *(designed, not built)* | — (the stored login file, [§9.6](09-server-mode.md#stored-login)) | The OIDC provider | `adapter/cli` only |
 | `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons, `RequireKind`, identity limits, the input types of its credential operations, `PrincipalByHandle` to resolve handles); the input and result types of `task`, `decision` and `validity` for the routes of [§9.4](09-server-mode.md#94-requests-and-errors) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
@@ -230,7 +230,7 @@ Writes are short transactions that change one aggregate under a lock. Reads asse
 
 ## 8.6 LLD 1 — Go packages and imports
 
-Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. Review checks them until `internal/archtest` *(planned)* does. `adapter/client`, `adapter/login` and `adapter/mcp` are designed and not built.
+Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. Review checks them until `internal/archtest` *(planned)* does. `adapter/client` is built; `adapter/login` and `adapter/mcp` are designed and not built.
 
 ```mermaid
 flowchart TB

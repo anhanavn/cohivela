@@ -49,6 +49,9 @@ func (f *fakeBackend) record(method string, key keyFunc, parts ...any) error {
 	return nil
 }
 
+func (f *fakeBackend) whoami(context.Context) (document[wire.Me], error) {
+	return document[wire.Me]{}, f.record("whoami", nil)
+}
 func (f *fakeBackend) addPrincipal(_ context.Context, key keyFunc, in wire.AddPrincipalRequest) (document[wire.PrincipalDoc], error) {
 	return document[wire.PrincipalDoc]{}, f.record("addPrincipal", key, in)
 }
@@ -132,6 +135,7 @@ func TestCommandsMapFlagsToTheRequestOfTheirRoute(t *testing.T) {
 		args []string
 		want string
 	}{
+		{"whoami", []string{"whoami"}, `whoami`},
 		{"principal add", []string{"principal", "add", "bot", "--kind", "agent", "--name", "Build Bot"},
 			`addPrincipal "k1" {"handle":"bot","kind":"agent","display_name":"Build Bot"}`},
 		{"principal list", []string{"principal", "list"}, `listPrincipals`},

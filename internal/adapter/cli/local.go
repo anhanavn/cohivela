@@ -54,12 +54,11 @@ func (b *localBackend) services(ctx context.Context) (*app.Services, error) {
 // command. Local trust only: who runs the CLI is not verified
 // (architecture/07-cross-cutting.md §7.1).
 func (b *localBackend) resolve(ctx context.Context) (*app.Services, tenancy.Actor, error) {
-	const op = "cli.actor"
-	if b.workspace == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--workspace", "variable": config.EnvWorkspace, "rule": "required"}, nil)
+	if err := requireWorkspace(b.workspace); err != nil {
+		return nil, tenancy.Actor{}, err
 	}
 	if b.actor == "" {
-		return nil, tenancy.Actor{}, errs.E(errs.Invalid, op, map[string]string{"flag": "--as", "variable": config.EnvActor, "rule": "required"}, nil)
+		return nil, tenancy.Actor{}, errs.E(errs.Invalid, "cli.actor", map[string]string{"flag": "--as", "variable": config.EnvActor, "rule": "required"}, nil)
 	}
 	s, err := b.services(ctx)
 	if err != nil {
@@ -79,6 +78,17 @@ func (b *localBackend) principalID(ctx context.Context, s *app.Services, actor t
 		return uuid.Nil, err
 	}
 	return p.ID, nil
+}
+
+// whoami has no local mode: it asks a server who the credential is. Local mode is
+// chosen only while COHIVELA_SERVER_URL is unset, so the answer is that variable
+// missing (09 §9.6); the second error is for a caller that built this backend with
+// a server URL, which no command does.
+func (b *localBackend) whoami(context.Context) (document[wire.Me], error) {
+	if err := b.cfg.RequireServerURL(); err != nil {
+		return document[wire.Me]{}, err
+	}
+	return document[wire.Me]{}, errs.E(errs.Unavailable, "cli.whoami", map[string]string{"rule": "no_local_mode"}, nil)
 }
 
 // missingField is the error of a request document that lacks a field that a pointer

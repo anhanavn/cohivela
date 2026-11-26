@@ -106,6 +106,14 @@ func by(w wire.Written) string {
 // "title [by human <id>]". It stands before the text.
 func author(name string, w wire.Written) string { return name + " " + by(w) }
 
+// whoamiText is the answer of `cohivela whoami` (09 §9.6, Documents of the new
+// commands): the handle and the kind of the principal, and the workspace the
+// request named. Every string goes through short, as everywhere: in remote mode the
+// document comes from the network.
+func whoamiText(w io.Writer, m wire.Me) {
+	fmt.Fprintf(w, "%s (%s) in workspace %s\n", short(m.Principal.Handle), short(m.Principal.Kind), short(m.Workspace))
+}
+
 func workspaceText(w io.Writer, r wire.WorkspaceCreated) {
 	fmt.Fprintf(w, "workspace %s created (id %s)\nfirst human %s (id %s)\n", short(r.Slug), r.ID, short(r.FirstHuman.Handle), r.FirstHuman.ID)
 	if i := r.FirstHumanIdentity; i != nil {

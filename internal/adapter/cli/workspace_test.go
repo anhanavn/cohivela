@@ -145,10 +145,12 @@ func TestIntegrationWorkspaceCreateRefusesTheFirstHumanFlagsItCannotUse(t *testi
 func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
-	ctx := postgrestest.Context(t)
 
+	// Each subtest bounds its own I/O: a context made here would start its ten seconds
+	// before the parallel subtests get a slot, and a busy package could use them up.
 	t.Run("json document", func(t *testing.T) {
 		t.Parallel()
+		ctx := postgrestest.Context(t)
 		slug, subject := env.IDs.New().String(), "sub-"+uuid.NewString()
 		r := runCreate(t, testIssuer, slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer, "--first-human-subject", subject, "--json")
 		if r.code != ExitOK || r.stderr != "" {
@@ -178,6 +180,7 @@ func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T
 
 	t.Run("text output names the link", func(t *testing.T) {
 		t.Parallel()
+		ctx := postgrestest.Context(t)
 		slug, subject := env.IDs.New().String(), "sub-"+uuid.NewString()
 		r := runCreate(t, testIssuer, slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer, "--first-human-subject", subject)
 		actor, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, subject)

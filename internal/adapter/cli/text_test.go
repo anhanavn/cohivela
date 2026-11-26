@@ -73,6 +73,7 @@ func TestEveryStringOfADocumentIsEscaped(t *testing.T) {
 		name  string
 		print func(io.Writer, bool, map[string]bool)
 	}{
+		{"whoami", printing(whoamiText)},
 		{"workspace create", printing(workspaceText)},
 		{"principal add", printing(principalAddedText)},
 		{"principal list", printing(principalsText)},

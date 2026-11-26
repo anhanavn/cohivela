@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
+	"github.com/anhanavn/cohivela/internal/platform/config"
+	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
 
 // document is the answer of a backend: the decoded document, and the bytes the
@@ -33,6 +35,10 @@ type keyFunc func() string
 // not see a flag. localBackend calls the services; the backend of the remote mode
 // calls adapter/client, whose methods these mirror.
 type backend interface {
+	// whoami is GET /me. Local mode has no server to ask: its backend answers with
+	// the missing COHIVELA_SERVER_URL (09 §9.6).
+	whoami(ctx context.Context) (document[wire.Me], error)
+
 	addPrincipal(ctx context.Context, key keyFunc, in wire.AddPrincipalRequest) (document[wire.PrincipalDoc], error)
 	listPrincipals(ctx context.Context) (document[wire.Principals], error)
 	disablePrincipal(ctx context.Context, handle string, key keyFunc, in wire.DisablePrincipalRequest) (document[wire.PrincipalDoc], error)
@@ -58,6 +64,16 @@ type backend interface {
 	recordValidation(ctx context.Context, subject string, key keyFunc, in wire.ValidateRequest) (document[wire.ValidationDoc], error)
 	scanRevalidation(ctx context.Context) (document[wire.Scan], error)
 	listRevalidationItems(ctx context.Context, state string) (document[wire.Items], error)
+}
+
+// requireWorkspace refuses an empty --workspace, as the first check of both modes,
+// before anything is opened or sent: the same error, so that the two cannot differ
+// (09 §9.6, Mode and settings).
+func requireWorkspace(slug string) error {
+	if slug == "" {
+		return errs.E(errs.Invalid, "cli.actor", map[string]string{"flag": "--workspace", "variable": config.EnvWorkspace, "rule": "required"}, nil)
+	}
+	return nil
 }
 
 // emit writes the result of a command: with --json the server's bytes, or else the
