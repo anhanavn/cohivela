@@ -29,6 +29,10 @@ const (
 	// The CLI's remote mode (architecture/09-server-mode.md §9.6, Mode and settings).
 	EnvServerURL = "COHIVELA_SERVER_URL" // set: every command but the local-only ones runs against this server
 	EnvToken     = "COHIVELA_TOKEN"      // a secret: the agent or service token of the remote mode
+
+	// The login of a person (09 §9.6): the issuer and the client ID above are read
+	// by the CLI too, and this is the port of the login's callback.
+	EnvLoginPort = "COHIVELA_LOGIN_PORT" // optional: 1024 to 65535; unset, a port the operating system picks
 )
 
 // Config holds the settings read from the environment. A field is empty when
@@ -54,7 +58,11 @@ type Config struct {
 	// that uses them runs (GO-CLI-07). A set ServerURL chooses remote mode and
 	// leaves DatabaseURL unused. Token is a credential: no error or log line holds it.
 	ServerURL string // the server's URL, https or http on a loopback IP literal
-	Token     string // a chv_ token; the only credential of this version of the remote mode
+	Token     string // a chv_ token, the credential of an agent or service; without it a person's stored login is the credential
+
+	// LoginPort is the fixed port of the login's callback, as raw text; adapter/cli
+	// validates it where the stored login may be used (09 §9.6).
+	LoginPort string
 }
 
 // String hides every setting: a Config holds connection URLs and a token, and
@@ -83,6 +91,7 @@ func Load(getenv func(string) string) Config {
 		StepUpMaxAge:       getenv(EnvStepUpMaxAge),
 		ServerURL:          getenv(EnvServerURL),
 		Token:              getenv(EnvToken),
+		LoginPort:          getenv(EnvLoginPort),
 	}
 }
 

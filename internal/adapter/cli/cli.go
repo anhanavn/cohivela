@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,6 +20,7 @@ import (
 	"github.com/anhanavn/cohivela/internal/adapter/client"
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/app"
+	"github.com/anhanavn/cohivela/internal/platform/clock"
 	"github.com/anhanavn/cohivela/internal/platform/config"
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
@@ -39,8 +41,9 @@ const (
 const Usage = `usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
-with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
---as is then a usage error, and so are doctor, migrate, serve and workspace create
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential,
+or without it the stored login of "cohivela login": --as is then a usage error, and so are doctor, migrate,
+serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -78,6 +81,9 @@ validity:
 	brief <task-id>
 remote mode:
 	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+	login				log a person in at the OIDC provider and store the login
+					(needs COHIVELA_SERVER_URL, COHIVELA_OIDC_ISSUER, COHIVELA_OIDC_CLIENT_ID; optional COHIVELA_LOGIN_PORT)
+	logout				remove the stored login and revoke its refresh token
 `
 
 // doctorTimeout bounds the whole doctor check so an unreachable host never hangs the CLI.
@@ -118,15 +124,45 @@ func taskSubject(c *cmd, args []string) error {
 	return taskSubjectAdd(c, args[1:])
 }
 
+// Deps is what a caller replaces besides the configuration: the clock and the
+// transport to the issuer of a person's login, where the stored login lives, and
+// whether a person is at the terminal. Run passes the zero value. They are not
+// settings: no variable skips the check of the issuer's certificate or moves the
+// stored login (09 §9.6).
+type Deps struct {
+	// Clock is the CLI's clock, which checks ID tokens and decides when one is
+	// renewed; nil is the system clock.
+	Clock clock.Clock
+	// IssuerTransport carries the requests to the issuer; nil is the system's
+	// root certificates with TLS 1.2 or later and the standard proxy environment.
+	IssuerTransport http.RoundTripper
+	// ConfigDir returns the user's configuration directory, which holds the stored
+	// login; nil is os.UserConfigDir.
+	ConfigDir func() (string, error)
+	// Terminal reports whether the standard error stream is a terminal: a step-up
+	// starts a login only then (09 §9.6); nil asks the stream itself, which is
+	// one only when it is a character device that is not the null device.
+	Terminal func() bool
+}
+
 // Run executes one command and returns the process exit code. It writes only
 // to stdout and stderr, so tests drive it without a process.
 func Run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, cfg, args, stdout, stderr, nil)
+	return RunWith(ctx, cfg, args, stdout, stderr, Deps{})
+}
+
+// RunWith is Run with what a test replaces (TEST-E2E-01).
+func RunWith(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer, deps Deps) int {
+	return runWith(ctx, cfg, args, stdout, stderr, nil, deps)
 }
 
 // run is Run with the backend of the commands that a test replaces; nil is the
 // local backend, which works on the database.
 func run(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer, be backend) int {
+	return runWith(ctx, cfg, args, stdout, stderr, be, Deps{})
+}
+
+func runWith(ctx context.Context, cfg config.Config, args []string, stdout, stderr io.Writer, be backend, deps Deps) int {
 	g, args, err := splitGlobals(args, cfg)
 	if err != nil {
 		return report(stdout, stderr, g.json, err)
@@ -138,7 +174,7 @@ func run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 		fmt.Fprint(stderr, Usage)
 		return ExitUsage
 	}
-	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr, be: be}
+	c := &cmd{ctx: ctx, cfg: cfg, g: g, stdout: stdout, stderr: stderr, be: be, login: &loginEnv{deps: deps, stderr: stderr, argv: args}}
 	defer c.close()
 	// The checks of 09 §9.6 run in this order, before anything is sent, opened or
 	// listened on: the global flags (above), the local-only commands and the actor
@@ -167,6 +203,14 @@ func run(ctx context.Context, cfg config.Config, args []string, stdout, stderr i
 	case "whoami":
 		if err = c.gate("whoami"); err == nil {
 			err = whoami(c, args[1:])
+		}
+	case "login":
+		if err = c.gate("login"); err == nil {
+			err = loginCommand(c, args[1:])
+		}
+	case "logout":
+		if err = c.gate("logout"); err == nil {
+			err = logoutCommand(c, args[1:])
 		}
 	default:
 		name := strings.Join(args[:min(2, len(args))], " ")

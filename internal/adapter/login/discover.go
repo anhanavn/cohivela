@@ -244,13 +244,19 @@ func httpsEndpoint(raw string) (*url.URL, bool) {
 // endpoint, which the login keeps, can be read and names none of the
 // parameters the login adds.
 func authorizationQueryIsFree(endpoint string) bool {
+	return !authorizationQueryNames(endpoint, authParams)
+}
+
+// authorizationQueryNames reports whether the query of the authorization
+// endpoint cannot be read or names one of names.
+func authorizationQueryNames(endpoint string, names []string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return false
+		return true
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil {
-		return false
+		return true
 	}
-	return !slices.ContainsFunc(authParams, q.Has)
+	return slices.ContainsFunc(names, q.Has)
 }

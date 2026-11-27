@@ -28,12 +28,13 @@ func TestLoadReadsTheDocumentedVariables(t *testing.T) {
 		"COHIVELA_STEP_UP_MAX_AGE":      "age",
 		"COHIVELA_SERVER_URL":           "server",
 		"COHIVELA_TOKEN":                "token",
+		"COHIVELA_LOGIN_PORT":           "port",
 	}
 	got := Load(func(k string) string { return env[k] })
 	want := Config{DatabaseURL: "app-url", MigrateDatabaseURL: "owner-url", Workspace: "ws", Actor: "actor",
 		HTTPAddr: "addr", HTTPAllowPlaintext: "plain", TLSCertFile: "cert", TLSKeyFile: "key",
 		TrustedProxies: "proxies", LogLevel: "level", OIDCIssuer: "issuer", OIDCClientID: "client", StepUpMaxAge: "age",
-		ServerURL: "server", Token: "token"}
+		ServerURL: "server", Token: "token", LoginPort: "port"}
 	if got != want {
 		t.Errorf("Load differs from the variables: got %#v, want %#v", got, want)
 	}

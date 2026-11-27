@@ -75,8 +75,6 @@ const (
 const (
 	ruleMalformed  = "malformed"
 	ruleOutOfRange = "out_of_range"
-	// envLoginPort is COHIVELA_LOGIN_PORT; platform/config does not name it yet.
-	envLoginPort = "COHIVELA_LOGIN_PORT"
 )
 
 const (
@@ -195,8 +193,52 @@ func Run(ctx context.Context, cfg Config, d Deps) (Result, error) {
 	if err := cfg.validate(); err != nil {
 		return Result{}, err
 	}
-	if err := ctxError(ctx, opRun); err != nil {
+	a, err := authenticate(ctx, cfg, d, flowOptions{invitation: inviteLogin}) // steps 1 to 6
+	if err != nil {
 		return Result{}, err
+	}
+	// Step 7. The access token is dropped.
+	l := Login{ServerURL: cfg.ServerURL, Issuer: cfg.Issuer, ClientID: cfg.ClientID, IDToken: a.idToken, RefreshToken: a.refreshToken}
+	if err := d.Store.Save(ctx, l); err != nil {
+		return Result{}, err
+	}
+	return Result{
+		ServerURL: cfg.ServerURL, Issuer: cfg.Issuer, Subject: a.claims.sub, ExpiresAt: a.claims.exp,
+		Refreshable: a.refreshToken != "",
+	}, nil
+}
+
+// What the authorization URL is introduced with on the prompt.
+const (
+	inviteLogin  = "Open this URL in a browser to log in:"
+	inviteStepUp = "Open this URL in a browser to log in again:"
+)
+
+// flowOptions is what a login and a step-up do differently in steps 1 to 6.
+type flowOptions struct {
+	// invitation is the line that comes before the authorization URL.
+	invitation string
+	// params are added to the authorization URL after the eight of step 3.
+	params []oauth2.AuthCodeOption
+	// reserved are the names of those parameters: the query of the authorization
+	// endpoint may not name one, so that the URL never repeats it.
+	reserved []string
+}
+
+// authenticated is what steps 1 to 6 give: an ID token that passed every check
+// and the refresh token that came with it. Both are secrets.
+type authenticated struct {
+	idToken      string
+	refreshToken string
+	claims       verifiedToken
+}
+
+// authenticate is steps 1 to 6 of 09 §9.6, Login: it stores nothing and prints
+// nothing but the authorization URL on d.Prompt. cfg and d are checked by the
+// caller.
+func authenticate(ctx context.Context, cfg Config, d Deps, o flowOptions) (authenticated, error) {
+	if err := ctxError(ctx, opRun); err != nil {
+		return authenticated{}, err
 	}
 	transport := d.Transport
 	if transport == nil {
@@ -208,15 +250,18 @@ func Run(ctx context.Context, cfg Config, d Deps) (Result, error) {
 
 	p, err := discover(ctx, client, eg, cfg.Issuer) // step 1
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
+	}
+	if authorizationQueryNames(p.authorizationEndpoint, o.reserved) {
+		return authenticated{}, issuerError(RuleEndpointInvalid, nil)
 	}
 	a, err := newAttempt(d.random())
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 	cb, err := startCallback(cfg.Port, a.state) // step 2
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 	defer cb.close(ctx)
 
@@ -230,29 +275,30 @@ func Run(ctx context.Context, cfg Config, d Deps) (Result, error) {
 		RedirectURL: cb.redirectURI(),
 		Scopes:      []string{"openid"},
 	}
-	authURL := oc.AuthCodeURL(a.state, oauth2.SetAuthURLParam("nonce", a.nonce), oauth2.S256ChallengeOption(a.verifier)) // step 3
-	if _, err := fmt.Fprintf(d.Prompt, "Open this URL in a browser to log in:\n%s\n", authURL); err != nil {
-		return Result{}, errors.New("login.Run: the authorization URL could not be written to the prompt") // the writer's error is not the login's to keep
+	opts := append([]oauth2.AuthCodeOption{oauth2.SetAuthURLParam("nonce", a.nonce), oauth2.S256ChallengeOption(a.verifier)}, o.params...)
+	authURL := oc.AuthCodeURL(a.state, opts...) // step 3
+	if _, err := fmt.Fprintf(d.Prompt, "%s\n%s\n", o.invitation, authURL); err != nil {
+		return authenticated{}, errors.New("login.Run: the authorization URL could not be written to the prompt") // the writer's error is not the login's to keep
 	}
 
 	q, err := cb.await(ctx, d.waitLimit()) // step 4
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 	code, err := answerCode(q, p.issuer, p.issParameter)
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 
 	// Step 5: the key set first, so that step 6 asks the network for nothing
 	// and a login that cannot be verified never spends the code.
 	keySet, err := fetchKeySet(ctx, client, p.jwksURI)
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 	tok, err := exchange(ctx, oc, client, eg, code, a.verifier)
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 
 	// Step 6. A missing id_token, or one that is not a JSON string, is the
@@ -260,25 +306,16 @@ func Run(ctx context.Context, cfg Config, d Deps) (Result, error) {
 	raw, _ := tok.Extra("id_token").(string)
 	v, err := newVerifier(ctx, p, cfg.ClientID, d.Clock, keySet)
 	if err != nil {
-		return Result{}, err
+		return authenticated{}, err
 	}
 	claims, err := v.verify(ctx, raw)
 	if err != nil {
-		return Result{}, refusal(ctx, err)
+		return authenticated{}, refusal(ctx, err)
 	}
 	if !claims.nonceIs(a.nonce) {
-		return Result{}, ruleError(errs.Unauthenticated, opRun, RuleNonceMismatch, nil)
+		return authenticated{}, ruleError(errs.Unauthenticated, opRun, RuleNonceMismatch, nil)
 	}
-
-	// Step 7. The access token is dropped.
-	l := Login{ServerURL: cfg.ServerURL, Issuer: cfg.Issuer, ClientID: cfg.ClientID, IDToken: raw, RefreshToken: tok.RefreshToken}
-	if err := d.Store.Save(ctx, l); err != nil {
-		return Result{}, err
-	}
-	return Result{
-		ServerURL: cfg.ServerURL, Issuer: cfg.Issuer, Subject: claims.sub, ExpiresAt: claims.exp,
-		Refreshable: tok.RefreshToken != "",
-	}, nil
+	return authenticated{idToken: raw, refreshToken: tok.RefreshToken, claims: claims}, nil
 }
 
 // settingError is the `invalid` error of a setting that cannot be used.
@@ -298,10 +335,18 @@ func (c Config) validate() error {
 	case !visible(c.ServerURL, maxServerURLChars):
 		return settingError(config.EnvServerURL, ruleMalformed)
 	case c.Port != 0 && (c.Port < minPort || c.Port > maxPort):
-		return settingError(envLoginPort, ruleOutOfRange)
+		return settingError(config.EnvLoginPort, ruleOutOfRange)
 	}
 	return nil
 }
+
+// ValidIssuer reports whether v can be COHIVELA_OIDC_ISSUER: the checks serve
+// makes (09 §9.7), so that the CLI and the server refuse the same values.
+func ValidIssuer(v string) bool { return validIssuer(v) }
+
+// ValidClientID reports whether v can be COHIVELA_OIDC_CLIENT_ID: 1 to 255
+// characters without whitespace or control characters, as serve checks.
+func ValidClientID(v string) bool { return validClientID(v) }
 
 // validIssuer applies the checks serve makes (09 §9.7): an https URL of
 // printable ASCII within the length of an identity's issuer, with a host and no
