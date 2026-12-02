@@ -39,7 +39,7 @@ type remoteBackend struct {
 	api       *client.Client
 
 	// What a step-up needs of the stored login the credential came from.
-	key        login.Key // the server URL, and the issuer and client ID of the settings
+	key        login.Key // the full key of the stored login the credential came from
 	port       int       // COHIVELA_LOGIN_PORT
 	credential string    // the ID token the command sent: the account it acts for
 	steppedUp  bool      // the command has had its one step-up
@@ -101,8 +101,15 @@ func (b *remoteBackend) storedLogin(ctx context.Context, base string) (string, e
 		return "", err
 	}
 	b.port = port
-	b.key = login.Key{ServerURL: base, Issuer: b.cfg.OIDCIssuer, ClientID: b.cfg.OIDCClientID}
-	return login.Credential(ctx, store, b.key, b.env.session())
+	// The key of the settings holds only what is set; the key of the login that
+	// is used names all three, and it is what a step-up must find again.
+	settings := login.Key{ServerURL: base, Issuer: b.cfg.OIDCIssuer, ClientID: b.cfg.OIDCClientID}
+	credential, used, err := login.Credential(ctx, store, settings, b.env.session())
+	if err != nil {
+		return "", err
+	}
+	b.key = used
+	return credential, nil
 }
 
 // newClient builds the client of this command for a credential and keeps it.

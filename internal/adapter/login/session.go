@@ -98,8 +98,11 @@ func loginRequired(op string) error {
 	return ruleError(errs.Unauthenticated, op, RuleLoginRequired, nil)
 }
 
-// Credential returns the ID token a request to the server of key sends. The
-// stored login must be for key (RuleNotLoggedIn otherwise). When the token's
+// Credential returns the ID token a request to the server of key sends, and the
+// key of the login it comes from with every member set (key itself holds only the
+// settings that are set): the login a command acts for, which a step-up of that
+// command must still find. The stored login must be for key (RuleNotLoggedIn
+// otherwise). When the token's
 // exp is at most 60 seconds ahead on d.Clock it is renewed first, once, under
 // the file lock: the lock is held from the read of the file to its write, and
 // the file is read again after it is taken, so of several commands that find
@@ -119,32 +122,32 @@ func loginRequired(op string) error {
 // RuleIssuerUnreachable, also with the file as it was: the refresh token may
 // have been spent (09 §9.10). Any other OAuth error is RuleTokenRefused.
 // Errors of the store are those of Store.Update. No error holds a token.
-func Credential(ctx context.Context, s *Store, key Key, d SessionDeps) (string, error) {
+func Credential(ctx context.Context, s *Store, key Key, d SessionDeps) (string, Key, error) {
 	if s == nil || d.Clock == nil {
-		return "", errMissingCredentialDeps
+		return "", Key{}, errMissingCredentialDeps
 	}
 	l, err := s.Load(ctx, key)
 	if err != nil {
-		return "", err
+		return "", Key{}, err
 	}
 	started, ok := readStored(l.IDToken)
 	if !ok {
-		return "", malformed(opCredential)
+		return "", Key{}, malformed(opCredential)
 	}
 	switch decide(started.exp, l.RefreshToken != "", d.Clock.Now()) {
 	case actionUse:
-		return l.IDToken, nil
+		return l.IDToken, l.Key(), nil
 	case actionEnd:
-		return "", loginRequired(opCredential)
+		return "", Key{}, loginRequired(opCredential)
 	}
 	r := renewal{deps: d, started: started}
 	// The key of the login this command read, with every member set: a login
 	// replaced by another's while the command waits for the lock is detected.
 	updated, err := s.Update(ctx, l.Key(), r.renew)
 	if err != nil {
-		return "", err
+		return "", Key{}, err
 	}
-	return updated.IDToken, nil
+	return updated.IDToken, updated.Key(), nil
 }
 
 type action int

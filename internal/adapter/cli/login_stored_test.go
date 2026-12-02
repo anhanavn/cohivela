@@ -21,8 +21,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/anhanavn/cohivela/internal/adapter/httpapi/httpapitest"
+	"github.com/anhanavn/cohivela/internal/adapter/login"
 	"github.com/anhanavn/cohivela/internal/adapter/wire"
 	"github.com/anhanavn/cohivela/internal/platform/config"
+	"github.com/anhanavn/cohivela/internal/platform/postgres/postgrestest"
 )
 
 const (
@@ -42,6 +44,7 @@ type gatedAPI struct {
 	mu     sync.Mutex
 	stale  string // the token that is refused
 	always bool
+	before func() // runs before a refusal is sent: what another command does meanwhile
 }
 
 func (g *gatedAPI) set(stale string, always bool) {
@@ -50,11 +53,21 @@ func (g *gatedAPI) set(stale string, always bool) {
 	g.stale, g.always = stale, always
 }
 
+// beforeRefusing sets what runs before the server sends a refusal as too old.
+func (g *gatedAPI) beforeRefusing(f func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.before = f
+}
+
 func (g *gatedAPI) answer(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
-	stale, always := g.stale, g.always
+	stale, always, before := g.stale, g.always, g.before
 	g.mu.Unlock()
 	if always || (stale != "" && r.Header.Get("Authorization") == "Bearer "+stale) {
+		if before != nil {
+			before()
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		reply(w, http.StatusUnauthorized, recentLoginBody)
 		return
@@ -570,6 +583,50 @@ func TestAStepUpThatCannotBeApprovedEndsWithItsRuleKeepsTheLoginAndSendsNoRetry(
 			requireNoSecret(t, r, secrets...)
 		})
 	}
+}
+
+// TestAStepUpFindsTheLoginTheCommandSentEvenWhenTheClientIDIsNotSet: with
+// COHIVELA_OIDC_CLIENT_ID unset the command compares nothing of the client at its
+// start, so the step-up must hold it to the login it sent. A login that another
+// command stored for the same server, issuer and subject but another client ID, before
+// the step-up begins, is not that login: nothing is sent to the issuer, the file is as
+// the other command left it, the request is not sent again, and the command is not
+// logged in (09 §9.6, Step-up in the CLI).
+func TestAStepUpFindsTheLoginTheCommandSentEvenWhenTheClientIDIsNotSet(t *testing.T) {
+	t.Parallel()
+	sw := newStepUpWorld(t, false)
+	sw.terminal.Store(true)
+	store, err := login.Open(sw.dir)
+	if err != nil {
+		t.Fatalf("login.Open: %v", err)
+	}
+	other := sw.stored()
+	other.ClientID = "canary-another-client"
+	ctx := postgrestest.Context(t)
+	sw.gate.beforeRefusing(func() {
+		if err := store.Save(ctx, other); err != nil { // not t.Fatal: this is not the test's goroutine
+			t.Errorf("Save: %v", err)
+		}
+	})
+	cfg := sw.cfg
+	cfg.Workspace, cfg.OIDCClientID = "", ""
+	issuerRequests := sw.issuerLog.count()
+
+	r := sw.runBrowsing(cfg, nil, sw.accept("--idempotency-key", "k-client")...)
+	if r.code != ExitUnauthenticated || !strings.HasSuffix(r.stderr, noLogin) || r.stdout != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 6 ending in %q", r.code, r.stdout, r.stderr, noLogin)
+	}
+	if n := sw.issuerLog.count() - issuerRequests; n != 0 {
+		t.Errorf("the step-up sent %d requests to the issuer, want none", n)
+	}
+	if n := len(sw.api.requests()); n != 1 {
+		t.Errorf("requests to the server = %d, want the refused one only: a step-up that did not run is not retried", n)
+	}
+	got, err := store.Load(ctx, other.Key())
+	if err != nil || got != other {
+		t.Errorf("the file holds %+v (%v), want the login the other command stored, unchanged", got.Key(), err)
+	}
+	requireNoSecret(t, r, sw.old, other.IDToken, other.RefreshToken, "canary-another-client")
 }
 
 func TestTheStepUpNamesTheCommandEscapedAndBeforeTheURL(t *testing.T) {

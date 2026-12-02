@@ -89,7 +89,8 @@ func (sf *sessionFixture) deps() (SessionDeps, *recordingTransport) {
 
 // credential asks for the credential with the store of the fixture.
 func (sf *sessionFixture) credential(d SessionDeps) (string, error) {
-	return Credential(boundedContext(sf.t), sf.store, sf.key, d)
+	token, _, err := Credential(boundedContext(sf.t), sf.store, sf.key, d)
+	return token, err
 }
 
 // host is the issuer's host, as the recording transport shows it.
@@ -648,7 +649,7 @@ func TestCredentialKeepsTheLoginWhenTheIssuerIsAClosedAddress(t *testing.T) {
 	sf.at(10 * time.Second)
 	d, rec := sf.deps()
 	before := snapshot(t, sf.base)
-	_, err := Credential(boundedContext(t), sf.store, closed.Key(), d)
+	_, _, err := Credential(boundedContext(t), sf.store, closed.Key(), d)
 	wantFailure(t, err, errs.Unavailable, RuleIssuerUnreachable, closed.Issuer, closed.RefreshToken, closed.IDToken)
 	requireUnchanged(t, sf.base, before)
 	if len(rec.requests()) != 1 {
@@ -764,9 +765,9 @@ func TestTwoCommandsThatFindTheSameLoginAboutToExpireSendTheRefreshTokenOnce(t *
 	var tokens [2]string
 	var errsOut [2]error
 	var wg sync.WaitGroup
-	wg.Go(func() { tokens[0], errsOut[0] = Credential(boundedContext(t), sf.store, sf.key, dA) })
+	wg.Go(func() { tokens[0], _, errsOut[0] = Credential(boundedContext(t), sf.store, sf.key, dA) })
 	waitFor(t, gate.arrived, "the first command to send the refresh token")
-	wg.Go(func() { tokens[1], errsOut[1] = Credential(boundedContext(t), other, sf.key, dB) })
+	wg.Go(func() { tokens[1], _, errsOut[1] = Credential(boundedContext(t), other, sf.key, dB) })
 	waitFor(t, contended, "the second command to find the lock held")
 
 	// The lock is held from the read of the file to its write, across the call
@@ -826,7 +827,7 @@ func TestManyCommandsThatFindTheSameLoginAboutToExpireSendTheRefreshTokenOnce(t 
 				results[i].rec = rec
 				wg.Go(func() {
 					<-start
-					results[i].token, results[i].err = Credential(boundedContext(t), store, sf.key, d)
+					results[i].token, _, results[i].err = Credential(boundedContext(t), store, sf.key, d)
 				})
 			}
 			close(start)
@@ -1003,7 +1004,7 @@ func (sf *sessionFixture) credentialAfter(modify func()) (string, *recordingTran
 	waitFor(t, holding, "the lock to be held")
 	var token string
 	var err error
-	wg.Go(func() { token, err = Credential(boundedContext(t), waiter, sf.key, d) })
+	wg.Go(func() { token, _, err = Credential(boundedContext(t), waiter, sf.key, d) })
 	wg.Wait()
 	return token, rec, err
 }
@@ -1173,7 +1174,7 @@ func TestCredentialIsNotLoggedInForAnotherServerIssuerOrClientAndSendsNothing(t 
 	}
 	before := snapshot(t, sf.base)
 	for name, key := range keys {
-		got, err := Credential(boundedContext(t), sf.store, key, d)
+		got, _, err := Credential(boundedContext(t), sf.store, key, d)
 		if err == nil || errs.KindOf(err) != errs.Unauthenticated || ruleOf(err) != RuleNotLoggedIn || got != "" {
 			t.Errorf("%s: Credential = %q, %v, want unauthenticated not_logged_in", name, got, err)
 		}
@@ -1183,18 +1184,42 @@ func TestCredentialIsNotLoggedInForAnotherServerIssuerOrClientAndSendsNothing(t 
 	}
 	requireUnchanged(t, sf.base, before)
 	// The OIDC settings that are not set are not compared (09 §9.6, Use).
-	got, err := Credential(boundedContext(t), sf.store, Key{ServerURL: sf.key.ServerURL}, d)
+	got, _, err := Credential(boundedContext(t), sf.store, Key{ServerURL: sf.key.ServerURL}, d)
 	if err != nil {
 		t.Fatalf("Credential with only the server URL = %v, want the login renewed", err)
 	}
 	sf.requireRenewed(got)
 }
 
+// The key a command keeps for its step-up names all three members of the login it
+// sent, whatever the settings that were set (09 §9.6, Step-up in the CLI).
+func TestCredentialReturnsTheFullKeyOfTheLoginItUsedForAKeyOfTheSettingsThatAreSet(t *testing.T) {
+	t.Parallel()
+	for name, ahead := range map[string]time.Duration{"used as it is": time.Hour, "renewed": 10 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sf := newSession(t, epoch)
+			sf.at(ahead)
+			d, _ := sf.deps()
+			for keyName, key := range map[string]Key{
+				"server only":    {ServerURL: sf.key.ServerURL},
+				"server, issuer": {ServerURL: sf.key.ServerURL, Issuer: sf.key.Issuer},
+				"server, client": {ServerURL: sf.key.ServerURL, ClientID: sf.key.ClientID},
+				"every member":   sf.key,
+			} {
+				if _, used, err := Credential(boundedContext(t), sf.store, key, d); err != nil || used != sf.key {
+					t.Errorf("%s: Credential returned the key %+v, %v; want %+v", keyName, used, err, sf.key)
+				}
+			}
+		})
+	}
+}
+
 func TestCredentialIsNotLoggedInWithoutAStoredLogin(t *testing.T) {
 	t.Parallel()
 	store := newStoreIn(t, t.TempDir())
 	d := SessionDeps{Clock: fixedClock{epoch}}
-	got, err := Credential(boundedContext(t), store, testKey(), d)
+	got, _, err := Credential(boundedContext(t), store, testKey(), d)
 	if got != "" || errs.KindOf(err) != errs.Unauthenticated || ruleOf(err) != RuleNotLoggedIn || !errors.Is(err, ErrNotLoggedIn) {
 		t.Errorf("Credential = %q, %v, want unauthenticated not_logged_in", got, err)
 	}
@@ -1203,10 +1228,10 @@ func TestCredentialIsNotLoggedInWithoutAStoredLogin(t *testing.T) {
 func TestCredentialNeedsAStoreAndAClock(t *testing.T) {
 	t.Parallel()
 	store := newStoreIn(t, t.TempDir())
-	if _, err := Credential(boundedContext(t), nil, testKey(), SessionDeps{Clock: fixedClock{epoch}}); err == nil {
+	if _, _, err := Credential(boundedContext(t), nil, testKey(), SessionDeps{Clock: fixedClock{epoch}}); err == nil {
 		t.Error("Credential without a store succeeded")
 	}
-	if _, err := Credential(boundedContext(t), store, testKey(), SessionDeps{}); err == nil {
+	if _, _, err := Credential(boundedContext(t), store, testKey(), SessionDeps{}); err == nil {
 		t.Error("Credential without a clock succeeded")
 	}
 }
@@ -1221,7 +1246,7 @@ func TestCredentialEndsAsCanceledWhenItsContextEnds(t *testing.T) {
 		ctx, cancel := context.WithCancel(boundedContext(t))
 		cancel()
 		before := snapshot(t, sf.base)
-		_, err := Credential(ctx, sf.store, sf.key, d)
+		_, _, err := Credential(ctx, sf.store, sf.key, d)
 		wantFailure(t, err, errs.Unavailable, RuleCanceled, sf.secrets()...)
 		if !errors.Is(err, context.Canceled) || len(rec.requests()) != 0 {
 			t.Errorf("Credential = %v with requests %v, want canceled with none", err, rec.requests())
@@ -1240,7 +1265,7 @@ func TestCredentialEndsAsCanceledWhenItsContextEnds(t *testing.T) {
 		before := snapshot(t, sf.base)
 		var err error
 		var wg sync.WaitGroup
-		wg.Go(func() { _, err = Credential(ctx, sf.store, sf.key, d) })
+		wg.Go(func() { _, _, err = Credential(ctx, sf.store, sf.key, d) })
 		waitFor(t, gate.arrived, "the refresh request")
 		cancel()
 		wg.Wait()
@@ -1286,7 +1311,7 @@ func TestCredentialRefusesAStoredIssuerThatIsNotHTTPSAndSendsNothing(t *testing.
 	sf.at(10 * time.Second)
 	d, rec := sf.deps()
 	before := snapshot(t, sf.base)
-	got, err := Credential(boundedContext(t), sf.store, l.Key(), d)
+	got, _, err := Credential(boundedContext(t), sf.store, l.Key(), d)
 	wantFailure(t, err, errs.Invalid, RuleLoginFileMalformed, sf.secrets()...)
 	if got != "" || len(rec.requests()) != 0 {
 		t.Errorf("credential %q and requests %v, want neither", got, rec.requests())
@@ -1294,7 +1319,7 @@ func TestCredentialRefusesAStoredIssuerThatIsNotHTTPSAndSendsNothing(t *testing.
 	requireUnchanged(t, sf.base, before)
 	// A token that is still fresh needs no renewal and so no issuer.
 	sf.at(time.Hour)
-	if got, err := Credential(boundedContext(t), sf.store, l.Key(), d); err != nil || got != l.IDToken {
+	if got, _, err := Credential(boundedContext(t), sf.store, l.Key(), d); err != nil || got != l.IDToken {
 		t.Errorf("Credential of a fresh token = %v, want the stored one", err)
 	}
 }
@@ -1322,7 +1347,7 @@ func TestCredentialNeverRepeatsWhatTheStoredLoginAndTheProviderHold(t *testing.T
 	secrets := []string{canarySubject, canaryRefresh, forged.IDToken, canaryDescription, canaryPage, sf.base, sf.iss.URL(), "127.0.0.1"}
 	d, _ := sf.deps()
 	run := func(name string) (string, error) {
-		got, err := Credential(boundedContext(t), sf.store, forged.Key(), d)
+		got, _, err := Credential(boundedContext(t), sf.store, forged.Key(), d)
 		if got != "" {
 			t.Errorf("%s: a credential was returned with the error", name)
 		}
@@ -1346,7 +1371,7 @@ func TestCredentialNeverRepeatsWhatTheStoredLoginAndTheProviderHold(t *testing.T
 	sf.iss.SetIDTokenFault(httpapitest.GrantRefresh, &httpapitest.IDTokenFault{Raw: raw})
 	must(t, sf.store.Save(boundedContext(t), sf.login))
 	sf.at(10 * time.Second)
-	got, err := Credential(boundedContext(t), sf.store, sf.key, d)
+	got, _, err := Credential(boundedContext(t), sf.store, sf.key, d)
 	wantFailure(t, err, errs.Unauthenticated, RuleLoginRequired, append(secrets, raw, sf.login.IDToken, sf.login.RefreshToken)...)
 	if got != "" || sf.iss.TokenHits() != 5 {
 		t.Errorf("credential %q with %d token hits, want none and 5: the renewed token was refused after the provider answered", got, sf.iss.TokenHits())
