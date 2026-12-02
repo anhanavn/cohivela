@@ -9,10 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,23 +20,39 @@ import (
 	"github.com/anhanavn/cohivela/internal/platform/errs"
 )
 
-// attempt plays a whole login against a provider that may end it before it
-// prints the URL. It returns the outcome and the callback URL, which is nil
-// when the login ended before the URL was printed.
+// attempt plays a whole login against a provider that lets it get as far as
+// the browser: the URL is printed, requested at the issuer, and the callback is
+// called. It returns the outcome and the callback URL, which is never nil: a
+// login that ends before it prints a URL fails the test here, saying how it
+// ended, so that no test goes on with a URL it does not have. A test of a login
+// that must end before the URL uses endsBeforeTheURL.
 func (f *fixture) attempt() (outcome, *url.URL) {
 	f.t.Helper()
 	ctx := boundedContext(f.t)
 	ch := f.start(ctx)
 	select {
 	case o := <-ch:
-		return o, nil
+		f.t.Fatalf("the login ended before the browser answered it: %v", o.err)
 	case <-f.prompt.ready:
-	case <-time.After(testBound):
+	case <-ctx.Done():
 		f.t.Fatal("the login neither printed a URL nor ended")
 	}
 	cb := f.browse(ctx, nil)
 	f.call(ctx, http.MethodGet, cb, "")
 	return f.wait(ch), cb
+}
+
+// endsBeforeTheURL runs a login that must end without printing a URL, because
+// the discovery document cannot be used or the issuer cannot be reached, and
+// returns how it ended. A login that prints a URL waits for a browser that
+// nobody plays and ends with the context, which the prompt then shows.
+func (f *fixture) endsBeforeTheURL() outcome {
+	f.t.Helper()
+	o := f.wait(f.start(boundedContext(f.t)))
+	if shown := f.prompt.String(); shown != "" {
+		f.t.Errorf("the login printed %d bytes, want nothing: it must end before the URL", len(shown))
+	}
+	return o
 }
 
 // requireNothingStored checks that a refused login stored nothing.
@@ -123,7 +139,7 @@ func TestRunRefusesADiscoveryDocumentItCannotUse(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			tt.edit(f)
-			o, _ := f.attempt()
+			o := f.endsBeforeTheURL()
 			wantError(t, o.err, errs.Invalid, tt.rule)
 			if e, _ := errors.AsType[*errs.Error](o.err); e.Detail["variable"] != "COHIVELA_OIDC_ISSUER" {
 				t.Errorf("variable = %q, want COHIVELA_OIDC_ISSUER", e.Detail["variable"])
@@ -154,7 +170,7 @@ func TestRunDoesNotRepeatTheDiscoveryDocumentInItsErrors(t *testing.T) {
 		d["issuer"] = "https://" + canaryRequest + ".example"
 		d["token_endpoint"] = "https://" + canaryDescription + ".example/token"
 	})
-	o, _ := f.attempt()
+	o := f.endsBeforeTheURL()
 	wantError(t, o.err, errs.Invalid, RuleIssuerMismatch)
 	requireNoSecret(t, o.err, []string{f.prompt.String()}, canaryRequest, canaryDescription, f.iss.URL(), "127.0.0.1")
 }
@@ -245,7 +261,7 @@ func TestRunReadsADiscoveryDocumentOfAtMostOneMebibyte(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.iss.Override(httpapitest.DiscoveryPath, bytesAnswer(200, "application/json", sizedDiscovery(t, f, 1<<20+1)))
-		o, _ := f.attempt()
+		o := f.endsBeforeTheURL()
 		wantError(t, o.err, errs.Invalid, RuleBodyTooLarge)
 		requireNoUse(t, f)
 	})
@@ -253,7 +269,7 @@ func TestRunReadsADiscoveryDocumentOfAtMostOneMebibyte(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.iss.Override(httpapitest.DiscoveryPath, httpapitest.OversizeBody(2<<20))
-		o, _ := f.attempt()
+		o := f.endsBeforeTheURL()
 		wantError(t, o.err, errs.Invalid, RuleBodyTooLarge)
 		requireNoUse(t, f)
 	})
@@ -269,7 +285,7 @@ func TestRunRefusesAnAnswerThatIsNotADocument(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.iss.Override(httpapitest.DiscoveryPath, bytesAnswer(200, "application/json", []byte(body)))
-			o, _ := f.attempt()
+			o := f.endsBeforeTheURL()
 			wantError(t, o.err, errs.Invalid, RuleMalformedDocument)
 			requireNoUse(t, f)
 		})
@@ -294,15 +310,14 @@ func TestRunReportsAnIssuerThatCannotBeReached(t *testing.T) {
 			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 		}},
 		{name: "a discovery document that redirects", path: httpapitest.DiscoveryPath, handler: redirect},
-		{name: "a discovery document that never answers", path: httpapitest.DiscoveryPath, handler: func(f *fixture) http.Handler { return f.iss.Stall() }},
+		{name: "a discovery document whose connection is closed without an answer", path: httpapitest.DiscoveryPath, handler: func(*fixture) http.Handler { return dropConnection() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.deps.RequestTimeout = 150 * time.Millisecond
 			f.iss.Override(tt.path, tt.handler(f))
-			o, _ := f.attempt()
+			o := f.endsBeforeTheURL()
 			wantError(t, o.err, errs.Unavailable, RuleIssuerUnreachable)
 			requireNoSecret(t, o.err, []string{f.prompt.String()}, canaryDescription, f.iss.URL(), "127.0.0.1")
 			requireNoUse(t, f)
@@ -317,7 +332,7 @@ func TestRunRequestsTheDocumentOfAnIssuerWithAFinalSlashWithoutDoublingIt(t *tes
 	t.Parallel()
 	f := newFixture(t)
 	f.cfg.Issuer += "/"
-	o, _ := f.attempt()
+	o := f.endsBeforeTheURL()
 	// The document names the issuer without the slash, so it is a mismatch, but
 	// the request must have reached the document's path.
 	wantError(t, o.err, errs.Invalid, RuleIssuerMismatch)
@@ -441,15 +456,14 @@ func TestRunReportsATokenEndpointThatGivesNoUsableAnswer(t *testing.T) {
 		{"a 307 redirect that keeps the method", func(f *fixture) http.Handler {
 			return http.RedirectHandler(f.iss.URL()+httpapitest.RevokePath, http.StatusTemporaryRedirect)
 		}},
-		{"an answer that never comes", func(f *fixture) http.Handler { return stallAfterBody(f.iss.Stall()) }},
-		{"an answer that stops half way", func(f *fixture) http.Handler {
-			stall := f.iss.Stall()
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		{"a connection closed without an answer", func(*fixture) http.Handler { return dropConnection() }},
+		{"an answer that stops half way", func(*fixture) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Content-Length", "5000")
 				_, _ = w.Write([]byte(`{"access_token":"` + canaryProviderAccess))
 				w.(http.Flusher).Flush()
-				stall.ServeHTTP(w, r)
+				panic(http.ErrAbortHandler) // the connection closes with the body short of its length
 			})
 		}},
 	}
@@ -457,7 +471,6 @@ func TestRunReportsATokenEndpointThatGivesNoUsableAnswer(t *testing.T) {
 		t.Run(tt.name+" is issuer_unreachable", func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.deps.RequestTimeout = 300 * time.Millisecond
 			f.iss.Override(httpapitest.TokenPath, tt.handler(f))
 			o, cb := f.attempt()
 			wantError(t, o.err, errs.Unavailable, RuleIssuerUnreachable)
@@ -474,13 +487,100 @@ func TestRunReportsATokenEndpointThatGivesNoUsableAnswer(t *testing.T) {
 	}
 }
 
-// stallAfterBody reads the request body, so that the server notices a client
-// that goes away, and then stalls.
-func stallAfterBody(stall http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		stall.ServeHTTP(w, r)
-	})
+// dropConnection answers nothing and closes the connection: an issuer that goes
+// away in the middle of a request. It ends the request at once, so a test of "no
+// answer" needs no timeout. A short timeout would end the other requests of the
+// login too, under load, before the stage the test is about.
+func dropConnection() http.Handler {
+	return http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+}
+
+// deadlineTransport records, for every request, how much time its context has
+// left, or that it has no deadline. A request is named by its method and path,
+// as requestKey writes them.
+type deadlineTransport struct {
+	rt http.RoundTripper
+
+	mu   sync.Mutex
+	left map[string]time.Duration // time left to the deadline, by request
+	none []string                 // the requests that carry no deadline
+}
+
+// requestKey names a request. A path starts with a slash, so the two never run
+// together into another request's name.
+func requestKey(method, path string) string { return method + path }
+
+func (d *deadlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	key := requestKey(req.Method, req.URL.Path)
+	d.mu.Lock()
+	if dl, ok := req.Context().Deadline(); ok {
+		if d.left == nil {
+			d.left = make(map[string]time.Duration)
+		}
+		d.left[key] = time.Until(dl)
+	} else {
+		d.none = append(d.none, key)
+	}
+	d.mu.Unlock()
+	return d.rt.RoundTrip(req)
+}
+
+func (d *deadlineTransport) CloseIdleConnections() { closeIdle(d.rt) }
+
+// TestRunGivesEveryRequestToTheIssuerTheDeadlineOfRequestTimeout checks the
+// wiring of Deps.RequestTimeout without waiting for a timeout: the context of
+// each request carries a deadline no later than the timeout from now. The
+// limit is shorter than the 10 seconds of the test's own context, so that the
+// client's deadline is the one a request carries. Time only brings the
+// deadline nearer, so a busy machine cannot fail the check; a timeout that is
+// not wired in leaves the 10 seconds of the default or of the test's context.
+func TestRunGivesEveryRequestToTheIssuerTheDeadlineOfRequestTimeout(t *testing.T) {
+	t.Parallel()
+	const limit = 8 * time.Second
+	f := newFixture(t)
+	dt := &deadlineTransport{rt: f.rec}
+	f.deps.Transport = dt
+	f.deps.RequestTimeout = limit
+	if o, _ := f.attempt(); o.err != nil {
+		t.Fatalf("Run = %v, want a login", o.err)
+	}
+	dt.mu.Lock()
+	defer dt.mu.Unlock()
+	if len(dt.none) != 0 {
+		t.Errorf("the requests %v carry no deadline, want one each", dt.none)
+	}
+	keys := []string{
+		requestKey(http.MethodGet, httpapitest.DiscoveryPath),
+		requestKey(http.MethodGet, httpapitest.JWKSPath),
+		requestKey(http.MethodPost, httpapitest.TokenPath),
+	}
+	for _, key := range keys {
+		left, found := dt.left[key]
+		if found && left <= limit {
+			continue
+		}
+		t.Errorf("request %s: deadline found %t, time left %v, want a deadline of at most %v", key, found, left, limit)
+	}
+}
+
+// TestRunEndsAnIssuerThatDoesNotAnswerAtItsRequestTimeout runs a discovery that
+// never answers with a short timeout. Nothing here depends on how far the
+// request got when the timeout ended it: on a busy machine it may end before
+// the issuer has seen the request, and the outcome is the same. Without the
+// timeout the test's own context would end the wait and the error would be
+// RuleCanceled.
+func TestRunEndsAnIssuerThatDoesNotAnswerAtItsRequestTimeout(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.deps.RequestTimeout = 100 * time.Millisecond
+	f.iss.Override(httpapitest.DiscoveryPath, f.iss.Stall())
+	o := f.endsBeforeTheURL()
+	wantError(t, o.err, errs.Unavailable, RuleIssuerUnreachable)
+	if f.iss.AuthorizeHits() != 0 || f.iss.TokenHits() != 0 || f.iss.JWKSHits() != 0 {
+		t.Errorf("hits = authorize %d, token %d, jwks %d, want none: the login never got past the discovery document",
+			f.iss.AuthorizeHits(), f.iss.TokenHits(), f.iss.JWKSHits())
+	}
+	requireNothingStored(t, f)
 }
 
 func TestRunReadsATokenAnswerOfAtMostOneMebibyte(t *testing.T) {
@@ -567,13 +667,12 @@ func TestRunReportsAKeySetThatCannotBeFetchedBeforeTheCodeIsSent(t *testing.T) {
 		{"a redirect", func(f *fixture) http.Handler {
 			return http.RedirectHandler(f.iss.URL()+httpapitest.RevokePath, http.StatusFound)
 		}},
-		{"no answer", func(f *fixture) http.Handler { return f.iss.Stall() }},
+		{"a connection closed without an answer", func(*fixture) http.Handler { return dropConnection() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+" is issuer_unreachable", func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.deps.RequestTimeout = 150 * time.Millisecond
 			f.iss.Override(httpapitest.JWKSPath, tt.handler(f))
 			o, cb := f.attempt()
 			wantError(t, o.err, errs.Unavailable, RuleIssuerUnreachable)
@@ -851,11 +950,15 @@ func TestRunNeverRepeatsASecretOfTheLoginOrOfTheProvider(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			secrets := tt.setup(f)
-			o, cb := f.attempt()
-			wantError(t, o.err, tt.kind, tt.rule)
-			if cb != nil {
+			var o outcome
+			if tt.kind == errs.Invalid {
+				o = f.endsBeforeTheURL() // a discovery document that cannot be used ends the login before any URL
+			} else {
+				var cb *url.URL
+				o, cb = f.attempt()
 				secrets = append(secrets, cb.Query().Get("code"), wantVerifier)
 			}
+			wantError(t, o.err, tt.kind, tt.rule)
 			requireNoSecret(t, o.err, []string{f.prompt.String(), fmt.Sprintf("%v", o.res)}, secrets...)
 			requireNothingStored(t, f)
 		})

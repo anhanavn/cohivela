@@ -84,7 +84,7 @@ func (sf *sessionFixture) at(ahead time.Duration) { sf.clk.Set(sf.exp.Add(-ahead
 // requests.
 func (sf *sessionFixture) deps() (SessionDeps, *recordingTransport) {
 	rec := &recordingTransport{rt: sf.iss.Transport()}
-	return SessionDeps{Clock: sf.clk, Transport: rec, RequestTimeout: 2 * time.Second}, rec
+	return SessionDeps{Clock: sf.clk, Transport: rec}, rec
 }
 
 // credential asks for the credential with the store of the fixture.
@@ -550,6 +550,12 @@ func TestCredentialKeepsTheLoginWhenTheIssuerCannotBeReached(t *testing.T) {
 		transport func(rt http.RoundTripper) http.RoundTripper
 		// tokenSent is true when the refresh request reaches the token endpoint.
 		tokenSent bool
+		// stalls marks an issuer that never answers a request, which only the
+		// request timeout ends. The timeout is short, so on a busy machine it can
+		// end an earlier request of the renewal before the stage the row names:
+		// the outcome is the same and the hits at the token endpoint are not
+		// asserted. The rows that close the connection assert them.
+		stalls bool
 	}{
 		{name: "a discovery document answered 500", path: httpapitest.DiscoveryPath, handler: func(*sessionFixture) http.Handler {
 			return httpapitest.OAuthError(500, "server_error", canaryDescription)
@@ -559,13 +565,13 @@ func TestCredentialKeepsTheLoginWhenTheIssuerCannotBeReached(t *testing.T) {
 		{name: "a discovery document that redirects", path: httpapitest.DiscoveryPath, handler: func(sf *sessionFixture) http.Handler {
 			return http.RedirectHandler(sf.iss.URL()+httpapitest.RevokePath, http.StatusFound)
 		}},
-		{name: "a discovery document that never answers", path: httpapitest.DiscoveryPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }},
+		{name: "a discovery document that never answers", path: httpapitest.DiscoveryPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }, stalls: true},
 		{name: "a key set answered 500", path: httpapitest.JWKSPath, handler: func(*sessionFixture) http.Handler { return html(500) }},
 		{name: "a key set that is not JSON", path: httpapitest.JWKSPath, handler: func(*sessionFixture) http.Handler {
 			return bytesAnswer(200, "application/json", []byte("{"+canaryDescription))
 		}},
 		{name: "a key set without keys", path: httpapitest.JWKSPath, handler: func(*sessionFixture) http.Handler { return bytesAnswer(200, "application/json", []byte(`{}`)) }},
-		{name: "a key set that never answers", path: httpapitest.JWKSPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }},
+		{name: "a key set that never answers", path: httpapitest.JWKSPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }, stalls: true},
 		{name: "a token endpoint answered 500 with a page", path: httpapitest.TokenPath, handler: func(*sessionFixture) http.Handler { return html(500) }, tokenSent: true},
 		{name: "a token endpoint answered 502 with a page", path: httpapitest.TokenPath, handler: func(*sessionFixture) http.Handler { return html(502) }, tokenSent: true},
 		{name: "a token endpoint answered 503 with nothing", path: httpapitest.TokenPath, handler: func(*sessionFixture) http.Handler {
@@ -583,7 +589,10 @@ func TestCredentialKeepsTheLoginWhenTheIssuerCannotBeReached(t *testing.T) {
 		{name: "a token endpoint that redirects", path: httpapitest.TokenPath, handler: func(sf *sessionFixture) http.Handler {
 			return http.RedirectHandler(sf.iss.URL()+httpapitest.RevokePath, http.StatusFound)
 		}, tokenSent: true},
-		{name: "a token endpoint that never answers", path: httpapitest.TokenPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }, tokenSent: true},
+		{name: "a token endpoint that never answers", path: httpapitest.TokenPath, handler: func(sf *sessionFixture) http.Handler { return sf.iss.Stall() }, stalls: true},
+		{name: "a discovery document whose connection is closed without an answer", path: httpapitest.DiscoveryPath, handler: func(*sessionFixture) http.Handler { return dropConnection() }},
+		{name: "a key set whose connection is closed without an answer", path: httpapitest.JWKSPath, handler: func(*sessionFixture) http.Handler { return dropConnection() }},
+		{name: "a token endpoint whose connection is closed without an answer", path: httpapitest.TokenPath, handler: func(*sessionFixture) http.Handler { return dropConnection() }, tokenSent: true},
 		{name: "a token answer over a mebibyte", path: httpapitest.TokenPath, handler: func(*sessionFixture) http.Handler { return httpapitest.OversizeBody(maxAnswerBytes + 1) }, tokenSent: true},
 		{name: "a network that answers nothing at all", transport: func(rt http.RoundTripper) http.RoundTripper {
 			return failTransport{rt: rt, match: func(*http.Request) bool { return true }}
@@ -601,7 +610,9 @@ func TestCredentialKeepsTheLoginWhenTheIssuerCannotBeReached(t *testing.T) {
 			}
 			sf.at(10 * time.Second)
 			d, _ := sf.deps()
-			d.RequestTimeout = 150 * time.Millisecond
+			if tt.stalls {
+				d.RequestTimeout = 150 * time.Millisecond
+			}
 			if tt.transport != nil {
 				d.Transport = tt.transport(d.Transport)
 			}
@@ -617,7 +628,7 @@ func TestCredentialKeepsTheLoginWhenTheIssuerCannotBeReached(t *testing.T) {
 			if tt.tokenSent {
 				wantHits++
 			}
-			if hits := sf.iss.TokenHits(); hits != wantHits {
+			if hits := sf.iss.TokenHits(); hits != wantHits && !tt.stalls {
 				t.Errorf("token hits = %d, want %d", hits, wantHits)
 			}
 			// The provider has accepted nothing: the refresh token is still the current one.
@@ -685,14 +696,12 @@ func TestCredentialEndsAfterItsOwnLimitAsAnIssuerThatDidNotAnswer(t *testing.T) 
 	sf.iss.Override(httpapitest.TokenPath, sf.iss.Stall())
 	sf.at(10 * time.Second)
 	d, _ := sf.deps()
-	d.RequestTimeout = 5 * time.Second
+	// An hour of request timeout ends nothing here: only the limit of the renewal can.
+	// Without it the wait would last until the test context ends, with RuleCanceled.
+	d.RequestTimeout = time.Hour
 	d.RenewLimit = 150 * time.Millisecond
 	before := snapshot(t, sf.base)
-	start := time.Now() // measures the test's own elapsed time only (TEST-GEN-08)
 	_, err := sf.credential(d)
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Errorf("the renewal took %v, want it to end at its own limit, far below the 5 seconds of a request", elapsed)
-	}
 	// The limit of the renewal is not the command's own ctx ending: not canceled.
 	wantFailure(t, err, errs.Unavailable, RuleIssuerUnreachable, sf.secrets()...)
 	requireUnchanged(t, sf.base, before)

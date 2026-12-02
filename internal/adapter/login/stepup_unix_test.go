@@ -41,7 +41,7 @@ func (sf *sessionFixture) stepUpSent(key Key, sent string, port int, during func
 	sf.t.Helper()
 	ctx := boundedContext(sf.t)
 	res := stepUpResult{prompt: newPrompt(), rec: &recordingTransport{rt: sf.iss.Transport()}}
-	deps := StepUpDeps{Clock: sf.clk, Random: &blockRandom{}, Transport: res.rec, Prompt: res.prompt, RequestTimeout: 2 * time.Second}
+	deps := StepUpDeps{Clock: sf.clk, Random: &blockRandom{}, Transport: res.rec, Prompt: res.prompt}
 	type ended struct {
 		token string
 		err   error
