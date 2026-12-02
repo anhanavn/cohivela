@@ -158,17 +158,18 @@ The commands, flags, text and `--json` documents are the same as in local mode, 
 
 ### Log in as a person
 
-A person uses the server through the same CLI with a login at the OIDC provider that the server trusts. Set `COHIVELA_SERVER_URL`, `COHIVELA_WORKSPACE` and the issuer and client ID of the server's `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`, leave `COHIVELA_TOKEN` unset, and run `cohivela login`:
+A person uses the server through the same CLI with a login at the OIDC provider that the server trusts. `cohivela login` needs `COHIVELA_SERVER_URL` and the issuer and client ID that the server runs with, as `COHIVELA_OIDC_ISSUER` and `COHIVELA_OIDC_CLIENT_ID`, and refuses `COHIVELA_TOKEN`, so leave it unset; the other commands also need `COHIVELA_WORKSPACE`. `COHIVELA_LOGIN_PORT` is optional (below):
 
 ```sh
 export COHIVELA_SERVER_URL=https://cohivela.example.com COHIVELA_WORKSPACE=demo
 export COHIVELA_OIDC_ISSUER=https://idp.example.com COHIVELA_OIDC_CLIENT_ID=<client-id>
 cohivela login     # prints a URL on stderr: open it in a browser on this machine
-cohivela whoami
+                   # target output: logged in to https://cohivela.example.com, then the issuer and your subject
+cohivela whoami    # target output: alice (human) in workspace demo
 cohivela logout    # deletes the stored login and revokes its refresh token where the provider can
 ```
 
-`login` never contacts the Cohivela server, so it also works before the workspace exists and tells a person the `sub` to link (`identity link`, or `--first-human-subject`). The login is kept in `login.json` in the user's configuration directory, private to that user, and is renewed when it is about to expire. Accepting, rejecting, declaring, validating and the changes of authority need a recent login: when the server says the login is too old, `cohivela` logs the person in again at a terminal and sends the same request once more with the same idempotency key. Without a terminal it exits with code 6 and the person runs `cohivela login` and repeats the command with its key. `COHIVELA_LOGIN_PORT` fixes the port of the browser's callback (`http://127.0.0.1:<port>/callback`) for providers that need it. The provider must accept a public client and that loopback redirect, and return `auth_time`; see the [design](architecture/09-server-mode.md#clients) for what it requires and its [limits](architecture/09-server-mode.md#known-limits-of-10).
+`login` never contacts the Cohivela server, so it also works before the workspace exists and tells a person the `sub` to link (`identity link`, or `--first-human-subject`). The login is kept in `login.json` in the user's configuration directory, private to that user, and is renewed when it is about to expire. Accepting, rejecting, declaring, validating and the changes of authority need a recent login: when the server says the login is too old, `cohivela` logs the person in again at a terminal and sends the same request once more with the same idempotency key. Without a terminal it exits with code 6 and the person runs `cohivela login` and repeats the command with its key. `COHIVELA_LOGIN_PORT` fixes the port of the browser's callback (`http://127.0.0.1:<port>/callback`) for providers that need it. The provider must accept a public client and that loopback redirect, and return `auth_time`; see the [design](architecture/09-server-mode.md#96-clients) for what it requires and its [limits](architecture/09-server-mode.md#910-known-limits-of-10).
 
 ## Roadmap
 

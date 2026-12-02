@@ -32,10 +32,11 @@ import (
 // environment has, COHIVELA_SERVER_URL, COHIVELA_TOKEN and COHIVELA_WORKSPACE, against
 // the HTTP server on a real TCP listener on 127.0.0.1, in the wrapper `serve` runs
 // its handler in (httpapi.Server: its timeouts, its header cap, its shutdown), over
-// the real database. The steps only a person may take go straight over HTTP, with ID
-// tokens of the fake issuer, since the CLI's login is not built: the accept of a
-// revision, the declaration of a dependency, the validation, and the setup of
-// agents and their tokens.
+// the real database. In this test the steps only a person may take go straight over
+// HTTP, with ID tokens of the fake issuer: the accept of a revision, the declaration
+// of a dependency, the validation, and the setup of agents and their tokens. The
+// scenario in which people take those steps through the CLI, logged in with
+// `cohivela login`, is in remote_people_scenario_test.go.
 //
 // The tests enforce, of TEST-E2E-10, that a command with a remote mode (brief)
 // prints the same text and the same --json document in local mode and in remote

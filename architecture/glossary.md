@@ -25,6 +25,7 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Identity** | In server mode, the link from an OIDC issuer and subject to one human principal of one workspace ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
 | **Lifecycle** | Whether a decision record is `active` or `archived` (archiving arrives after M1); independent of revision status and validity |
 | **Local mode** | The CLI with a database URL and `--as`; verifies no one; for development, demos and single-user use |
+| **Login** | In server mode, a person's sign-in at the organization's OIDC provider, which gives the CLI an ID token. `cohivela login` runs the authorization code flow with PKCE as a public client on a loopback redirect, never contacts the Cohivela server, and stores the result as the stored login ([§9.6](09-server-mode.md#login)) |
 | **Module** | A Go package under `internal/` that owns specific tables and exposes an application service |
 | **Not acknowledged** | Flag on a revision that chooses a previously rejected option without declaring a reconsideration |
 | **Omission** | An explicit statement in a brief that something expected is missing, e.g. a subject with no decision record |
@@ -33,14 +34,14 @@ Each term is defined once here and used with exactly this meaning in code, docum
 | **Proposed** | Status of the latest revision of a record while no human has decided it |
 | **Reconsideration** | A revision that deliberately brings back a rejected option and states what changed |
 | **Rejected** | Status of a revision a human rejected. Also: an option is *rejected* when its most recent verdict is a rejection — as an alternative of an accepted revision, or as the choice of a rejected revision |
-| **Remote mode** | The CLI as a client of a server, chosen by `COHIVELA_SERVER_URL`; built for an agent or service token in `COHIVELA_TOKEN`, not yet for a person's stored login ([§9.6](09-server-mode.md#96-clients)) |
+| **Remote mode** | The CLI as a client of a server, chosen by `COHIVELA_SERVER_URL`; its credential is an agent's or service's token in `COHIVELA_TOKEN` or, without it, a person's stored login ([§9.6](09-server-mode.md#96-clients)) |
 | **Request document** | The strict JSON body of an HTTP API request; its fields use the names of the response documents, with handles where the CLI takes handles ([§9.4](09-server-mode.md#94-requests-and-errors), [ADR-0018](decisions/0018-http-request-documents-use-response-field-names.md)) |
 | **Revalidation item** | A routed work item telling a decision's owner that a dependency it was validated against has changed |
 | **Revision** | One immutable proposed answer within a decision record, numbered from 1 |
 | **Scan** | The idempotent command that derives validity for all decisions and creates or closes revalidation items |
 | **Server mode** | Running `cohivela serve`, which holds the database credentials and authenticates every request ([§9](09-server-mode.md)) |
-| **Step-up** | The rule that the operations in bold in the authority matrix (03 §3.7) need a recent interactive login in server mode: the person's ID token must carry an `auth_time` no older than `COHIVELA_STEP_UP_MAX_AGE` ([§9.3](09-server-mode.md#93-identities-and-credentials)) |
-| **Stored login** | In remote mode, the one file in which a person's CLI keeps the tokens of their last login, bound to one server URL, issuer and client ID; not built yet ([§9.6](09-server-mode.md#stored-login)) |
+| **Step-up** | The rule that the operations in bold in the authority matrix (03 §3.7) need a recent interactive login in server mode: the person's ID token must carry an `auth_time` no older than `COHIVELA_STEP_UP_MAX_AGE` ([§9.3](09-server-mode.md#93-identities-and-credentials)). When the server refuses a request as too old, `cohivela` at a terminal logs the person in again and sends the request once more ([§9.6](09-server-mode.md#step-up-in-the-cli)) |
+| **Stored login** | In remote mode, the one file in which a person's CLI keeps the tokens of their last login, bound to one server URL, issuer and client ID, renewed when it is about to expire and removed by `cohivela logout` ([§9.6](09-server-mode.md#stored-login)) |
 | **Subject key** | Stable, unique-per-workspace identifier of a decision record's question |
 | **Superseded** | Status of a previously accepted revision after a later revision was accepted |
 | **Task** | A unit of work that declares the decision subjects it depends on. Not an issue-tracker replacement |

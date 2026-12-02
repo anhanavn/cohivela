@@ -149,7 +149,7 @@ Recorded here so they are designed, not discovered.
 | Integration | Each service operation against real PostgreSQL 18: happy path, every error kind, cross-workspace negatives, concurrency with two committing connections | `service_test.go`; skipped only when the test URL is unset |
 | Architecture | Import directions and transport isolation (table ownership is checked in review, [02 §2.7](02-modules.md#27-enforcing-the-boundaries)) | `internal/archtest` *(planned; review until then)* |
 | Database roles | App role cannot run DDL or mutate immutable rows; row-level security hides other workspaces in every mode, and `serve` refuses a role that would bypass it or the grants ([§9.2](09-server-mode.md#92-deployment)) | Integration tests under each role |
-| End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes; over the HTTP API, with people on ID tokens from a fake issuer and agents on issued tokens, asserting statuses and documents; and through the CLI's remote mode with agent tokens, against the handler on a loopback listener, asserting the same outputs as local mode | `test/e2e` (`make test-e2e`) |
+| End to end | The M1 scenario (§5.1) through the CLI's `cli.Run`, asserting output and exit codes; over the HTTP API, with people on ID tokens from a fake issuer and agents on issued tokens, asserting statuses and documents; and through the CLI's remote mode against the handler on a loopback listener, with agent tokens, asserting the same outputs as local mode, and with people who log in through `cohivela login` at a fake issuer and step up when the server asks | `test/e2e` (`make test-e2e`) |
 
 Rules:
 
