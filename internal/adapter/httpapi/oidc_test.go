@@ -2,15 +2,8 @@ package httpapi
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rsa"
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"slices"
 	"strings"
@@ -136,64 +129,6 @@ func (f *verifierFixture) verifyAll(tokens []string) []error {
 	return results
 }
 
-// hs256Token signs the claims of a token with HMAC-SHA256 under secret: the
-// algorithm-confusion attack when the secret is the issuer's public key.
-func hs256Token(t testing.TB, iss *httpapitest.Issuer, claims map[string]any, secret []byte) string {
-	t.Helper()
-	unsigned := iss.Mint(claims, httpapitest.WithHeader("alg", "HS256"), httpapitest.WithSignature(nil))
-	input := strings.TrimSuffix(unsigned, ".") // header.payload
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(input))
-	return input + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
-// rsaPublicKey reads the issuer's RSA key from its JWKS: its PKIX DER encoding
-// and its modulus bytes, the two things an attacker would try as an HMAC secret.
-func rsaPublicKey(t testing.TB, iss *httpapitest.Issuer) (der, modulus []byte) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), oidcTestBound)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, iss.URL()+httpapitest.JWKSPath, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := (&http.Client{Transport: iss.Transport()}).Do(req)
-	if err != nil {
-		t.Fatalf("fetch the JWKS: %v", err)
-	}
-	defer resp.Body.Close()
-	var set struct {
-		Keys []struct {
-			Kty string `json:"kty"`
-			N   string `json:"n"`
-			E   string `json:"e"`
-		} `json:"keys"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&set); err != nil {
-		t.Fatalf("decode the JWKS: %v", err)
-	}
-	for _, k := range set.Keys {
-		if k.Kty != "RSA" {
-			continue
-		}
-		n, err := base64.RawURLEncoding.DecodeString(k.N)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e, err := base64.RawURLEncoding.DecodeString(k.E)
-		if err != nil {
-			t.Fatal(err)
-		}
-		der, err := x509.MarshalPKIXPublicKey(&rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return der, n
-	}
-	t.Fatal("the JWKS has no RSA key")
-	return nil, nil
-}
-
 func TestVerifyAcceptsEachAllowedAlgorithm(t *testing.T) {
 	t.Parallel()
 	for _, alg := range []string{httpapitest.RS256, httpapitest.PS256, httpapitest.ES256} {
@@ -211,48 +146,6 @@ func TestVerifyAcceptsEachAllowedAlgorithm(t *testing.T) {
 	}
 }
 
-func TestVerifyReadsAuthTime(t *testing.T) {
-	t.Parallel()
-	epoch := oidcEpoch()
-	tests := []struct {
-		name      string
-		authTime  any // the auth_time claim; nil removes it
-		want      time.Time
-		wantRefus string // the reason when the token is refused
-	}{
-		{"a token without auth_time has the zero time", nil, time.Time{}, ""},
-		{"auth_time is returned as sent", epoch.Add(-3 * time.Minute).Unix(), epoch.Add(-3 * time.Minute), ""},
-		{"an old auth_time is returned for the step-up check to judge", epoch.Add(-48 * time.Hour).Unix(), epoch.Add(-48 * time.Hour), ""},
-		{"a future auth_time is returned for the step-up check to judge", epoch.Add(time.Hour).Unix(), epoch.Add(time.Hour), ""},
-		{"a fraction of a second is dropped", float64(epoch.Unix()) + 0.9, epoch, ""},
-		{"the epoch is a date", 0, time.Unix(0, 0), ""},
-		{"a string is refused, even a numeric one", fmt.Sprint(epoch.Unix()), time.Time{}, reasonIDTokenRejected},
-		{"null is refused, not read as absent", json.RawMessage("null"), time.Time{}, reasonIDTokenRejected},
-		{"a boolean is refused", true, time.Time{}, reasonIDTokenRejected},
-		{"an object is refused", map[string]any{"t": 1}, time.Time{}, reasonIDTokenRejected},
-		{"a negative date is refused", -1, time.Time{}, reasonIDTokenRejected},
-		{"the last second of year 9999 is a date", int64(253402300799), time.Unix(253402300799, 0), ""},
-		{"a date after year 9999 is refused", int64(253402300800), time.Time{}, reasonIDTokenRejected},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			f := newVerifierFixture(t)
-			got, err := f.verify(f.token(map[string]any{"auth_time": tt.authTime}))
-			if tt.wantRefus != "" {
-				wantReason(t, err, tt.wantRefus)
-				return
-			}
-			if err != nil {
-				t.Fatalf("Verify = %v, want the token accepted", err)
-			}
-			if !got.AuthTime.Equal(tt.want) || got.AuthTime.IsZero() != tt.want.IsZero() {
-				t.Errorf("auth_time = %v, want %v", got.AuthTime, tt.want)
-			}
-		})
-	}
-}
-
 func TestVerifyFetchesTheJWKSOnceAndKeepsIt(t *testing.T) {
 	t.Parallel()
 	f := newVerifierFixture(t)
@@ -264,228 +157,56 @@ func TestVerifyFetchesTheJWKSOnceAndKeepsIt(t *testing.T) {
 	}
 }
 
+// TestVerifyRefusesWithAFixedReason runs the table of ID tokens of httpapitest,
+// the only list of the cases of steps 1 to 12 of 09 §9.3, which the CLI's login
+// tests run too: each token is accepted, or refused with the word of its case.
 func TestVerifyRefusesWithAFixedReason(t *testing.T) {
 	t.Parallel()
-	epoch := oidcEpoch()
-	at := func(d time.Duration) int64 { return epoch.Add(d).Unix() }
-	rsaDER := func(t testing.TB, f *verifierFixture) []byte { der, _ := rsaPublicKey(t, f.iss); return der }
-	rsaN := func(t testing.TB, f *verifierFixture) []byte { _, n := rsaPublicKey(t, f.iss); return n }
-	longSubject := func(n int, r string) string { return strings.Repeat(r, n) }
-
-	tests := []struct {
-		name   string
-		claims map[string]any
-		opts   []httpapitest.MintOption
-		build  func(t testing.TB, f *verifierFixture) string // replaces the minted token
-		want   string                                        // "": the token is accepted
-	}{
-		// The algorithm.
-		{name: "alg none is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "none"), httpapitest.WithSignature(nil)}, want: reasonAlgNotAllowed},
-		{name: "alg none with a signature is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "none"), httpapitest.WithSignature([]byte("sig"))}, want: reasonAlgNotAllowed},
-		{name: "HS256 signed with the RSA public key as secret is refused", want: reasonAlgNotAllowed,
-			build: func(t testing.TB, f *verifierFixture) string {
-				return hs256Token(t, f.iss, f.iss.Claims(f.clk.Now(), nil), rsaDER(t, f))
-			}},
-		{name: "HS256 signed with the RSA modulus as secret is refused", want: reasonAlgNotAllowed,
-			build: func(t testing.TB, f *verifierFixture) string {
-				return hs256Token(t, f.iss, f.iss.Claims(f.clk.Now(), nil), rsaN(t, f))
-			}},
-		{name: "RS384 is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "RS384")}, want: reasonAlgNotAllowed},
-		{name: "ES384 is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "ES384")}, want: reasonAlgNotAllowed},
-		{name: "EdDSA is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "EdDSA")}, want: reasonAlgNotAllowed},
-		{name: "a lower-case alg is refused", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", "rs256")}, want: reasonAlgNotAllowed},
-		{name: "an alg that is not a string is malformed", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", 256)}, want: reasonMalformedIDToken},
-		{name: "a header without alg is malformed", opts: []httpapitest.MintOption{httpapitest.WithHeader("alg", nil)}, want: reasonMalformedIDToken},
-
-		// The signature.
-		{name: "an unknown key ID is rejected", opts: []httpapitest.MintOption{httpapitest.WithKID("no-such-key")}, want: reasonIDTokenRejected},
-		{name: "a listed key ID signed by an unlisted RSA key is rejected", opts: []httpapitest.MintOption{httpapitest.WithUnlistedKey()}, want: reasonIDTokenRejected},
-		{name: "a listed key ID signed by an unlisted ES256 key is rejected", opts: []httpapitest.MintOption{httpapitest.WithAlg(httpapitest.ES256), httpapitest.WithUnlistedKey()}, want: reasonIDTokenRejected},
-		{name: "a garbage signature is rejected", opts: []httpapitest.MintOption{httpapitest.WithSignature([]byte("not a signature"))}, want: reasonIDTokenRejected},
-		{name: "an empty signature is rejected", opts: []httpapitest.MintOption{httpapitest.WithSignature(nil)}, want: reasonIDTokenRejected},
-		{name: "an ES256 header on an RSA key ID is rejected", want: reasonIDTokenRejected,
-			build: func(_ testing.TB, f *verifierFixture) string {
-				return f.token(nil, httpapitest.WithAlg(httpapitest.ES256), httpapitest.WithKID(f.iss.KeyID(httpapitest.RS256)))
-			}},
-
-		// The shape.
-		{name: "a token of two segments is malformed", build: func(testing.TB, *verifierFixture) string { return "e30.e30" }, want: reasonMalformedIDToken},
-		{name: "a token of four segments is malformed", build: func(testing.TB, *verifierFixture) string { return "e30.e30.e30.e30" }, want: reasonMalformedIDToken},
-		{name: "an empty token is malformed", build: func(testing.TB, *verifierFixture) string { return "" }, want: reasonMalformedIDToken},
-		{name: "a header that is not base64url is malformed", build: func(testing.TB, *verifierFixture) string { return "!!!.e30.e30" }, want: reasonMalformedIDToken},
-		{name: "a header with base64 padding is malformed", build: func(testing.TB, *verifierFixture) string { return "e30=.e30.e30" }, want: reasonMalformedIDToken},
-		{name: "a header that is not JSON is malformed", build: func(testing.TB, *verifierFixture) string {
-			return base64.RawURLEncoding.EncodeToString([]byte("not json")) + ".e30.e30"
-		}, want: reasonMalformedIDToken},
-		{name: "a header that is a JSON array is malformed", build: func(testing.TB, *verifierFixture) string { return "W10.e30.e30" }, want: reasonMalformedIDToken},
-		{name: "a header that is JSON null is malformed", build: func(testing.TB, *verifierFixture) string { return "bnVsbA.e30.e30" }, want: reasonMalformedIDToken},
-		{name: "a token with a space is malformed", build: func(_ testing.TB, f *verifierFixture) string { return f.token(nil) + " " }, want: reasonMalformedIDToken},
-		{name: "a token with a line break is malformed", build: func(_ testing.TB, f *verifierFixture) string { return "\n" + f.token(nil) }, want: reasonMalformedIDToken},
-		{name: "a JSON serialization with two dots is malformed", build: func(testing.TB, *verifierFixture) string {
-			return `{"payload":"e30","protected":"e30","signature":"x.y.z"}`
-		}, want: reasonMalformedIDToken},
-		// Well-shaped, with a payload go-oidc cannot parse: refused by the library.
-		{name: "a payload that is not valid base64url is rejected", want: reasonIDTokenRejected,
-			build: func(_ testing.TB, f *verifierFixture) string {
-				parts := strings.Split(f.token(nil), ".")
-				return parts[0] + ".A." + parts[2]
-			}},
-		{name: "a payload that is not JSON is rejected", want: reasonIDTokenRejected,
-			build: func(_ testing.TB, f *verifierFixture) string {
-				parts := strings.Split(f.token(nil), ".")
-				return parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte("not json")) + "." + parts[2]
-			}},
-		{name: "a payload that is a JSON array is rejected", want: reasonIDTokenRejected,
-			build: func(_ testing.TB, f *verifierFixture) string {
-				parts := strings.Split(f.token(nil), ".")
-				return parts[0] + ".W10." + parts[2]
-			}},
-		{name: "a token of 17 KiB is malformed", claims: map[string]any{"pad": strings.Repeat("p", 13000)}, want: reasonMalformedIDToken},
-		{name: "a 17 KiB segment of garbage is malformed", build: func(testing.TB, *verifierFixture) string { return strings.Repeat("a", 17*1024) + ".e30.e30" }, want: reasonMalformedIDToken},
-
-		// The typ: an OAuth access token (RFC 9068 §4) is not an ID token.
-		{name: "typ at+jwt is rejected", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "at+jwt")}, want: reasonIDTokenRejected},
-		{name: "typ application/at+jwt is rejected", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "application/at+jwt")}, want: reasonIDTokenRejected},
-		{name: "typ AT+JWT is rejected whatever the case", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "AT+JWT")}, want: reasonIDTokenRejected},
-		{name: "typ Application/At+Jwt is rejected whatever the case", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "Application/At+Jwt")}, want: reasonIDTokenRejected},
-		{name: "typ JWT is accepted", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "JWT")}},
-		{name: "typ jwt in lower case is accepted", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "jwt")}},
-		{name: "no typ is accepted", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", nil)}},
-		{name: "a typ that merely contains at+jwt is accepted", opts: []httpapitest.MintOption{httpapitest.WithHeader("typ", "not-at+jwt")}},
-
-		// iss, aud and azp.
-		{name: "another issuer is rejected", claims: map[string]any{"iss": "https://other.example"}, want: reasonIDTokenRejected},
-		{name: "the issuer with a trailing slash is rejected", want: reasonIDTokenRejected,
-			build: func(_ testing.TB, f *verifierFixture) string {
-				return f.token(map[string]any{"iss": f.iss.URL() + "/"})
-			}},
-		{name: "an audience without the client ID is rejected", claims: map[string]any{"aud": "another-client"}, want: reasonIDTokenRejected},
-		{name: "an audience list without the client ID is rejected", claims: map[string]any{"aud": []string{"a", "b"}}, want: reasonIDTokenRejected},
-		{name: "no audience is rejected", claims: map[string]any{"aud": nil}, want: reasonIDTokenRejected},
-		{name: "several audiences without azp are refused", claims: map[string]any{"aud": []string{"cohivela-test", "other"}}, want: reasonAZPMismatch},
-		{name: "several audiences with another azp are refused", claims: map[string]any{"aud": []string{"cohivela-test", "other"}, "azp": "other"}, want: reasonAZPMismatch},
-		{name: "a wrong azp on a single audience is refused", claims: map[string]any{"azp": "other"}, want: reasonAZPMismatch},
-		{name: "an empty azp is refused", claims: map[string]any{"azp": ""}, want: reasonAZPMismatch},
-		{name: "a null azp is refused", claims: map[string]any{"azp": json.RawMessage("null")}, want: reasonAZPMismatch},
-		{name: "an azp that is not a string is refused", claims: map[string]any{"azp": 7}, want: reasonAZPMismatch},
-		{name: "several audiences with the client ID as azp are accepted", claims: map[string]any{"aud": []string{"other", "cohivela-test"}, "azp": "cohivela-test"}},
-		{name: "a single audience in a list is accepted without azp", claims: map[string]any{"aud": []string{"cohivela-test"}}},
-		{name: "azp equal to the client ID is accepted", claims: map[string]any{"azp": "cohivela-test"}},
-
-		// exp, iat and the lifetime.
-		{name: "an expired token is expired", claims: map[string]any{"iat": at(-2 * time.Hour), "exp": at(-time.Second)}, want: reasonExpired},
-		{name: "a token that expires now is expired", claims: map[string]any{"exp": at(0)}, want: reasonExpired},
-		{name: "a token without exp is expired", claims: map[string]any{"exp": nil}, want: reasonExpired},
-		{name: "a token that expires in a second is accepted", claims: map[string]any{"exp": at(time.Second)}},
-		{name: "nbf 5 minutes ahead is accepted", claims: map[string]any{"nbf": at(5 * time.Minute)}},
-		{name: "nbf 5 minutes and a second ahead is rejected", claims: map[string]any{"nbf": at(5*time.Minute + time.Second)}, want: reasonIDTokenRejected},
-		{name: "nbf in the past is accepted", claims: map[string]any{"nbf": at(-time.Hour)}},
-		{name: "iat 61 seconds ahead is refused", claims: map[string]any{"iat": at(61 * time.Second)}, want: reasonIATInvalid},
-		{name: "iat 60 seconds ahead is accepted", claims: map[string]any{"iat": at(60 * time.Second)}},
-		{name: "iat a day ahead is refused", claims: map[string]any{"iat": at(24 * time.Hour), "exp": at(25 * time.Hour)}, want: reasonIATInvalid},
-		{name: "a token without iat is refused", claims: map[string]any{"iat": nil}, want: reasonIATInvalid},
-		{name: "an iat that is a string is refused", claims: map[string]any{"iat": fmt.Sprint(epoch.Unix())}, want: reasonIATInvalid},
-		{name: "a null iat is rejected", claims: map[string]any{"iat": json.RawMessage("null")}, want: reasonIDTokenRejected},
-		{name: "a lifetime of 24 hours and a second is refused", claims: map[string]any{"iat": at(0), "exp": at(24*time.Hour + time.Second)}, want: reasonLifetimeTooLong},
-		{name: "a lifetime of exactly 24 hours is accepted", claims: map[string]any{"iat": at(0), "exp": at(24 * time.Hour)}},
-		{name: "an old iat makes the lifetime too long", claims: map[string]any{"iat": at(-25 * time.Hour), "exp": at(time.Hour)}, want: reasonLifetimeTooLong},
-
-		// sub.
-		{name: "a missing sub is refused", claims: map[string]any{"sub": nil}, want: reasonSubjectInvalid},
-		{name: "an empty sub is refused", claims: map[string]any{"sub": ""}, want: reasonSubjectInvalid},
-		{name: "a sub of 256 characters is refused", claims: map[string]any{"sub": longSubject(256, "a")}, want: reasonSubjectInvalid},
-		{name: "a sub of 256 multi-byte characters is refused", claims: map[string]any{"sub": longSubject(256, "é")}, want: reasonSubjectInvalid},
-		{name: "a sub with a NUL is refused", claims: map[string]any{"sub": "a\x00b"}, want: reasonSubjectInvalid},
-		{name: "a sub that is a number is rejected", claims: map[string]any{"sub": 5}, want: reasonIDTokenRejected},
-		{name: "a sub of 255 characters is accepted", claims: map[string]any{"sub": longSubject(255, "a")}},
-		{name: "a sub of 255 multi-byte characters is accepted", claims: map[string]any{"sub": longSubject(255, "é")}},
-		{name: "a sub of one character is accepted", claims: map[string]any{"sub": "x"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, tc := range httpapitest.IDTokenCases(oidcEpoch(), nil) {
+		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			f := newVerifierFixture(t)
-			var raw string
-			if tt.build != nil {
-				raw = tt.build(t, f)
-			} else {
-				raw = f.token(tt.claims, tt.opts...)
-			}
+			raw := tc.Token(t, f.iss)
 			got, err := f.verify(raw)
-			if tt.want == "" {
+			if tc.Want == "" {
 				if err != nil {
 					t.Fatalf("Verify = %v, want the token accepted", err)
 				}
 				if got.Issuer != f.iss.URL() || got.Subject == "" {
 					t.Errorf("result = %+v, want the issuer and a subject", got)
 				}
+				if !got.AuthTime.Equal(tc.AuthTime) || got.AuthTime.IsZero() != tc.AuthTime.IsZero() {
+					t.Errorf("auth_time = %v, want %v", got.AuthTime, tc.AuthTime)
+				}
 				return
 			}
 			if got.Issuer != "" || got.Subject != "" || !got.AuthTime.IsZero() {
 				t.Errorf("a refused token returned %+v, want the zero value", got)
 			}
-			wantReason(t, err, tt.want, raw)
+			wantReason(t, err, tc.Want, raw)
 		})
 	}
 }
 
-// tokenOfLength mints an ES256 token of exactly size bytes, by growing a padding
-// claim. The base64 of the payload skips some lengths (one in four), so a header
-// member of up to three bytes more moves the token to a length that is in reach.
-func (f *verifierFixture) tokenOfLength(size int) string {
-	f.t.Helper()
-	for fill := range 4 {
-		opts := []httpapitest.MintOption{httpapitest.WithAlg(httpapitest.ES256)}
-		if fill > 0 {
-			opts = append(opts, httpapitest.WithHeader("x", strings.Repeat("h", fill)))
-		}
-		for pad := size * 2 / 3; ; pad++ { // starts below the padding that fills the size: about 3/4 of it
-			raw := f.token(map[string]any{"pad": strings.Repeat("p", pad)}, opts...)
-			if len(raw) == size {
-				return raw
-			}
-			if len(raw) > size {
-				break
-			}
-		}
-	}
-	f.t.Fatalf("no token of exactly %d bytes found", size)
-	return ""
-}
-
-func TestVerifyAcceptsATokenOfExactlySixteenKiBAndRefusesOneByteMore(t *testing.T) {
+// TestTheTableOfIDTokensHasACaseForEveryReason checks that the table gives each
+// word of 09 §9.3 to some case, except issuer_unavailable, which no token
+// asks for, and that it gives no word the server does not have.
+func TestTheTableOfIDTokensHasACaseForEveryReason(t *testing.T) {
 	t.Parallel()
-	f := newVerifierFixture(t)
-	exact := f.tokenOfLength(maxIDTokenBytes)
-	if len(exact) != maxIDTokenBytes {
-		t.Fatalf("the test token has %d bytes, want exactly %d", len(exact), maxIDTokenBytes)
-	}
-	f.mustVerify(exact)
-	over := f.tokenOfLength(maxIDTokenBytes + 1)
-	_, err := f.verify(over)
-	wantReason(t, err, reasonMalformedIDToken, over)
-}
-
-func TestVerifyTokenSizeLimitIsSixteenKiB(t *testing.T) {
-	t.Parallel()
-	f := newVerifierFixture(t)
-	// The padding claim grows the token by one or two bytes per byte of padding
-	// (base64), so find the largest token within the limit and the first one over it.
-	var within, over string
-	for pad := 11000; ; pad++ {
-		raw := f.token(map[string]any{"pad": strings.Repeat("p", pad)}, httpapitest.WithAlg(httpapitest.ES256))
-		if len(raw) > maxIDTokenBytes {
-			over = raw
-			break
+	cases := httpapitest.IDTokenCases(oidcEpoch(), nil)
+	for _, reason := range oidcReasons() {
+		if reason == reasonIssuerUnavailable {
+			continue
 		}
-		within = raw
+		if !slices.ContainsFunc(cases, func(c httpapitest.IDTokenCase) bool { return c.Want == reason }) {
+			t.Errorf("no case of the table of ID tokens has the word %q", reason)
+		}
 	}
-	if len(within) < maxIDTokenBytes-2 {
-		t.Fatalf("the largest token within the limit has %d bytes, want within 2 of %d", len(within), maxIDTokenBytes)
+	for _, c := range cases {
+		if c.Want != "" && !slices.Contains(oidcReasons(), c.Want) {
+			t.Errorf("case %q has the word %q, which the verifier never gives", c.Name, c.Want)
+		}
 	}
-	f.mustVerify(within)
-	_, err := f.verify(over)
-	wantReason(t, err, reasonMalformedIDToken, over)
 }
 
 func TestVerifyRefusesAnAlgorithmTypOrShapeBeforeContactingTheIssuer(t *testing.T) {
@@ -494,13 +215,13 @@ func TestVerifyRefusesAnAlgorithmTypOrShapeBeforeContactingTheIssuer(t *testing.
 	f.iss.Override(httpapitest.DiscoveryPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "down", http.StatusInternalServerError)
 	}))
-	der, _ := rsaPublicKey(t, f.iss)
+	der, _ := f.iss.RSAPublicKey()
 	steps := []struct {
 		want     string
 		raw      string
 		wantHits int // discovery hits after the token
 	}{
-		{reasonAlgNotAllowed, hs256Token(t, f.iss, f.iss.Claims(f.clk.Now(), nil), der), 0},
+		{reasonAlgNotAllowed, f.iss.HS256Token(f.iss.Claims(f.clk.Now(), nil), der), 0},
 		{reasonMalformedIDToken, "two.segments", 0},
 		{reasonIDTokenRejected, f.token(nil, httpapitest.WithHeader("typ", "at+jwt")), 0},
 		{reasonIssuerUnavailable, f.token(nil), 1}, // a well-formed token does go to the issuer

@@ -159,11 +159,14 @@ type cliResult struct {
 	stdout, stderr string
 }
 
-// runCLI runs one command line, with a deadline of its own (TEST-GEN-09).
+// runCLI runs one command line, with a deadline of its own (TEST-GEN-09). A command
+// that looks for a stored login looks in a directory of the test's own, which is
+// empty: no test reads the person's configuration directory (TEST-NEG-10).
 func runCLI(t testing.TB, cfg config.Config, args ...string) cliResult {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(postgrestest.Context(t), cfg, args, &stdout, &stderr)
+	dir := t.TempDir()
+	code := RunWith(postgrestest.Context(t), cfg, args, &stdout, &stderr, Deps{ConfigDir: func() (string, error) { return dir, nil }})
 	return cliResult{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 

@@ -44,7 +44,7 @@ flowchart TB
   cohivela -. "validate tokens (1.0)" .-> idp
 ```
 
-**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages. All arrows point *into* Cohivela except fetching the identity provider's keys in server mode and, with `cohivela login` (1.0, designed), a person's login at the identity provider.
+**Boundaries:** Cohivela never calls a model, never fetches links and never sends messages. All arrows point *into* Cohivela except fetching the identity provider's keys in server mode and, with `cohivela login` (1.0), a person's login at the identity provider, and the renewal and revocation of the stored login.
 
 ## 8.2 HLD 2 — Containers
 
@@ -79,7 +79,7 @@ flowchart LR
   mig -- "role: cohivela_owner (DDL)" --> pg
   cli -- "role: cohivela_app" --> pg
   mcp -- "HTTPS, agent token" --> serve
-  cli -. "remote mode (1.0): HTTPS,<br/>agent token, or ID token<br/>with login (not built)" .-> serve
+  cli -. "remote mode (1.0): HTTPS,<br/>agent token, or ID token<br/>with login" .-> serve
   serve -. "role: cohivela_app + RLS" .-> pg
   worker -. "role: cohivela_app" .-> pg
 
@@ -88,14 +88,14 @@ flowchart LR
 
 | Container | Lifetime | Talks to | Database role | Milestone |
 |---|---|---|---|---|
-| `cohivela <cmd>` | One command | PostgreSQL; in remote mode (1.0) `cohivela serve` (HTTPS), and with a login (designed) the IdP, instead | `cohivela_app`; none in remote mode | M1 |
+| `cohivela <cmd>` | One command | PostgreSQL; in remote mode (1.0) `cohivela serve` (HTTPS), and for `login` and a person's stored login the IdP, instead | `cohivela_app`; none in remote mode | M1 |
 | `cohivela migrate` | One command | PostgreSQL | `cohivela_owner` | M1 |
 | `cohivela mcp` | Life of the agent session | Agent (stdio), `cohivela serve` (HTTPS) | none | 1.0 (designed) |
 | `cohivela worker` | Long-running | PostgreSQL | `cohivela_app` | M3 |
 | `cohivela serve` | Long-running | Clients (HTTPS), PostgreSQL, IdP | `cohivela_app` + row-level security | 1.0 (being built) |
 | PostgreSQL | Persistent | — | — | M1 |
 
-**Processes that hold database credentials do not talk to each other.** They coordinate only through PostgreSQL rows, transactions and locks, which keeps them stateless and restartable. The clients of `cohivela serve` (the CLI's remote mode, built for agent and service tokens, and `cohivela mcp`, designed) talk to it over HTTPS and to nothing else of Cohivela. The only state a client keeps is a person's stored login ([§9.6](09-server-mode.md#stored-login), *not built*), which concurrent commands share through a file lock.
+**Processes that hold database credentials do not talk to each other.** They coordinate only through PostgreSQL rows, transactions and locks, which keeps them stateless and restartable. The clients of `cohivela serve` (the CLI's remote mode, built for agent and service tokens and for a person's login, and `cohivela mcp`, designed) talk to it over HTTPS and to nothing else of Cohivela. The only state a client keeps is a person's stored login ([§9.6](09-server-mode.md#stored-login)), which concurrent commands share through a file lock.
 
 ## 8.3 HLD 3 — Components
 
@@ -165,9 +165,9 @@ flowchart TB
 
 | Component | Owns tables | Calls | Called by |
 |---|---|---|---|
-| `adapter/cli` | — | `app` services (local mode), `adapter/wire`, `adapter/httpapi` (`serve`, and the checks of the OIDC settings for `login`, *not built*), `adapter/client` (remote mode, with `tenancy` to parse the token of `COHIVELA_TOKEN`), `adapter/login` (*not built*) | `cmd/cohivela` |
+| `adapter/cli` | — | `app` services (local mode), `adapter/wire`, `adapter/httpapi` (`serve` only), `adapter/client` (remote mode, with `tenancy` to parse the token of `COHIVELA_TOKEN`), `adapter/login` (`login`, `logout`, the stored login a person's commands use, and step-up) | `cmd/cohivela` |
 | `adapter/client` | — | The HTTP API; `adapter/wire` (request and response documents) | `adapter/cli`, `adapter/mcp` *(not built)* |
-| `adapter/login` *(designed, not built)* | — (the stored login file, [§9.6](09-server-mode.md#stored-login)) | The OIDC provider | `adapter/cli` only |
+| `adapter/login` | — (the stored login file, [§9.6](09-server-mode.md#stored-login)) | The OIDC provider | `adapter/cli` only |
 | `adapter/httpapi` | — | `app` services, `adapter/wire`, `tenancy` (token parsing, failure reasons, `RequireKind`, identity limits, the input types of its credential operations, `PrincipalByHandle` to resolve handles); the input and result types of `task`, `decision` and `validity` for the routes of [§9.4](09-server-mode.md#94-requests-and-errors) | `adapter/cli` (`serve`) |
 | `adapter/wire` | — | domain result types (to build documents) | adapters only |
 | `app` | — | constructors of every module | adapters |
@@ -230,7 +230,7 @@ Writes are short transactions that change one aggregate under a lock. Reads asse
 
 ## 8.6 LLD 1 — Go packages and imports
 
-Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. Review checks them until `internal/archtest` *(planned)* does. `adapter/client` is built; `adapter/login` and `adapter/mcp` are designed and not built.
+Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. Review checks them until `internal/archtest` *(planned)* does. `adapter/client` and `adapter/login` are built; `adapter/mcp` is designed and not built.
 
 ```mermaid
 flowchart TB
@@ -262,7 +262,7 @@ flowchart TB
   mcp --> client & wire & tenancy & errs & config
   cli --> client & login
   client --> wire & errs & text
-  login --> tenancy & errs & clock & text
+  login --> tenancy & errs & clock & text & config
   app & config & migr --> errs
   cli --> tenancy & task & decision & validity & brief
   cli --> wire
@@ -288,8 +288,8 @@ Forbidden edges:
 | A domain module must not import another domain module, **except** `brief → task, decision, validity`, `validity → decision`, and any module `→ tenancy` | Keeps the module call graph of [§8.3](#83-hld-3--components) |
 | Adapters must not import `platform/postgres` or `platform/idempotency` | Adapters reach the database only through services |
 | `adapter/client`, `adapter/login` and `adapter/mcp` must not import `app` or `adapter/httpapi`. `adapter/client` imports no domain module (`adapter/wire` does); `adapter/login` only `tenancy`, for the identity limits; `adapter/mcp` only `tenancy`, to parse a token. Test files may import `adapter/httpapi/httpapitest` | The clients of the API are not the server, and need no service |
-| Only `adapter/cli` imports `adapter/login`; `adapter/client` and `adapter/login` do not import each other | MCP can never read a stored login, and the client takes a credential without knowing where it came from |
-| Only `adapter/httpapi` and `adapter/login` import `go-oidc`, and only `adapter/login` imports `oauth2` | One place each for the server's and the person's side of OIDC ([ADR-0014](decisions/0014-server-mode-identity.md)) |
+| Only `adapter/cli` imports `adapter/login`, and test files may; `adapter/client` and `adapter/login` do not import each other | MCP can never read a stored login, and the client takes a credential without knowing where it came from |
+| Only `adapter/httpapi` and `adapter/login` import `go-oidc`, and only `adapter/login` imports `oauth2` | One place each for the server's and the person's side of OIDC ([ADR-0014](decisions/0014-server-mode-identity.md)). Each verifies ID tokens with its own code, and one table of ID tokens in `adapter/httpapi/httpapitest` tests both ([09 §9.6, Login](09-server-mode.md#login), step 6) |
 
 Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles, parse tokens, read the reason of a failed authentication, require an actor kind and read the identity limits; the HTTP adapter imports `task`, `decision` and `validity` for the input types of its routes. Only `app` **constructs** services.
 
@@ -829,7 +829,7 @@ sequenceDiagram
   L->>L: one log line: route pattern, actor, status, never the body
 ```
 
-The same command in the CLI's remote mode, with a person's stored login and a login that is not recent (*not built*: it needs `login`; remote mode with an agent or service token is built and has no login or step-up). The rules are those of [§9.6](09-server-mode.md#96-clients).
+The same command in the CLI's remote mode, with a person's stored login and a login that is not recent (built; an agent or service token has no login or step-up). The rules are those of [§9.6](09-server-mode.md#96-clients).
 
 ```mermaid
 sequenceDiagram

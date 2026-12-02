@@ -13,8 +13,9 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
-with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
---as is then a usage error, and so are doctor, migrate, serve and workspace create
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential,
+or without it the stored login of "cohivela login": --as is then a usage error, and so are doctor, migrate,
+serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -52,6 +53,9 @@ validity:
 	brief <task-id>
 remote mode:
 	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+	login				log a person in at the OIDC provider and store the login
+					(needs COHIVELA_SERVER_URL, COHIVELA_OIDC_ISSUER, COHIVELA_OIDC_CLIENT_ID; optional COHIVELA_LOGIN_PORT)
+	logout				remove the stored login and revoke its refresh token
 --- stderr
 (empty)
 
@@ -62,8 +66,9 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
-with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
---as is then a usage error, and so are doctor, migrate, serve and workspace create
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential,
+or without it the stored login of "cohivela login": --as is then a usage error, and so are doctor, migrate,
+serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -101,6 +106,9 @@ validity:
 	brief <task-id>
 remote mode:
 	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+	login				log a person in at the OIDC provider and store the login
+					(needs COHIVELA_SERVER_URL, COHIVELA_OIDC_ISSUER, COHIVELA_OIDC_CLIENT_ID; optional COHIVELA_LOGIN_PORT)
+	logout				remove the stored login and revoke its refresh token
 --- stderr
 (empty)
 
@@ -111,8 +119,9 @@ exit: 0
 usage: cohivela [--workspace <slug>] [--as <handle>] [--json] [--idempotency-key <key>] <command>
 global flags may appear anywhere; --workspace and --as default to COHIVELA_WORKSPACE and COHIVELA_ACTOR
 (--as is local trust only: who runs the CLI is not verified)
-with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential:
---as is then a usage error, and so are doctor, migrate, serve and workspace create
+with COHIVELA_SERVER_URL set the commands run against that server, with COHIVELA_TOKEN as the credential,
+or without it the stored login of "cohivela login": --as is then a usage error, and so are doctor, migrate,
+serve and workspace create
 
 operator:
 	doctor				check that Cohivela can reach its database
@@ -150,6 +159,9 @@ validity:
 	brief <task-id>
 remote mode:
 	whoami				the principal the credential names (needs COHIVELA_SERVER_URL)
+	login				log a person in at the OIDC provider and store the login
+					(needs COHIVELA_SERVER_URL, COHIVELA_OIDC_ISSUER, COHIVELA_OIDC_CLIENT_ID; optional COHIVELA_LOGIN_PORT)
+	logout				remove the stored login and revoke its refresh token
 --- stderr
 (empty)
 

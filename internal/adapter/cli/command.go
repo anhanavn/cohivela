@@ -85,6 +85,7 @@ type cmd struct {
 	be             backend
 	local          *localBackend
 	remote         *remoteBackend
+	login          *loginEnv // what the commands that use a stored login take from outside
 }
 
 // remoteMode reports whether COHIVELA_SERVER_URL is set: whatever its value, and
@@ -115,25 +116,41 @@ func (c *cmd) localBackend() *localBackend {
 // connects when the command first needs it.
 func (c *cmd) remoteBackend() *remoteBackend {
 	if c.remote == nil {
-		c.remote = &remoteBackend{cfg: c.cfg, workspace: c.g.workspace}
+		c.remote = &remoteBackend{cfg: c.cfg, workspace: c.g.workspace, env: c.env()}
 	}
 	return c.remote
 }
 
+// env is what the commands that use a stored login take from outside. A test that
+// builds a cmd by hand gets the defaults.
+func (c *cmd) env() *loginEnv {
+	if c.login == nil {
+		c.login = &loginEnv{stderr: c.stderr}
+	}
+	return c.login
+}
+
 // The commands that work on the database, or are the server: a usage error when
-// COHIVELA_SERVER_URL is set. The commands that exist only in remote mode have
-// no actor of their own: the credential names it.
+// COHIVELA_SERVER_URL is set. The commands that exist only in remote mode act for
+// no principal of their own: whoami asks the server who the credential names, and
+// login and logout work on the stored login, whoever is the actor. The value is
+// what the usage error says they do.
 var (
 	localOnly  = map[string]bool{"workspace create": true, "migrate": true, "doctor": true, "serve": true}
-	noActorCmd = map[string]bool{"whoami": true}
+	noActorCmd = map[string]string{
+		"whoami": "names the principal of the credential",
+		"login":  "acts for no principal of a workspace",
+		"logout": "acts for no principal of a workspace",
+	}
 )
 
 // gate makes the two checks of 09 §9.6 that follow the global flags and come
 // before the command's own flags, so before anything is sent, opened or listened
 // on: a local-only command with COHIVELA_SERVER_URL set, whatever its value and
 // whatever else is configured, and then the actor rule, --as and COHIVELA_ACTOR
-// in remote mode and always for whoami: --as whatever its value, even empty, and a
-// non-empty COHIVELA_ACTOR. Both are usage errors, and no error shows a value.
+// in remote mode and always for whoami, login and logout: --as whatever its value,
+// even empty, and a non-empty COHIVELA_ACTOR. Both are usage errors, and no error
+// shows a value.
 func (c *cmd) gate(name string) error {
 	if c.remoteMode() && localOnly[name] {
 		return usageError("%s works on the database and has no remote mode: unset %s to use it", name, config.EnvServerURL)
@@ -141,8 +158,8 @@ func (c *cmd) gate(name string) error {
 	if !c.g.actorSet {
 		return nil
 	}
-	if noActorCmd[name] {
-		return usageError("%s names the principal of the credential: it takes no --as and no %s", name, config.EnvActor)
+	if what, ok := noActorCmd[name]; ok {
+		return usageError("%s %s: it takes no --as and no %s", name, what, config.EnvActor)
 	}
 	if c.remoteMode() {
 		return usageError("--as and %s are for local mode: with %s set the credential names the actor", config.EnvActor, config.EnvServerURL)

@@ -150,7 +150,6 @@ func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T
 	// before the parallel subtests get a slot, and a busy package could use them up.
 	t.Run("json document", func(t *testing.T) {
 		t.Parallel()
-		ctx := postgrestest.Context(t)
 		slug, subject := env.IDs.New().String(), "sub-"+uuid.NewString()
 		r := runCreate(t, testIssuer, slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer, "--first-human-subject", subject, "--json")
 		if r.code != ExitOK || r.stderr != "" {
@@ -166,6 +165,7 @@ func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T
 		}
 		human, _ := doc["first_human"].(map[string]any)
 
+		ctx := postgrestest.Context(t) // after the command, which has its own
 		actor, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, subject)
 		if err != nil || actor.WorkspaceID.String() != doc["id"] || actor.PrincipalID.String() != human["id"] || actor.Kind != tenancy.KindHuman {
 			t.Errorf("AuthenticateIdentity = (%+v, %v), want the first human %v of workspace %v", actor, err, human["id"], doc["id"])
@@ -180,10 +180,9 @@ func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T
 
 	t.Run("text output names the link", func(t *testing.T) {
 		t.Parallel()
-		ctx := postgrestest.Context(t)
 		slug, subject := env.IDs.New().String(), "sub-"+uuid.NewString()
 		r := runCreate(t, testIssuer, slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer, "--first-human-subject", subject)
-		actor, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, subject)
+		actor, err := env.Tenancy.AuthenticateIdentity(postgrestest.Context(t), slug, testIssuer, subject) // a deadline of its own, as the command has
 		if err != nil {
 			t.Fatalf("AuthenticateIdentity = %v, want the first human", err)
 		}
@@ -197,13 +196,14 @@ func TestIntegrationWorkspaceCreateLinksTheFirstHumanSoTheyCanLogIn(t *testing.T
 func TestIntegrationWorkspaceCreateRerunIsTheSlugConflictAndLinksNothing(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
-	ctx := postgrestest.Context(t)
+	// Every call has a deadline of its own: the commands between them each take
+	// their time, and a budget made here would run out under load.
 	slug, subject, later := env.IDs.New().String(), "sub-"+uuid.NewString(), "sub-"+uuid.NewString()
 	args := []string{slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer, "--first-human-subject", subject}
 	if r := runCreate(t, testIssuer, args...); r.code != ExitOK {
 		t.Fatalf("first run: exit %d, stderr %q", r.code, r.stderr)
 	}
-	first, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, subject)
+	first, err := env.Tenancy.AuthenticateIdentity(postgrestest.Context(t), slug, testIssuer, subject)
 	if err != nil {
 		t.Fatalf("AuthenticateIdentity = %v, want the first human", err)
 	}
@@ -218,10 +218,10 @@ func TestIntegrationWorkspaceCreateRerunIsTheSlugConflictAndLinksNothing(t *test
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want %d, nothing, %q", name, r.code, r.stdout, r.stderr, ExitConflict, conflict)
 		}
 	}
-	if _, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, later); errs.KindOf(err) != errs.Unauthenticated {
+	if _, err := env.Tenancy.AuthenticateIdentity(postgrestest.Context(t), slug, testIssuer, later); errs.KindOf(err) != errs.Unauthenticated {
 		t.Errorf("AuthenticateIdentity(second identity) = %v, want unauthenticated: the refused run linked nothing", err)
 	}
-	if again, err := env.Tenancy.AuthenticateIdentity(ctx, slug, testIssuer, subject); err != nil || again != first {
+	if again, err := env.Tenancy.AuthenticateIdentity(postgrestest.Context(t), slug, testIssuer, subject); err != nil || again != first {
 		t.Errorf("AuthenticateIdentity(first identity) = (%+v, %v), want still %+v", again, err, first)
 	}
 	if n := identityRows(t, env, first.WorkspaceID); n != 1 {

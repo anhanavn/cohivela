@@ -119,7 +119,10 @@ func newHTTPWorld(t *testing.T) *httpWorld {
 // request.
 func newWorld(t *testing.T, serveOn listen) *httpWorld {
 	t.Helper()
-	iss := httpapitest.NewIssuer(t)
+	// One clock moves the server, the issuer's token and authorization endpoints and,
+	// in the tests where people log in, the CLI.
+	clk := &movingClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	iss := httpapitest.NewIssuer(t, httpapitest.WithClock(clk))
 	cfg := config.Config{DatabaseURL: postgrestest.URL(t), OIDCIssuer: iss.URL(), OIDCClientID: iss.ClientID}
 	settings, err := httpapi.ParseSettings(cfg)
 	if err != nil {
@@ -130,7 +133,6 @@ func newWorld(t *testing.T, serveOn listen) *httpWorld {
 		t.Fatalf("app.NewServer: %v", err)
 	}
 	t.Cleanup(svc.Close)
-	clk := &movingClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	logs := &lockedBuffer{}
 	api := httpapi.New(t.Context(), httpapi.Options{
 		Services: svc, Ready: svc.Ready, Logger: slog.New(slog.NewJSONHandler(logs, nil)), Clock: clk, IDs: ids.UUIDv7{},

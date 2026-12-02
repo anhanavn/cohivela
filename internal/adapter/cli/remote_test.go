@@ -64,6 +64,7 @@ func newFakeAPI(t *testing.T, answer func(w http.ResponseWriter, r *http.Request
 	f := &fakeAPI{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body)) // the answer may be a real handler, which reads the body again
 		f.mu.Lock()
 		f.seen = append(f.seen, seenRequest{method: r.Method, path: r.URL.EscapedPath(), query: r.URL.RawQuery,
 			authorization: r.Header.Get("Authorization"), accept: r.Header.Get("Accept"), key: r.Header.Get("Idempotency-Key"), body: string(body)})

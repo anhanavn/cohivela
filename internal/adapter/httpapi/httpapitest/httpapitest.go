@@ -1,7 +1,11 @@
 // Package httpapitest provides a fake OpenID Connect issuer for the tests of
-// adapter/httpapi: a TLS server that serves a discovery document and a JWKS
-// and mints ID tokens, correct or deliberately broken. Only _test.go files
-// import it (GO-LAYOUT-12).
+// adapter/httpapi and of the CLI's login: a TLS server that serves a discovery
+// document and a JWKS, mints ID tokens, correct or deliberately broken, and
+// plays the provider side of the authorization code flow with PKCE (an
+// authorization endpoint, a token endpoint with refresh-token rotation and a
+// revocation endpoint; oauth.go). It also holds the table of ID tokens that
+// the server's verifier and the CLI's run alike (IDTokenCases; idtokens.go).
+// Only _test.go files import it (GO-LAYOUT-12).
 //
 // The fake is as strict as the standards it imitates: base64url without
 // padding (RFC 7515), RS256 and PS256 as RFC 7518 §3.3 and §3.5 define them
@@ -27,6 +31,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/anhanavn/cohivela/internal/platform/clock"
 )
 
 // The signing algorithms of the fake issuer. Each has its own key ID.
@@ -40,6 +46,9 @@ const (
 const (
 	DiscoveryPath = "/.well-known/openid-configuration"
 	JWKSPath      = "/jwks"
+	AuthorizePath = "/authorize"
+	TokenPath     = "/token"
+	RevokePath    = "/revoke"
 )
 
 // DefaultClientID is the ClientID of a new Issuer.
@@ -57,28 +66,60 @@ const (
 // used. Mint and Rotate report a failure to the test with t.Fatalf, so call
 // them from the test's goroutine.
 type Issuer struct {
-	// ClientID is the audience Claims puts in a token.
+	// ClientID is the audience Claims puts in a token, and the only client ID
+	// the authorization, token and revocation endpoints accept.
 	ClientID string
 
-	t   testing.TB
-	srv *httptest.Server
+	t      testing.TB
+	srv    *httptest.Server
+	clock  clock.Clock
+	closed chan struct{} // closed before the server, so a stalled handler returns
 
-	generation    atomic.Int64
-	discoveryHits atomic.Int64
-	jwksHits      atomic.Int64
+	generation atomic.Int64
+	hits       map[string]*atomic.Int64 // one counter per served path; never written after NewIssuer
 
 	mu        sync.Mutex
 	keys      *keySet
 	discovery func(doc map[string]any)
 	overrides map[string]http.Handler
+	behavior  Behavior
+	idFaults  map[Grant]IDTokenFault
+
+	oauth *oauthState // has its own lock
+}
+
+// IssuerOption changes how NewIssuer builds an Issuer.
+type IssuerOption func(*Issuer)
+
+// WithClock sets the clock the token and authorization endpoints read: the
+// iat, exp and auth_time of an ID token, the age of an authorization code and
+// the moment a person logs in. The default is clock.System. A test that
+// asserts a time passes a fixed or settable clock (GO-TIME-01).
+func WithClock(c clock.Clock) IssuerOption {
+	return func(i *Issuer) { i.clock = c }
 }
 
 // NewIssuer starts a fake issuer that t's cleanup closes. It generates one
 // RSA key (published twice, as the RS256 and the PS256 key, with distinct
 // key IDs) and one ECDSA P-256 key.
-func NewIssuer(t testing.TB) *Issuer {
+func NewIssuer(t testing.TB, opts ...IssuerOption) *Issuer {
 	t.Helper()
-	i := &Issuer{ClientID: DefaultClientID, t: t, overrides: make(map[string]http.Handler)}
+	i := &Issuer{
+		ClientID:  DefaultClientID,
+		t:         t,
+		clock:     clock.System{},
+		closed:    make(chan struct{}),
+		hits:      make(map[string]*atomic.Int64),
+		overrides: make(map[string]http.Handler),
+		idFaults:  make(map[Grant]IDTokenFault),
+		oauth:     newOAuthState(),
+	}
+	for _, path := range []string{DiscoveryPath, JWKSPath, AuthorizePath, TokenPath, RevokePath} {
+		i.hits[path] = new(atomic.Int64)
+	}
+	for _, opt := range opts {
+		opt(i)
+	}
 	keys, err := newKeySet(i.generation.Add(1))
 	if err != nil {
 		t.Fatalf("httpapitest: generate keys: %v", err)
@@ -86,6 +127,9 @@ func NewIssuer(t testing.TB) *Issuer {
 	i.keys = keys
 	i.srv = httptest.NewTLSServer(http.HandlerFunc(i.serve))
 	t.Cleanup(i.srv.Close)
+	// Cleanups run last in, first out: this one frees the stalled handlers
+	// before srv.Close waits for them.
+	t.Cleanup(func() { close(i.closed) })
 	return i
 }
 
@@ -100,11 +144,24 @@ func (i *Issuer) Transport() http.RoundTripper { return i.srv.Client().Transport
 
 // DiscoveryHits is the number of requests the discovery path has received,
 // whatever their method and whether or not a handler was overridden.
-func (i *Issuer) DiscoveryHits() int { return int(i.discoveryHits.Load()) }
+func (i *Issuer) DiscoveryHits() int { return int(i.hits[DiscoveryPath].Load()) }
 
 // JWKSHits is the number of requests the JWKS path has received, counted
 // like DiscoveryHits.
-func (i *Issuer) JWKSHits() int { return int(i.jwksHits.Load()) }
+func (i *Issuer) JWKSHits() int { return int(i.hits[JWKSPath].Load()) }
+
+// AuthorizeHits is the number of requests the authorization endpoint has
+// received, counted like DiscoveryHits.
+func (i *Issuer) AuthorizeHits() int { return int(i.hits[AuthorizePath].Load()) }
+
+// TokenHits is the number of requests the token endpoint has received,
+// counted like DiscoveryHits: a code exchange and a refresh both count, and
+// so does a request an override answered.
+func (i *Issuer) TokenHits() int { return int(i.hits[TokenPath].Load()) }
+
+// RevokeHits is the number of requests the revocation endpoint has
+// received, counted like DiscoveryHits.
+func (i *Issuer) RevokeHits() int { return int(i.hits[RevokePath].Load()) }
 
 // KeyID is the current key ID of alg (RS256, PS256 or ES256), or "" for any
 // other value. Rotate changes it.
@@ -117,19 +174,28 @@ func (i *Issuer) KeyID(alg string) string {
 // SetDiscovery makes the issuer pass its discovery document to f before
 // serving it, so a test can change a field, add one or delete one. The
 // document starts as {issuer: URL, jwks_uri: URL + JWKSPath,
-// id_token_signing_alg_values_supported: [RS256, PS256, ES256]}. f runs on
-// the server's goroutine for each request and must not call the Issuer.
-// SetDiscovery(nil) restores the plain document.
+// id_token_signing_alg_values_supported: [RS256, PS256, ES256],
+// authorization_endpoint, token_endpoint and revocation_endpoint: URL + the
+// path, code_challenge_methods_supported: [S256]} and a few members a client
+// ignores (response_types_supported, grant_types_supported,
+// token_endpoint_auth_methods_supported, scopes_supported,
+// subject_types_supported); authorization_response_iss_parameter_supported:
+// true joins it while Behavior.IssParameter or IssValue is set. f runs on the
+// server's goroutine for each request and must not call the Issuer.
+// SetDiscovery(nil) restores the plain document. HTTPEndpoint,
+// PlainChallengeOnly and NoChallengeMethods are ready-made edits.
 func (i *Issuer) SetDiscovery(f func(doc map[string]any)) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.discovery = f
 }
 
-// Override replaces the handler of one of the issuer's paths (DiscoveryPath
-// or JWKSPath) so a test can make it fail, redirect, stall or answer with
-// something large. The hit counters still count the request. A nil handler
-// restores the default.
+// Override replaces the handler of one of the issuer's paths (DiscoveryPath,
+// JWKSPath, AuthorizePath, TokenPath or RevokePath) so a test can make it
+// fail, redirect, stall or answer with something large: OAuthError,
+// OversizeBody, Issuer.Stall and http.RedirectHandler are ready-made
+// handlers. The hit counters still count the request, and so does an
+// override that answers it. A nil handler restores the default.
 func (i *Issuer) Override(path string, h http.Handler) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -230,6 +296,16 @@ func WithSignature(sig []byte) MintOption {
 // {alg, typ: "JWT", kid} and every segment is base64url without padding.
 func (i *Issuer) Mint(claims map[string]any, opts ...MintOption) string {
 	i.t.Helper()
+	token, err := i.mint(claims, opts...)
+	if err != nil {
+		i.t.Fatalf("httpapitest: %v", err)
+	}
+	return token
+}
+
+// mint is Mint for a goroutine that must not call t.Fatalf: the token
+// endpoint's handlers.
+func (i *Issuer) mint(claims map[string]any, opts ...MintOption) (string, error) {
 	cfg := mintConfig{alg: RS256}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -252,45 +328,59 @@ func (i *Issuer) Mint(claims map[string]any, opts ...MintOption) string {
 		}
 		header[f.name] = f.value
 	}
-	input := segment(i.t, header) + "." + segment(i.t, claims)
+	head, err := segment(header)
+	if err != nil {
+		return "", err
+	}
+	body, err := segment(claims)
+	if err != nil {
+		return "", err
+	}
+	input := head + "." + body
 	sig := cfg.signature
 	if !cfg.rawSig {
-		var err error
 		if sig, err = keys.sign(cfg.alg, input, cfg.stray); err != nil {
-			i.t.Fatalf("httpapitest: sign: %v (to put another alg in the header use WithHeader)", err)
+			return "", fmt.Errorf("sign: %w (to put another alg in the header use WithHeader)", err)
 		}
 	}
-	return input + "." + b64(sig)
+	return input + "." + b64(sig), nil
 }
 
-func segment(t testing.TB, v map[string]any) string {
-	t.Helper()
+func segment(v map[string]any) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		t.Fatalf("httpapitest: encode JWT segment: %v", err)
+		return "", fmt.Errorf("encode JWT segment: %w", err)
 	}
-	return b64(raw)
+	return b64(raw), nil
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// serve answers the issuer's two paths. A hit is counted before any override
-// or method check, so a test can prove that a request never arrived.
+// serve answers the issuer's paths. A hit is counted before any override or
+// method check, so a test can prove that a request never arrived.
 func (i *Issuer) serve(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case DiscoveryPath:
-		i.discoveryHits.Add(1)
-	case JWKSPath:
-		i.jwksHits.Add(1)
-	default:
+	hits, ok := i.hits[r.URL.Path]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	hits.Add(1)
 	i.mu.Lock()
 	override := i.overrides[r.URL.Path]
 	i.mu.Unlock()
 	if override != nil {
 		override.ServeHTTP(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case AuthorizePath:
+		i.authorize(w, r)
+		return
+	case TokenPath:
+		i.token(w, r)
+		return
+	case RevokePath:
+		i.revoke(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -320,10 +410,22 @@ func (i *Issuer) discoveryDocument() ([]byte, error) {
 		"issuer":                                i.URL(),
 		"jwks_uri":                              i.URL() + JWKSPath,
 		"id_token_signing_alg_values_supported": []string{RS256, PS256, ES256},
+		"authorization_endpoint":                i.URL() + AuthorizePath,
+		"token_endpoint":                        i.URL() + TokenPath,
+		"revocation_endpoint":                   i.URL() + RevokePath,
+		"code_challenge_methods_supported":      []string{challengeMethod},
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{string(GrantCode), string(GrantRefresh)},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		"scopes_supported":                      []string{"openid"},
+		"subject_types_supported":               []string{"public"},
 	}
 	i.mu.Lock()
-	mutate := i.discovery
+	mutate, behavior := i.discovery, i.behavior
 	i.mu.Unlock()
+	if behavior.IssParameter || behavior.IssValue != "" {
+		doc["authorization_response_iss_parameter_supported"] = true
+	}
 	if mutate != nil {
 		mutate(doc)
 	}

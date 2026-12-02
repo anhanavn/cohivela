@@ -33,11 +33,11 @@ import (
 // of those is written out below with the lines of both modes: a difference that is not
 // listed fails the test, and so does a listed one that is not there.
 //
-// The remote mode of this version has one credential, COHIVELA_TOKEN, which is an
-// agent's or a service's. So the commands that only a person may run are run as an
-// agent in both modes, and meet the refusal of each mode. The person's side of the
-// table (a step-up operation, identity link, a negative revision of a decision) needs
-// the login, which is not built.
+// These parity tests use one credential, COHIVELA_TOKEN, which is an agent's or a
+// service's. So the commands that only a person may run are run as an agent in both
+// modes, and meet the refusal of each mode. The person's side of the table (a step-up
+// operation, identity link, a negative revision of a decision) is tested with a stored
+// login in login_db_test.go.
 
 // parityServer is the whole handler of adapter/httpapi over the test database, on a
 // loopback address, with a clock the test moves: the rate limits of §9.7 run on it,
