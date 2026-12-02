@@ -501,13 +501,15 @@ func TestWorkspaceCreateEscapesTheSubject(t *testing.T) {
 func TestIntegrationEveryCommandEscapesWhatAPrincipalWrote(t *testing.T) {
 	t.Parallel()
 	env := tenancytest.NewEnv(t)
-	ctx := postgrestest.Context(t)
 	ws, human := env.Workspace(t)
 	agent := env.Principal(t, human, tenancy.KindAgent)
 	colleague := env.Principal(t, human, tenancy.KindHuman)
+	// Each call, each command included, has a deadline of its own: about twenty
+	// commands run here, each opening a pool, and one budget made at the start would
+	// run out under load.
 	handleOf := func(a tenancy.Actor) string {
 		t.Helper()
-		p, err := env.Tenancy.Self(ctx, a)
+		p, err := env.Tenancy.Self(postgrestest.Context(t), a)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -524,7 +526,7 @@ func TestIntegrationEveryCommandEscapesWhatAPrincipalWrote(t *testing.T) {
 			all = append(all, "--json")
 		}
 		var stdout, stderr bytes.Buffer
-		if code := Run(ctx, cfg, all, &stdout, &stderr); code != ExitOK {
+		if code := Run(postgrestest.Context(t), cfg, all, &stdout, &stderr); code != ExitOK {
 			t.Fatalf("cohivela %s: exit %d, stderr %q", args[0], code, stderr.String())
 		}
 		return stdout.String()
@@ -631,7 +633,7 @@ func TestIntegrationEveryCommandEscapesWhatAPrincipalWrote(t *testing.T) {
 	// A workspace whose first human is linked to a subject of the same kind.
 	slug := env.IDs.New().String()
 	var stdout, stderr bytes.Buffer
-	code := Run(ctx, cfg, []string{"workspace", "create", slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer,
+	code := Run(postgrestest.Context(t), cfg, []string{"workspace", "create", slug, "--name", "Payments", "--first-human", "lead", "--first-human-issuer", testIssuer,
 		"--first-human-subject", field("workspace subject")}, &stdout, &stderr)
 	if want := " " + wantShort("workspace subject") + "\n"; code != ExitOK || !strings.HasSuffix(stdout.String(), want) || hasControl(stdout.String()) {
 		t.Errorf("workspace create: exit %d, stdout %q, stderr %q, want the subject escaped at the end of the last line", code, stdout.String(), stderr.String())
