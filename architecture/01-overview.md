@@ -16,7 +16,7 @@ Teams build software with people and coding agents from several vendors working 
 | G2 | Only an accountable human can accept or reject, and the approval is bound to exactly what was read | Human decisions reference revision number **and** content hash through a composite key, and only `human` principals can be deciders ([data model](04-data-model.md#44-decision-module)). Who acts as a principal is verified only in server mode ([trust model](07-cross-cutting.md#71-trust-model)) |
 | G3 | A decision shows when it must be checked again | Declared dependencies, recorded versions and validations; validity is derived, never typed in ([domain model](03-domain-model.md#34-validity-and-revalidation)) |
 | G4 | A returning idea is visibly *reconsidered* or *not acknowledged* | Option keys are compared within a decision subject at proposal time ([domain model](03-domain-model.md#33-re-proposals-and-reconsideration)) |
-| G5 | Agents from any vendor read the same decisions | MCP adapter over the same application services ([interfaces](06-interfaces.md)) |
+| G5 | Agents from any vendor read the same decisions | `cohivela mcp`, an MCP server that is a client of the HTTP API, like the CLI's remote mode (*not built*) ([interfaces](06-interfaces.md)) |
 | G6 | One team's data can never be linked to another team's | `workspace_id` in every tenant key and every foreign key ([cross-cutting](07-cross-cutting.md#72-tenant-isolation)) |
 | G7 | A small team can run it | One binary and one PostgreSQL database |
 
@@ -55,7 +55,7 @@ flowchart TB
   idp["OIDC identity provider<br/>(1.0)"]
 
   human -- "CLI: create, accept, reject, validate, record versions" --> cohivela
-  agent -- "MCP: read briefs, search, propose" --> cohivela
+  agent -- "MCP: read briefs, propose (search comes later)" --> cohivela
   dashboard -- "HTTP API (1.0)" --> cohivela
   repo -- "import as candidates (M2)" --> cohivela
   cohivela --> pg

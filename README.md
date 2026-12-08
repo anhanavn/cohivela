@@ -173,12 +173,12 @@ cohivela logout    # deletes the stored login and revokes its refresh token wher
 
 ## Roadmap
 
-Early and subject to change.
+Early and subject to change. Open work is tracked in [GitHub issues](https://github.com/anhanavn/cohivela/issues); the label `roadmap` marks the larger pieces.
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1 Walking skeleton** | Headless core and CLI: workspaces, tasks, decision records with alternatives, exact-revision human decisions, validations, revalidation, briefs, re-proposal flags | Done (local mode) |
-| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for decisions and changes of authority, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, `cohivela serve` with every route of the HTTP API, OIDC ID-token verification, step-up and the CLI's remote mode with agent and service tokens, `cohivela login`, `logout` and step-up in the CLI done; MCP is not |
+| **1.0 Server mode** | `cohivela serve` with an HTTP API, OIDC logins with step-up for decisions and changes of authority, issued agent tokens, row-level security, the CLI's remote mode and an MCP server for agents ([design](architecture/09-server-mode.md)) | In progress: row-level security, credentials, `cohivela serve` with every route of the HTTP API, OIDC ID-token verification, step-up and the CLI's remote mode with agent and service tokens, `cohivela login`, `logout` and step-up in the CLI done. Not built yet: the MCP server, removing and listing a person's identities, the operations work (the prune command and an operator guide) and the architecture tests |
 | **Later: agent access** | Search and listing tools, import of existing ADR and spec Markdown | Planned |
 | **Later: durable execution** | Worker, durable jobs, schedules, governed automations | Planned |
 

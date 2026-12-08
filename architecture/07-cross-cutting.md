@@ -97,7 +97,7 @@ Connection URLs and `COHIVELA_TOKEN` contain credentials. They are never printed
 
 *`cohivela serve` logs as described here and in [§9.7](09-server-mode.md#97-operations); the other commands do not log, and the services take no logger.*
 
-- `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in M2, the MCP protocol.
+- `log/slog`, JSON handler, written to **stderr**. stdout is reserved for command output and, in 1.0, the MCP protocol of `cohivela mcp`.
 - Logs contain: operation, workspace and record identifiers, actor ID and kind, outcome, error kind, duration. Logs never contain: titles, rationales, reasons, references, connection strings, tokens or any other content.
 - The log line of an HTTP request carries its `request_id`: a UUIDv7 from the injected `ids.Generator`, also returned as `X-Request-Id`. The same attribute will mark an MCP tool call. The lines about the server's requests to the issuer ([§9.7](09-server-mode.md#97-operations)) belong to the process and carry none.
 - The logger is built once by the `serve` command on the stderr writer it is given and passed to the HTTP adapter; nothing logs through a global default logger.
