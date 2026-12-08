@@ -902,10 +902,10 @@ flowchart LR
   authz["RequireKind failed"] --> kind
   kind --> svc["service wraps with op: %w"]
   svc --> cli["CLI: stderr 'cohivela: code: message'<br/>exit 1–6"]
-  svc --> mcp["MCP: tool result isError + body"]
   svc --> http["HTTP: status + JSON error"]
   http -. "remote mode" .-> client["client: error document of the table of §9.6,<br/>anything else is unavailable"]
   client -.-> cli
+  client -.-> mcp["MCP: tool result isError + body (not built)"]
 ```
 
 A deferred foreign key (the accepted-pointer binding) fails at `COMMIT`, outside any `store.go`; it can only fire because of a bug, so the fallback mapping (`invalid`) is acceptable there.
