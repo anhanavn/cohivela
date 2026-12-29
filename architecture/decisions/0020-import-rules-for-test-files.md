@@ -20,14 +20,16 @@ The forbidden edges apply to the **direct** imports of each file. A helper packa
 
 | Files | Rule |
 |---|---|
-| Production files | Unchanged: the forbidden edges of §8.6. They never import a helper package |
-| `_test.go` files under `internal/` and `cmd/` | The forbidden edges of the package in their directory, with exactly two exceptions: they may import any helper package, and `adapter/login`, as §8.6 already allows |
+| Production files | The forbidden edges of §8.6, with the rule for indirect imports below. They never import a helper package |
+| `_test.go` files under `internal/` and `cmd/` | The forbidden edges of the package in their directory, with exactly one exception: they may import any helper package |
 | Files of a helper package other than its `_test.go` files | The forbidden edges of the parent; they may also import other helper packages |
 | `test/e2e` | Not restricted: it is outside `internal/` and holds only test code |
 
 For example, the test of `platform/idempotency` may import `tenancy/tenancytest`, but not `tenancy`.
 
-One rule covers **indirect** imports, because a direct check cannot see them: through no chain of production imports in this module do `adapter/client`, `adapter/login` or `adapter/mcp` reach `app`, `adapter/httpapi` or `adapter/cli`, and `adapter/client` and `adapter/mcp` do not reach `adapter/login`. The clients of the API then contain no server code, and MCP has no path to a stored login.
+This narrows the earlier wording of §8.6, which let every test file import `adapter/login`. That exception would let a platform or domain test import an adapter, and nothing uses it: only the tests of `adapter/cli` and `adapter/login` import `adapter/login`, which the rules of their own packages allow.
+
+One rule covers **indirect** imports, because a direct check cannot see them: through no chain of production imports in this module do `adapter/client`, `adapter/login` or `adapter/mcp` reach `app`, `adapter/httpapi` or `adapter/cli`, and `adapter/client` and `adapter/mcp` do not reach `adapter/login`. The clients of the API then link neither the HTTP server nor the composition root, and MCP does not link the code that reads a stored login. They still link `platform/postgres` and one or more domain modules, through the types of `adapter/wire` and `tenancy`.
 
 ## Consequences
 
@@ -35,7 +37,7 @@ One rule covers **indirect** imports, because a direct check cannot see them: th
 - No helper package can reach the binary, because no production file imports one.
 - A test can reach a forbidden package indirectly, through a helper. This is accepted: the helper is shared, reviewed code, and the test still cannot name the forbidden package itself.
 - `internal/archtest` parses the import declarations of the source files. Unlike `go list`, this covers files that a build constraint excludes on the current operating system.
-- The change that implements this ADR updates 08 §8.6, [02 §2.7](../02-modules.md#27-enforcing-the-boundaries), GO-LAYOUT-05, GO-LAYOUT-09, GO-LAYOUT-12, GO-LAYOUT-13, TEST-ARCH-01, TEST-ARCH-02 and TEST-DB-05 where their wording differs, and links here.
+- The change that implements this ADR updates 08 §8.6, [02 §2.7](../02-modules.md#27-enforcing-the-boundaries), GO-LAYOUT-05, GO-LAYOUT-12, GO-LAYOUT-13, TEST-ARCH-01, TEST-ARCH-02 and TEST-DB-05 where their wording differs. 08 §8.6, 02 §2.7 and GO-LAYOUT-12 link here.
 
 ## Alternatives considered
 
