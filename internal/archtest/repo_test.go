@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"fmt"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -38,7 +39,12 @@ func load(t testing.TB) []source {
 			}
 			// Every directory is walked: ./... passes over testdata and names that
 			// start with "." or "_", but a package there still builds when it is
-			// imported. Files with such names are never part of a build.
+			// imported. Files with such names are never part of a build. A
+			// symbolic link is an error, because the walk does not follow it and
+			// the go command does.
+			if entry.Type()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("%s is a symbolic link, whose imports are not checked", name)
+			}
 			ignored := strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")
 			if entry.IsDir() || ignored || !strings.HasSuffix(name, ".go") {
 				return nil
