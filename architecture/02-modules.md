@@ -191,7 +191,7 @@ Order of checks inside a mutation:
 
 ## 2.7 Enforcing the boundaries
 
-`internal/archtest` runs with `go test ./...`, needs no database, and fails on an import that [08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports) or GO-LAYOUT-05 to 09, 12 or 13 of the [Go conventions](../conventions/go.md#layout--packages-and-files) forbid ([TEST-ARCH-01 to 03](../conventions/testing.md#arch--architecture-tests)). The test sees only which package imports which: what a package does with an import is checked in review. [ADR-0020](decisions/0020-import-rules-for-test-files.md) (*Proposed*) says how the rules apply to test files and helpers.
+`internal/archtest` runs with `go test ./...`, needs no database, and fails on an import that [08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports) or GO-LAYOUT-05 to 09, 12 or 13 of the [Go conventions](../conventions/go.md#layout--packages-and-files) forbid ([TEST-ARCH-01 to 03](../conventions/testing.md#arch--architecture-tests)). The test sees only which package imports which: what a package does with an import is checked in review. [ADR-0020](decisions/0020-import-rules-for-test-files.md) says how the rules apply to test files and helpers.
 
 | Rule | Enforcement |
 |---|---|

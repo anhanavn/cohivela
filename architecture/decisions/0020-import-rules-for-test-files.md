@@ -1,8 +1,8 @@
 # ADR-0020: Import rules for test files and test helpers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-29
-- **Deciders:** pending
+- **Deciders:** maintainers (accepted 2026-11-24)
 
 ## Context
 
