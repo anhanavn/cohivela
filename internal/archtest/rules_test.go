@@ -79,6 +79,8 @@ var rules = []rule{
 	{id: "GO-LAYOUT-06", from: []string{domain}, to: []string{adapter, app, command}},
 	{id: "GO-LAYOUT-07", exceptFrom: []string{adapter}, to: []string{"net/http", "github.com/modelcontextprotocol/go-sdk"}},
 	{id: "GO-LAYOUT-08", from: []string{domain}, exceptFrom: []string{brief, validity}, to: []string{domain}, exceptTo: []string{tenancy}},
+	// brief may import every other domain module there is, so this rule cannot
+	// fire until a module is added that brief must not depend on.
 	{id: "GO-LAYOUT-08", from: []string{brief}, to: []string{domain}, exceptTo: []string{tenancy, task, decision, validity}},
 	{id: "GO-LAYOUT-08", from: []string{validity}, to: []string{domain}, exceptTo: []string{tenancy, decision}},
 	{id: "GO-LAYOUT-09", from: []string{adapter}, to: []string{"internal/platform/postgres", "internal/platform/idempotency"}},
@@ -92,8 +94,11 @@ var rules = []rule{
 }
 
 // A closureRule holds for everything the production files of its roots import,
-// directly or through other packages of this module: what a client of the API
-// links must not contain the server, or a way to the stored login.
+// directly or through other packages of this module: a client of the API links
+// neither the HTTP server nor the composition root, and neither the HTTP client
+// nor MCP links the code that reads a stored login.
+// Each root is in one rule only, so that its walk stops at everything it must
+// not reach.
 type closureRule struct {
 	id        string
 	roots     []string
@@ -101,8 +106,8 @@ type closureRule struct {
 }
 
 var closureRules = []closureRule{
-	{id: "GO-LAYOUT-13", roots: []string{client, login, mcp}, forbidden: []string{app, httpAPI, cli}},
-	{id: "GO-LAYOUT-13", roots: []string{client, mcp}, forbidden: []string{login}},
+	{id: "GO-LAYOUT-13", roots: []string{client, mcp}, forbidden: []string{app, httpAPI, cli, login}},
+	{id: "GO-LAYOUT-13", roots: []string{login}, forbidden: []string{app, httpAPI, cli}},
 }
 
 // source is one Go file and what it imports. Paths of this module, of the file
@@ -119,6 +124,7 @@ type violation struct {
 	rule     string
 	file     string // the importing file
 	imported string // empty when the package itself is at fault
+	root     string // the package whose indirect imports include it, if any
 }
 
 func (v violation) String() string {
@@ -126,16 +132,20 @@ func (v violation) String() string {
 		return fmt.Sprintf("%s: %s: package is not classified; add it to the table in internal/archtest",
 			v.rule, v.file)
 	}
-	return fmt.Sprintf("%s: %s imports %q, which is forbidden; fix the code, or change "+
+	reached := ""
+	if v.root != "" {
+		reached = " (reached from " + v.root + ")"
+	}
+	return fmt.Sprintf("%s: %s imports %q%s, which is forbidden; fix the code, or change "+
 		"architecture/08-system-design.md §8.6 through a decision record first (TEST-ARCH-03)",
-		v.rule, v.file, v.imported)
+		v.rule, v.file, v.imported, reached)
 }
 
 // unit returns the classified package whose rules bind pkg, and whether pkg is
 // that package's test helper.
 func unit(pkg string) (string, bool) {
 	parent := path.Dir(pkg)
-	if _, ok := packages[parent]; ok && path.Base(pkg) == path.Base(parent)+"test" {
+	if class(parent) != "" && path.Base(pkg) == path.Base(parent)+"test" {
 		return parent, true
 	}
 	return pkg, false
@@ -165,13 +175,17 @@ func check(files []source) []violation {
 		}
 		for _, imported := range f.imports {
 			if id := forbidden(from, fromHelper, f.isTest(), imported); id != "" {
-				found = append(found, violation{id, f.file, imported})
+				found = append(found, violation{rule: id, file: f.file, imported: imported})
 			}
 		}
 	}
 	for _, v := range checkClosures(files) {
-		if !slices.ContainsFunc(found, func(o violation) bool { return o.file == v.file && o.imported == v.imported }) {
+		i := slices.IndexFunc(found, func(o violation) bool { return o.file == v.file && o.imported == v.imported })
+		switch {
+		case i < 0:
 			found = append(found, v)
+		case found[i].root == "":
+			found[i].root = v.root
 		}
 	}
 	return found
@@ -186,7 +200,7 @@ func forbidden(from string, fromHelper, isTest bool, imported string) string {
 			return ""
 		}
 		return "GO-LAYOUT-12"
-	case to == from, isTest && to == login:
+	case to == from:
 		return ""
 	}
 	for _, r := range rules {
@@ -212,8 +226,11 @@ func checkClosures(files []source) []violation {
 			for queue := []string{root}; len(queue) > 0; queue = queue[1:] {
 				for _, f := range production[queue[0]] {
 					for _, imported := range f.imports {
+						// The walk stops at a forbidden package: what that
+						// package imports may well be allowed.
 						if selects(r.forbidden, imported) {
-							found = append(found, violation{r.id, f.file, imported})
+							found = append(found, violation{r.id, f.file, imported, root})
+							continue
 						}
 						if !reached[imported] {
 							reached[imported] = true

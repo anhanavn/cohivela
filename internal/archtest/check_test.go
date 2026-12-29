@@ -35,6 +35,17 @@ func TestCheck(t *testing.T) {
 		{"GO-LAYOUT-09", "internal/adapter/wire/wire_test.go", "internal/platform/idempotency"},
 		{"GO-LAYOUT-12", "internal/platform/postgres/postgres.go", "internal/platform/postgres/postgrestest"},
 		{"GO-LAYOUT-12", "cmd/cohivela/main.go", "internal/tenancy/tenancytest"},
+		{"GO-LAYOUT-12", "cmd/cohivela/x.go", "cmd/cohivela/cohivelatest"},
+		{"GO-LAYOUT-05", "internal/platform/ids/ids_test.go", "internal/adapter/login"},
+		{"GO-LAYOUT-06", "internal/task/task_test.go", "internal/adapter/login"},
+		{"GO-LAYOUT-13", "internal/adapter/httpapi/x.go", "internal/adapter/login"},
+		{"GO-LAYOUT-13", "internal/adapter/client/client_test.go", "internal/adapter/login"},
+		{"GO-LAYOUT-13", "internal/adapter/client/client_test.go", "internal/app"},
+		{"GO-LAYOUT-13", "internal/adapter/client/client_test.go", "internal/adapter/httpapi"},
+		{"GO-LAYOUT-13", "internal/adapter/login/flow_test.go", "internal/app"},
+		{"GO-LAYOUT-13", "internal/adapter/login/flow_test.go", "internal/adapter/httpapi"},
+		{"GO-LAYOUT-13", "internal/adapter/mcp/mcp_test.go", "internal/app"},
+		{"GO-LAYOUT-13", "internal/adapter/mcp/mcp_test.go", "internal/adapter/httpapi"},
 		{"GO-LAYOUT-13", "internal/adapter/client/client.go", "internal/app"},
 		{"GO-LAYOUT-13", "internal/adapter/login/flow.go", "internal/adapter/httpapi"},
 		{"GO-LAYOUT-13", "internal/adapter/mcp/mcp.go", "internal/app"},
@@ -52,8 +63,13 @@ func TestCheck(t *testing.T) {
 		t.Run(e.rule+" "+e.file+" imports "+e.imported, func(t *testing.T) {
 			t.Parallel()
 
-			want := []violation{{e.rule, e.file, e.imported}}
-			if got := check([]source{file(e.file, e.imported)}); !slices.Equal(got, want) {
+			got := check([]source{file(e.file, e.imported)})
+			// Which root reaches the import is checked by the cases below.
+			for i := range got {
+				got[i].root = ""
+			}
+			want := []violation{{rule: e.rule, file: e.file, imported: e.imported}}
+			if !slices.Equal(got, want) {
 				t.Errorf("check = %v, want %v", got, want)
 			}
 		})
@@ -89,54 +105,92 @@ func TestCheck(t *testing.T) {
 			},
 		},
 		{
-			name: "a test file may import adapter/login",
+			name: "the tests of adapter/cli and adapter/login may import adapter/login",
 			files: []source{
-				file("internal/adapter/client/client_test.go", "internal/adapter/login"),
+				file("internal/adapter/cli/login_test.go", "internal/adapter/login"),
+				file("internal/adapter/login/flow_test.go", "internal/adapter/login"),
 			},
 		},
 		{
 			name:  "an unclassified package fails",
 			files: []source{file("internal/search/search.go", "internal/app")},
-			want:  []violation{{"TEST-ARCH-02", "internal/search/search.go", ""}},
+			want:  []violation{{rule: "TEST-ARCH-02", file: "internal/search/search.go"}},
 		},
 		{
 			name:  "a test helper of an unclassified package fails",
 			files: []source{file("internal/search/searchtest/x.go")},
-			want:  []violation{{"TEST-ARCH-02", "internal/search/searchtest/x.go", ""}},
+			want:  []violation{{rule: "TEST-ARCH-02", file: "internal/search/searchtest/x.go"}},
+		},
+		{
+			name: "a client reaches the composition root through another package",
+			files: []source{
+				file("internal/adapter/client/client.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/app"),
+			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/app", "internal/adapter/client"}},
 		},
 		{
 			name: "a client reaches the server through another package",
 			files: []source{
 				file("internal/adapter/client/client.go", "internal/adapter/wire"),
-				file("internal/adapter/wire/wire.go", "internal/app"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/httpapi"),
 			},
-			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/app"}},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/httpapi", "internal/adapter/client"}},
 		},
 		{
-			name: "mcp reaches the CLI and through it the stored login",
+			name: "login reaches the composition root through another package",
 			files: []source{
-				file("internal/adapter/mcp/mcp.go", "internal/adapter/wire"),
-				file("internal/adapter/wire/wire.go", "internal/adapter/cli"),
-				file("internal/adapter/cli/cli.go", "internal/adapter/login"),
+				file("internal/adapter/login/flow.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/app"),
 			},
-			want: []violation{
-				{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/cli"},
-				{"GO-LAYOUT-13", "internal/adapter/cli/cli.go", "internal/adapter/login"},
-			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/app", "internal/adapter/login"}},
 		},
 		{
 			name: "login reaches the server through another package",
 			files: []source{
 				file("internal/adapter/login/flow.go", "internal/adapter/wire"),
-				file("internal/adapter/wire/wire.go", "internal/app"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/httpapi"),
 			},
-			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/app"}},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/httpapi", "internal/adapter/login"}},
+		},
+		{
+			name: "login reaches the CLI through another package",
+			files: []source{
+				file("internal/adapter/login/flow.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/cli"),
+			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/cli", "internal/adapter/login"}},
+		},
+		{
+			name: "a client reaches the stored login through another package",
+			files: []source{
+				file("internal/adapter/client/client.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/login"),
+			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/login", "internal/adapter/client"}},
+		},
+		{
+			name: "mcp reaches the stored login through another package",
+			files: []source{
+				file("internal/adapter/mcp/mcp.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/login"),
+			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/login", "internal/adapter/mcp"}},
+		},
+		{
+			name: "the walk stops at the CLI, whose own imports are allowed",
+			files: []source{
+				file("internal/adapter/mcp/mcp.go", "internal/adapter/wire"),
+				file("internal/adapter/wire/wire.go", "internal/adapter/cli"),
+				file("internal/adapter/cli/cli.go", "internal/adapter/login"),
+			},
+			want: []violation{{"GO-LAYOUT-13", "internal/adapter/wire/wire.go", "internal/adapter/cli", "internal/adapter/mcp"}},
 		},
 		{
 			name: "the closure ignores test files",
 			files: []source{
 				file("internal/adapter/client/client.go", "internal/adapter/wire"),
-				file("internal/adapter/wire/wire_test.go", "internal/adapter/login"),
+				file("internal/adapter/wire/wire_test.go", "internal/app"),
 			},
 		},
 	}

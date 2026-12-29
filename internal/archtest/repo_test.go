@@ -36,15 +36,11 @@ func load(t testing.TB) []source {
 			if err != nil {
 				return err
 			}
-			// The go command ignores these names, so no build imports from them.
+			// Every directory is walked: ./... passes over testdata and names that
+			// start with "." or "_", but a package there still builds when it is
+			// imported. Files with such names are never part of a build.
 			ignored := strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_")
-			if entry.IsDir() {
-				if ignored || entry.Name() == "testdata" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if ignored || !strings.HasSuffix(name, ".go") {
+			if entry.IsDir() || ignored || !strings.HasSuffix(name, ".go") {
 				return nil
 			}
 			parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
