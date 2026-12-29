@@ -56,7 +56,7 @@ flowchart TB
 | **Domain modules** | Their own rules, their own tables, other modules' exported APIs | Transports, other modules' tables |
 | **Platform** | Technical building blocks with no business meaning | Any domain module |
 
-**Dependency rule:** imports point downward only. A platform package never imports a domain module. A domain module never imports an adapter. Review checks this until the architecture test of §2.7 exists.
+**Dependency rule:** imports point downward only. A platform package never imports a domain module. A domain module never imports an adapter. The architecture test of §2.7 checks the forbidden edges of [08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports); review checks the rest of this rule.
 
 ## 2.2 Domain modules
 
@@ -191,15 +191,16 @@ Order of checks inside a mutation:
 
 ## 2.7 Enforcing the boundaries
 
-`internal/archtest` is *planned and does not exist yet*. Until it does, review checks the rules that name it, against [08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports).
+`internal/archtest` runs with `go test ./...`, needs no database, and fails on an import that [08 §8.6](08-system-design.md#86-lld-1--go-packages-and-imports) or GO-LAYOUT-05 to 09, 12 or 13 of the [Go conventions](../conventions/go.md#layout--packages-and-files) forbid ([TEST-ARCH-01 to 03](../conventions/testing.md#arch--architecture-tests)). It sees only which package imports which: what a package does with an import is checked in review.
 
 | Rule | Enforcement |
 |---|---|
-| Imports point downward | `internal/archtest` *(planned)* lists packages with `go list -deps` and fails on a forbidden edge |
-| Platform never imports a domain module | Same test *(planned)* |
-| Only `adapter/cli` imports `adapter/login`, so `mcp` can never read a stored login *(`login` is built, `mcp` is not)* | Same test *(planned)* |
+| Imports point downward | `internal/archtest` parses the source files and fails on a forbidden edge of 08 §8.6. An upward import that §8.6 does not list, such as `app` importing an adapter, is left to code review |
+| Platform never imports a domain module | Same test |
+| Only `adapter/cli` imports `adapter/login`, so `mcp` can never read a stored login *(`login` is built, `mcp` is not)* | Same test, whose rules for `mcp` apply from its first file |
 | A module does not query another module's tables | Code review, helped by the ownership table in §2.2. (Scanning SQL literals automatically is deferred until the module count makes review unreliable) |
-| Only adapters import transport libraries (MCP SDK, `net/http`) | Same test *(planned)* |
+| Only adapters import transport libraries (MCP SDK, `net/http`) | Same test |
+| Only `app` constructs services; adapters use a domain module only as GO-LAYOUT-09 allows | Code review |
 | Mutations use expected revisions and idempotency | Integration tests per operation, including concurrent ones |
 
 ## 2.8 Repository layout
@@ -221,7 +222,7 @@ internal/
     postgres/postgrestest/ test helpers: database URLs, pools, schema and grant checks
     clock/clocktest/       stepping clock for tests
   tenancy/tenancytest/     test helper: fresh workspace and principals through the service
-  archtest/                architecture rules as tests (planned)
+  archtest/                import rules of 08 §8.6 as a test
 test/e2e/                  end-to-end scenario through cli.Run (test code only)
 architecture/              this design
 conventions/               coding, SQL, testing, documentation and review rules

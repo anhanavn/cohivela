@@ -230,7 +230,7 @@ Writes are short transactions that change one aggregate under a lock. Reads asse
 
 ## 8.6 LLD 1 — Go packages and imports
 
-Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. Review checks them until `internal/archtest` *(planned)* does. `adapter/client` and `adapter/login` are built; `adapter/mcp` is designed and not built.
+Arrows mean "imports". The diagram **illustrates** the intended shape; the **rules** below are a deny-list. `internal/archtest` checks them on every run of `go test ./...` ([02 §2.7](02-modules.md#27-enforcing-the-boundaries)). `adapter/client` and `adapter/login` are built; `adapter/mcp` is designed and not built.
 
 ```mermaid
 flowchart TB
@@ -290,6 +290,10 @@ Forbidden edges:
 | `adapter/client`, `adapter/login` and `adapter/mcp` must not import `app` or `adapter/httpapi`. `adapter/client` imports no domain module (`adapter/wire` does); `adapter/login` only `tenancy`, for the identity limits; `adapter/mcp` only `tenancy`, to parse a token. Test files may import `adapter/httpapi/httpapitest` | The clients of the API are not the server, and need no service |
 | Only `adapter/cli` imports `adapter/login`, and test files may; `adapter/client` and `adapter/login` do not import each other | MCP can never read a stored login, and the client takes a credential without knowing where it came from |
 | Only `adapter/httpapi` and `adapter/login` import `go-oidc`, and only `adapter/login` imports `oauth2` | One place each for the server's and the person's side of OIDC ([ADR-0014](decisions/0014-server-mode-identity.md)). Each verifies ID tokens with its own code, and one table of ID tokens in `adapter/httpapi/httpapitest` tests both ([09 §9.6, Login](09-server-mode.md#login), step 6) |
+
+**Test files and helpers** ([ADR-0020](decisions/0020-import-rules-for-test-files.md), *Proposed*). The rules apply to the direct imports of every file under `cmd/` and `internal/`. A `_test.go` file obeys the rules of the package in its directory, with exactly two exceptions: it may import any `<package>test` helper package, and `adapter/login`. The other files of a helper obey the rules of its parent and may also import other helpers; no other file imports a helper. `test/e2e` is not restricted.
+
+**Indirect imports of the clients.** Through no chain of production imports in this module do `adapter/client`, `adapter/login` or `adapter/mcp` reach `app`, `adapter/httpapi` or `adapter/cli`, and `adapter/client` and `adapter/mcp` do not reach `adapter/login`.
 
 Allowed and expected: adapters import domain modules for their **input, result and error types** (for example `decision.DecideInput`), and `tenancy` to resolve handles, parse tokens, read the reason of a failed authentication, require an actor kind and read the identity limits; the HTTP adapter imports `task`, `decision` and `validity` for the input types of its routes. Only `app` **constructs** services.
 
