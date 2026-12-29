@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-29
-- **Deciders:** maintainers (accepted 2026-11-24)
+- **Deciders:** maintainers (accepted 2026-12-29)
 
 ## Context
 
