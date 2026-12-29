@@ -27,7 +27,7 @@ The forbidden edges apply to the **direct** imports of each file. A helper packa
 
 For example, the test of `platform/idempotency` may import `tenancy/tenancytest`, but not `tenancy`.
 
-This narrows the earlier wording of §8.6, which let every test file import `adapter/login`. That exception would let a platform or domain test import an adapter, and nothing uses it: only the tests of `adapter/cli` and `adapter/login` import `adapter/login`, which the rules of their own packages allow.
+This narrows the earlier wording of §8.6, which let every test file import `adapter/login`. That exception would let a platform or domain test import an adapter, and nothing needs it: the only test files that import `adapter/login` are in `adapter/cli`, which may import it, and in `test/e2e`, which is not restricted.
 
 One rule covers **indirect** imports, because a direct check cannot see them: through no chain of production imports in this module do `adapter/client`, `adapter/login` or `adapter/mcp` reach `app`, `adapter/httpapi` or `adapter/cli`, and `adapter/client` and `adapter/mcp` do not reach `adapter/login`. The clients of the API then link neither the HTTP server nor the composition root, and MCP does not link the code that reads a stored login. They still link `platform/postgres` and one or more domain modules, through the types of `adapter/wire` and `tenancy`.
 
