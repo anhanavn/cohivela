@@ -12,7 +12,7 @@ These rules say when a change is reviewed, who reviews it, in which order the re
 | Reviews section in the pull request template | Planned; until it exists, each review report is posted as a pull request comment |
 | Continuous integration workflow (`.github/workflows/ci.yml`) | Exists; runs `make check` and `make test-db` on pull requests and on pushes to `main`, `develop` and the `feature/`, `fix/` and `docs/` branches |
 | Automated sign-off (DCO) check | Planned; today the reviewer checks sign-offs with `git log` |
-| `internal/archtest` | Exists; checks the import rules in `make check`. The reviewer reads what an import is used for |
+| `internal/archtest` | Exists; checks the import rules in `make check`. The reviewer still checks upward imports that §8.6 does not list, such as `app` importing an adapter, and what an import is used for |
 
 ## PROC — When reviews happen and who reviews
 
